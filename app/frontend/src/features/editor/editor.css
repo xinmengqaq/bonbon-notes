@@ -1,0 +1,149 @@
+.editor {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 30px 22px 64px;
+  overflow-y: auto;
+}
+
+/* 纸面默认撑满编辑区高度，空笔记也保持舒适的书写面积；宽度略宽于 792px 阅读栏。 */
+.paper {
+  position: relative;
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
+  width: 100%;
+  max-width: 856px;
+  margin: 0 auto;
+  /* 左侧给块柄（-64px）和插入按钮（-34px）留槽位，悬停时不伸出纸面或撑出横向滚动。 */
+  padding: 26px clamp(24px, 3.6vw, 56px) 30px clamp(72px, 5.4vw, 76px);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+
+.paper__tape {
+  position: absolute;
+  top: -8px;
+  left: 34px;
+  width: 76px;
+  height: 17px;
+  transform: rotate(-2.2deg);
+  background:
+    repeating-linear-gradient(
+      90deg,
+      color-mix(in srgb, var(--surface) 55%, transparent) 0 5px,
+      transparent 5px 10px
+    ),
+    linear-gradient(105deg, var(--brand-soft), color-mix(in srgb, var(--brand-soft) 70%, var(--surface)));
+  clip-path: polygon(2% 0, 98% 5%, 100% 95%, 0 100%);
+  opacity: 0.9;
+}
+
+.paper__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  /* 内容区至少 32px 与三个图标按钮同高；再加下内边距和分隔线（border-box 下 min-height 含它们）。 */
+  min-height: calc(32px + 14px + 1px);
+  /* 右侧给头部里的三个编辑器按钮留位置，标签换行也不会被图标盖住。 */
+  padding-right: 116px;
+  padding-bottom: 14px;
+  margin-bottom: 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+.paper__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+  margin: 0;
+  color: var(--text-faint);
+  font-size: 9.5px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+.paper__date {
+  color: var(--text-muted);
+}
+
+.paper__tag {
+  padding: 1.5px 6px;
+  border-radius: var(--radius-2xs);
+  background: var(--brand-soft);
+  color: var(--brand-solid);
+  font-size: 9.5px;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.paper__editor {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+}
+
+/* 编辑器自己带一张纸（.block-editor__document）；这里把它融进纸面，只留正文，并撑满纸面。 */
+.paper .block-editor {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+}
+
+.paper .block-editor__document {
+  flex: 1;
+  min-height: 420px;
+  padding: 0 20px 0 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+/*
+ * md-blockkit 把导入、传图、快捷键三个按钮悬浮在编辑器右上角。
+ * .block-editor 仍保留 position: relative（内部浮层依赖它）；工具条绝对定位，
+ * 用 bottom 锚到纸面头部内容底边：单行时与日期/标签同一行右对齐，标签换行也留在头部右侧。
+ */
+.paper__block-editor > .block-editor__utility-bar {
+  top: auto;
+  right: 0;
+  /* 31px = 头部 14px 下内边距 + 1px 分隔线 + 16px 下边距；改头部间距时一并改这里。 */
+  bottom: calc(100% + 31px);
+}
+
+.paper .block-editor__paragraph {
+  font-family: var(--font-serif);
+  font-size: 15px;
+  line-height: 1.98;
+  letter-spacing: 0.012em;
+}
+
+.paper .block-editor__heading {
+  font-family: var(--font-serif);
+}
+
+/* 0.2.0 标题自带 14px margin-top；首个标题紧接分隔线，不叠出顶部空白。 */
+.paper .block-editor__block:first-child .block-editor__heading {
+  margin-top: 0;
+}
+
+.editor__words {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 2px;
+  color: var(--text-muted);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+}
+
+.editor__words i {
+  color: var(--text-faint);
+  font-size: 8px;
+  font-style: normal;
+}

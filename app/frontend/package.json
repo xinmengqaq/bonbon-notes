@@ -1,0 +1,40 @@
+{
+  "name": "tangzhi",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "go -C ../backend tool mygo dev",
+    "build": "go -C ../backend tool mygo build -platform windows/amd64,windows/arm64",
+    "generate": "go -C ../backend tool mygo generate",
+    "dev:web": "vite",
+    "build:web": "tsc --noEmit && vite build",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test \"src/**/*.test.ts\"",
+    "lint": "eslint . && stylelint \"src/**/*.css\""
+  },
+  "dependencies": {
+    "@radix-ui/react-alert-dialog": "^1.2.4",
+    "@radix-ui/react-dialog": "^1.3.4",
+    "@radix-ui/react-dropdown-menu": "^2.2.4",
+    "gsap": "3.15.1",
+    "lucide-react": "1.91.0",
+    "md-blockkit": "0.2.0",
+    "mygo-runtime": "1.0.0-beta.12",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "eslint": "^10.16.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "globals": "^17.15.0",
+    "stylelint": "^18.2.0",
+    "typescript": "^6.0.3",
+    "typescript-eslint": "^8.75.0",
+    "vite": "^8.4.2"
+  }
+}

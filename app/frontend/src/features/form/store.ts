@@ -1,0 +1,348 @@
+import type { Outcome } from "../../shared/call.ts";
+import { messageOf } from "../../shared/errors.ts";
+import type { Note } from "../../shared/types.ts";
+
+/** 新建一篇；标题、标签与封面一次发给 Create，id 由后端生成。 */
+export type CreateNote = (input: {
+  title: string;
+  tags: string[];
+  cover?: { data: string };
+}) => Promise<Outcome<Note>>;
+
+/** 表单提交的标题、标签与封面一次发给 UpdateMeta；后端负责规整与校验。 */
+export type SaveMeta = (input: {
+  id: string;
+  title: string;
+  tags: string[];
+  cover?: { data: string };
+}) => Promise<Outcome<Note>>;
+
+/** 提交成功后返回这篇笔记；created 告诉调用方要不要打开新页签。 */
+export interface SubmitResult {
+  note: Note;
+  created: boolean;
+}
+
+export interface FormState {
+  open: boolean;
+  /** 新建还是编辑；决定提交走 Create 还是 UpdateMeta，也决定弹窗标题。 */
+  mode: "create" | "edit";
+  /** 正在编辑的笔记 id；新建与关闭时为空串。 */
+  id: string;
+  title: string;
+  tags: string[];
+  /** 标签输入框里还没变成气泡的那段文字。 */
+  tagDraft: string;
+  /** 现有封面的相对路径；空串表示没有。 */
+  cover: string;
+  /** 这次要提交的封面：null = 不改，"" = 去掉，其它是 base64。 */
+  coverData: string | null;
+  /** 刚选的新图，data URL；只用于预览，不提交。 */
+  coverPreview: string | null;
+  pending: boolean;
+  error: string | null;
+  /** 后端错误该显示在哪个字段下；null 放表单底部。 */
+  errorField: "title" | "tags" | "cover" | null;
+}
+
+export interface FormStore {
+  get(): FormState;
+  /** 用当前副本预填；提交中不接受新的打开请求。 */
+  open(note: Note): void;
+  /** 打开空白表单新建一篇；提交中不接受。 */
+  openCreate(): void;
+  setTitle(title: string): void;
+  setTagDraft(text: string): void;
+  /** 把 draft 变成一个标签；空串和完全相同的标签都不加。 */
+  addTag(): void;
+  removeTag(index: number): void;
+  /** 读成 data URL 备提交；读失败把错误放在封面名下。 */
+  setCover(file: File): Promise<void>;
+  /** 去掉封面：提交时发空串，后端删掉自己的封面文件。 */
+  clearCover(): void;
+  /** 成功后关闭并返回这篇笔记；失败保持打开、返回 null。 */
+  submit(): Promise<SubmitResult | null>;
+  close(): void;
+  subscribe(listener: () => void): () => void;
+}
+
+const CLOSED: FormState = {
+  open: false,
+  mode: "edit",
+  id: "",
+  title: "",
+  tags: [],
+  tagDraft: "",
+  cover: "",
+  coverData: null,
+  coverPreview: null,
+  pending: false,
+  error: null,
+  errorField: null,
+};
+
+/** 1002/1003 是标题的问题，1004 是标签的问题，两个图片错误都在封面下。 */
+function fieldOf(code: number): FormState["errorField"] {
+  if (code === 3001 || code === 3003) {
+    return "cover";
+  }
+  if (code === 1002 || code === 1003) {
+    return "title";
+  }
+  return code === 1004 ? "tags" : null;
+}
+
+/** FileReader 读成 data URL；测试注入假的，不碰浏览器 API。 */
+function readImageAsDataUrl(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === "string") {
+        resolve(reader.result);
+      } else {
+        reject(new Error("read failed"));
+      }
+    };
+    reader.onerror = () => reject(reader.error ?? new Error("read failed"));
+    reader.readAsDataURL(file);
+  });
+}
+
+/** 后端两种写法都收；表单发纯 base64，省掉前缀。 */
+function base64Of(dataUrl: string): string {
+  const comma = dataUrl.indexOf(",");
+  return comma < 0 ? dataUrl : dataUrl.slice(comma + 1);
+}
+
+/** 新建与编辑共用的表单状态。视图只画，标签与封面的增删、提交都在这里。 */
+export function createFormStore(
+  create: CreateNote,
+  saveMeta: SaveMeta,
+  readImage: (file: File) => Promise<string> = readImageAsDataUrl,
+): FormStore {
+  let state: FormState = CLOSED;
+  /** 读图是异步的：弹窗关了或重新打开后，迟到的结果不能落进另一篇的表单。 */
+  let coverToken = 0;
+  /** 正在读的那张封面；保存要等它读完，别把用户刚选的图漏掉。 */
+  let reading: Promise<void> | null = null;
+  /** 最近一次读图失败；保存在恢复前不发出，让封面下的错误能被看见。 */
+  let coverReadFailed = false;
+  const listeners = new Set<() => void>();
+
+  function set(next: FormState): void {
+    state = next;
+    for (const listener of listeners) {
+      listener();
+    }
+  }
+
+  return {
+    get() {
+      return state;
+    },
+
+    open(note) {
+      if (state.pending) {
+        return;
+      }
+      coverToken += 1;
+      reading = null;
+      coverReadFailed = false;
+      set({
+        open: true,
+        mode: "edit",
+        id: note.id,
+        title: note.title,
+        tags: [...note.tags],
+        tagDraft: "",
+        cover: note.cover ?? "",
+        coverData: null,
+        coverPreview: null,
+        pending: false,
+        error: null,
+        errorField: null,
+      });
+    },
+
+    openCreate() {
+      if (state.pending) {
+        return;
+      }
+      coverToken += 1;
+      reading = null;
+      coverReadFailed = false;
+      set({
+        open: true,
+        mode: "create",
+        id: "",
+        title: "",
+        tags: [],
+        tagDraft: "",
+        cover: "",
+        coverData: null,
+        coverPreview: null,
+        pending: false,
+        error: null,
+        errorField: null,
+      });
+    },
+
+    setTitle(title) {
+      if (state.pending || state.title === title) {
+        return;
+      }
+      set({ ...state, title, error: null, errorField: null });
+    },
+
+    setTagDraft(tagDraft) {
+      if (state.pending || state.tagDraft === tagDraft) {
+        return;
+      }
+      set({ ...state, tagDraft, error: null, errorField: null });
+    },
+
+    addTag() {
+      if (state.pending) {
+        return;
+      }
+      const tag = state.tagDraft.trim();
+      if (tag === "" || state.tags.includes(tag)) {
+        return;
+      }
+      set({ ...state, tags: [...state.tags, tag], tagDraft: "", error: null, errorField: null });
+    },
+
+    removeTag(index) {
+      if (state.pending || index < 0 || index >= state.tags.length) {
+        return;
+      }
+      set({
+        ...state,
+        tags: state.tags.filter((_, at) => at !== index),
+        error: null,
+        errorField: null,
+      });
+    },
+
+    async setCover(file) {
+      if (!state.open || state.pending) {
+        return;
+      }
+      const token = (coverToken += 1);
+      coverReadFailed = false;
+      set({ ...state, error: null, errorField: null });
+
+      const task = (async () => {
+        let preview: string;
+        try {
+          preview = await readImage(file);
+        } catch {
+          if (token !== coverToken || !state.open) {
+            return;
+          }
+          coverReadFailed = true;
+          set({ ...state, error: messageOf(3003), errorField: "cover" });
+          return;
+        }
+        if (token !== coverToken || !state.open) {
+          return;
+        }
+        set({
+          ...state,
+          coverData: base64Of(preview),
+          coverPreview: preview,
+          error: null,
+          errorField: null,
+        });
+      })();
+      reading = task;
+      await task;
+      if (reading === task) {
+        reading = null;
+      }
+    },
+
+    clearCover() {
+      if (!state.open || state.pending) {
+        return;
+      }
+      coverToken += 1;
+      reading = null;
+      coverReadFailed = false;
+      set({
+        ...state,
+        cover: "",
+        coverData: "",
+        coverPreview: null,
+        error: null,
+        errorField: null,
+      });
+    },
+
+    async submit() {
+      if (!state.open || state.pending) {
+        return null;
+      }
+      const mode = state.mode;
+      // 没按回车就点保存的草稿也带上：用户已经写下的标签不能因为少按一次回车丢掉。
+      const draft = state.tagDraft.trim();
+      const tags =
+        draft !== "" && !state.tags.includes(draft) ? [...state.tags, draft] : [...state.tags];
+      set({ ...state, pending: true });
+
+      // 刚选完图就点保存：等它读完再发；读失败就留在弹窗里，别静默漏掉封面。
+      if (reading !== null) {
+        await reading;
+      }
+      if (!state.open) {
+        return null;
+      }
+      if (coverReadFailed) {
+        set({ ...state, pending: false });
+        return null;
+      }
+      set({ ...state, error: null, errorField: null });
+      const coverData = state.coverData;
+
+      const withCover = <T extends { title: string; tags: string[] }>(input: T) =>
+        coverData === null ? input : { ...input, cover: { data: coverData } };
+
+      let outcome: Outcome<Note>;
+      try {
+        outcome =
+          mode === "create"
+            ? await create(withCover({ title: state.title, tags }))
+            : await saveMeta(withCover({ id: state.id, title: state.title, tags }));
+      } catch {
+        outcome = { ok: false, code: 0, message: messageOf(undefined) };
+      }
+
+      if (!state.open) {
+        return null;
+      }
+      if (outcome.ok) {
+        set(CLOSED);
+        return { note: outcome.data, created: mode === "create" };
+      }
+      set({ ...state, pending: false, error: outcome.message, errorField: fieldOf(outcome.code) });
+      return null;
+    },
+
+    close() {
+      if (!state.open || state.pending) {
+        return;
+      }
+      coverToken += 1;
+      reading = null;
+      coverReadFailed = false;
+      set(CLOSED);
+    },
+
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  };
+}

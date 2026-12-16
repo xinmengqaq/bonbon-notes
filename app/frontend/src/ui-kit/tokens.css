@@ -1,0 +1,115 @@
+/*
+ * 全项目的取值来源：颜色 / 圆角 / 阴影 / 间距 / 字体。
+ * 取值来自 docs/项目结构.md §11；改这里之前先改设计。
+ *
+ * 这是全项目允许写裸色值的两处之一（另一处是 themes/ 下的覆盖文件）。
+ */
+
+/*
+ * [data-theme="default"] 让主题预览在粉白页面里也能拿到默认暖黑白取值；
+ * 全局默认主题不挂 data-theme 属性，仍靠 :root。
+ */
+:root,
+[data-theme="default"] {
+  /* 颜色：暖黑白（暖白纸面 + 柔黑墨色，无彩色强调色） */
+  --bg: #FAF7F4;
+  --surface: #FFFFFF;
+  --surface-sunken: #F4EFEA;
+  --text: #2E2A28;
+  --text-muted: #6B625D;
+  --text-faint: #948B85;
+  --border: rgba(46, 42, 40, 0.07);
+  --brand: #4A443F;
+  --brand-solid: #2E2A28;
+  --brand-soft: #EDE6DF;
+
+  /* 半透明面板与背景 wash：压在整个窗口底下，不参与文字对比 */
+  --surface-glass: rgba(255, 253, 251, 0.72);
+  --wash-a: rgba(238, 228, 216, 0.9);
+  --wash-b: rgba(228, 220, 212, 0.75);
+
+  /* 功能色四组，各两档：实色给文字和图标，soft 给底色（由实色和纸面调出来，随主题走） */
+  --danger: #A83F5C;
+  --warn: #8A6215;
+  --ok: #2D6F68;
+  --info: #3A5A8A;
+  --danger-soft: color-mix(in srgb, var(--danger) 12%, var(--surface));
+  --warn-soft: color-mix(in srgb, var(--warn) 12%, var(--surface));
+  --ok-soft: color-mix(in srgb, var(--ok) 12%, var(--surface));
+  --info-soft: color-mix(in srgb, var(--info) 12%, var(--surface));
+
+  /* 比普通描边清楚一档：输入框、次级按钮的边 */
+  --border-strong: rgba(46, 42, 40, 0.16);
+
+  /* 圆角 */
+  --radius-2xs: 4px;
+  --radius-xs: 6px;
+  --radius-sm: 10px;
+  --radius-md: 14px;
+  --radius-lg: 20px;
+  --radius-full: 999px;
+
+  /* 阴影：黑阴影在暖底上发脏，用带蓝的 */
+  --shadow: 0 8px 24px rgba(90, 120, 150, 0.08);
+  --shadow-lift: 0 16px 40px rgba(90, 120, 150, 0.14);
+
+  /* 间距 */
+  --space-xs: 4px;
+  --space-sm: 8px;
+  --space-md: 16px;
+  --space-lg: 24px;
+
+  /* 字体：跟系统走，不引远端字体 */
+  --font-sans: system-ui, "Segoe UI", "Microsoft YaHei", sans-serif;
+  --font-serif: "Songti SC", "STSong", "SimSun", serif;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+/*
+ * 页面内所有滚动容器都不显示原生滚动条；滚轮、触控板与键盘翻页照常。
+ * 不在功能模块里各写一遍，也不做自定义滚动条。
+ */
+* {
+  scrollbar-width: none;
+}
+
+*::-webkit-scrollbar {
+  display: none;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+html,
+body {
+  margin: 0;
+}
+
+body {
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* 窗口底纹：外壳与启动页共用，内容都压在它上面。纯装饰，不接指针事件。 */
+.wash {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  background:
+    radial-gradient(56% 44% at 90% -8%, var(--wash-a), transparent 62%),
+    radial-gradient(46% 40% at 1% 104%, var(--wash-b), transparent 62%),
+    linear-gradient(176deg, var(--bg), var(--surface-sunken));
+  pointer-events: none;
+}

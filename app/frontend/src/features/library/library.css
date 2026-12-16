@@ -1,0 +1,252 @@
+.library {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  padding: 14px 11px 8px;
+}
+
+.library__head {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 4px 11px;
+}
+
+.library__title {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+  margin: 0;
+  color: var(--text);
+  font-family: var(--font-serif);
+  font-size: 19px;
+  font-weight: 400;
+  letter-spacing: 0.03em;
+  line-height: 1;
+}
+
+.library__new {
+  flex: 0 0 auto;
+  width: 29px;
+  height: 29px;
+  border-radius: 9px;
+  background: var(--brand-solid);
+  color: var(--surface);
+}
+
+.library__new:not(:disabled):hover {
+  background: var(--brand);
+  color: var(--surface);
+}
+
+.library__en {
+  color: var(--text-faint);
+  font-family: var(--font-sans);
+  font-size: 8.5px;
+  font-weight: 400;
+  letter-spacing: 0.24em;
+  line-height: 1;
+  text-transform: uppercase;
+}
+
+.library__body {
+  flex: 1;
+  min-height: 0;
+  padding: 0 1px 6px;
+  overflow-y: auto;
+}
+
+.library__body:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: -2px;
+  border-radius: var(--radius-sm);
+}
+
+.library__rows {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+/* 一行目录项：点开这一篇；代码里数据行挂在最外层，staggerRows 靠它 */
+.note-row {
+  position: relative;
+}
+
+.note {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr);
+  gap: 9px;
+  width: 100%;
+  padding: 8px 34px 8px 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.note:hover {
+  background: color-mix(in srgb, var(--surface) 78%, transparent);
+}
+
+.note:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 1px;
+}
+
+.note--on {
+  border-color: var(--border-strong);
+  background: var(--surface);
+}
+
+.note--on .note__title {
+  color: var(--brand-solid);
+}
+
+/* 行尾的更多：悬停、键盘进入这一行或菜单展开时才出现 */
+.note-row__more {
+  position: absolute;
+  top: 7px;
+  right: 7px;
+  width: 24px;
+  height: 24px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.note-row:hover .note-row__more,
+.note-row:focus-within .note-row__more,
+.note-row__more[data-state="open"] {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.note__cover {
+  flex: 0 0 auto;
+  width: 32px;
+  height: 32px;
+  overflow: hidden;
+  border-radius: var(--radius-xs);
+  background: var(--surface-sunken);
+  box-shadow: inset 0 0 0 1px var(--border);
+}
+
+.note__cover-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.note__cover-img[data-broken="true"] {
+  display: none;
+}
+
+.note__main {
+  display: block;
+  min-width: 0;
+}
+
+.note__top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.note__title {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text);
+  font-family: var(--font-serif);
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.5;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.note__day {
+  flex: 0 0 auto;
+  color: var(--text-faint);
+  font-size: 9px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.6;
+}
+
+.note__excerpt {
+  display: block;
+  margin-top: 1px;
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: 10.5px;
+  line-height: 1.6;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.note__tags {
+  display: flex;
+  gap: 4px;
+  margin-top: 4px;
+}
+
+.library__skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.skeleton {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr);
+  gap: 9px;
+  padding: 8px;
+}
+
+.skeleton__cover {
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-xs);
+  background: var(--surface-sunken);
+  animation: skeleton-pulse 1.6s ease-in-out infinite;
+}
+
+.skeleton__lines {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding-top: 5px;
+}
+
+.skeleton__line {
+  width: 82%;
+  height: 8px;
+  border-radius: var(--radius-full);
+  background: var(--surface-sunken);
+  animation: skeleton-pulse 1.6s ease-in-out infinite;
+}
+
+.skeleton__line--title {
+  width: 52%;
+  height: 9px;
+}
+
+@keyframes skeleton-pulse {
+  50% {
+    opacity: 0.45;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skeleton__cover,
+  .skeleton__line {
+    animation: none;
+  }
+}

@@ -1,0 +1,51 @@
+.btn {
+  font: inherit;
+  padding: 8px 18px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--text);
+  cursor: pointer;
+}
+
+.btn:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+
+.btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.btn--primary {
+  background: var(--brand-solid);
+  color: var(--surface);
+}
+
+.btn--primary:not(:disabled):hover {
+  background: var(--brand);
+}
+
+.btn--secondary {
+  border-color: var(--border-strong);
+}
+
+.btn--secondary:not(:disabled):hover {
+  background: var(--surface-sunken);
+}
+
+.btn--ghost {
+  background: transparent;
+  color: var(--text-muted);
+}
+
+.btn--ghost:not(:disabled):hover {
+  background: var(--surface-sunken);
+  color: var(--text);
+}
+
+.btn--danger {
+  background: var(--danger);
+  color: var(--surface);
+}

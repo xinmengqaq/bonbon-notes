@@ -1,0 +1,22 @@
+.brand-mark {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  overflow: hidden;
+  padding: 0;
+  border-radius: var(--radius-sm);
+  background: var(--brand-solid);
+  box-shadow:
+    0 6px 14px -8px color-mix(in srgb, var(--brand-solid) 55%, transparent),
+    inset 0 0 0 1px color-mix(in srgb, var(--surface) 18%, transparent);
+  transform: rotate(-4deg);
+  user-select: none;
+}
+
+.brand-mark__image {
+  display: block;
+  width: 80%;
+  height: 80%;
+  object-fit: contain;
+  pointer-events: none;
+}

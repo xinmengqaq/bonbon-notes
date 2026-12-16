@@ -1,0 +1,56 @@
+/*
+ * 编辑器（md-blockkit）的 --mbk-* 变量 → 项目 token。只写这一次。
+ * 必须排在 md-blockkit/style.css 之后：两边都写在 :root 上，后载入的赢。
+ *
+ * 这里只写 var(...) 和由 token 调出来的颜色，不出现裸色值。
+ * 映射指向 token 而不是具体颜色，所以换主题时这个文件不用改。
+ */
+
+:root {
+  /* 纸面：编辑器就是那张纸 */
+  --mbk-color-bg: var(--surface);
+  --mbk-color-surface: var(--surface);
+  --mbk-color-surface-subtle: color-mix(in srgb, var(--surface-sunken) 50%, var(--surface));
+  --mbk-color-surface-muted: var(--surface-sunken);
+
+  /* 文字 */
+  --mbk-color-text: var(--text);
+  --mbk-color-text-muted: var(--text-muted);
+  --mbk-color-text-subtle: var(--text-faint);
+
+  /* 编辑器里的 primary 是「墨色」：主按钮、强调块 */
+  --mbk-color-primary: var(--text);
+  --mbk-color-primary-hover: color-mix(in srgb, var(--text) 85%, black);
+  --mbk-color-primary-pressed: color-mix(in srgb, var(--text) 70%, black);
+  --mbk-color-primary-soft: var(--brand-soft);
+  --mbk-color-primary-subtle: color-mix(in srgb, var(--brand-soft) 50%, var(--surface));
+
+  /* accent 是品牌色：链接、选中、光标块 */
+  --mbk-color-accent: var(--brand);
+  --mbk-color-accent-hover: var(--brand-solid);
+  --mbk-color-accent-soft: var(--brand-soft);
+
+  /* 功能色 */
+  --mbk-color-danger: var(--danger);
+  --mbk-color-danger-soft: var(--danger-soft);
+  --mbk-color-success: var(--ok);
+  --mbk-color-success-soft: var(--ok-soft);
+  --mbk-color-warning: var(--warn);
+  --mbk-color-warning-soft: var(--warn-soft);
+
+  /* 描边与焦点环 */
+  --mbk-color-border: var(--border);
+  --mbk-color-border-strong: var(--border-strong);
+  --mbk-color-focus-ring: color-mix(in srgb, var(--brand) 18%, transparent);
+
+  /*
+   * 圆角：编辑器内部都是小件（行内代码、小块标记、小面板），用小的两档。
+   * 「圆角与内边距成比例」，小件用大圆角会发圆。
+   */
+  --mbk-radius-sm: var(--radius-xs);
+  --mbk-radius-md: var(--radius-xs);
+  --mbk-radius-lg: var(--radius-sm);
+
+  --mbk-shadow-lg: var(--shadow-lift);
+  --mbk-space-md: var(--space-md);
+}

@@ -1,0 +1,118 @@
+.chips {
+  /* 单行：全部 + 最多四个固定标签（每个带 ×）+ …；宽度按槽位算死，长标签在气泡里截断。 */
+  --all-slot: 43px;
+  --tag-max: calc((100% - var(--all-slot) - 16px) / 4);
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 4px;
+  padding: 0 3px 9px;
+}
+
+.chips__tabs {
+  display: flex;
+  flex: 1 1 auto;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.chip {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  min-width: 0;
+  max-width: var(--tag-max);
+  height: 22px;
+  padding: 0 0 0 5px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: 10.5px;
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    background 0.16s ease,
+    border-color 0.16s ease,
+    color 0.16s ease;
+}
+
+.chip--all {
+  flex: 0 0 var(--all-slot);
+  justify-content: center;
+  max-width: none;
+  padding: 0 10px;
+}
+
+/* 长标签吃掉这一行剩下的宽度，短标签保持原样。 */
+.chip--long {
+  flex: 1 1 auto;
+  max-width: none;
+}
+
+.chip__label {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  line-height: 1;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+/* × 始终在标签右侧，占 10px；文字不够时省略号落在它前面。 */
+.chip__unpin {
+  display: grid;
+  flex: 0 0 auto;
+  place-items: center;
+  width: 10px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-2xs);
+  background: transparent;
+  color: var(--text-faint);
+  font: inherit;
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.chip__unpin:hover {
+  background: var(--surface-sunken);
+  color: var(--text);
+}
+
+.chips .chips__more {
+  flex: 0 0 auto;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--radius-xs);
+  color: var(--text-muted);
+}
+
+.chip:not(.chip--on):hover {
+  background: color-mix(in srgb, var(--surface) 85%, transparent);
+  color: var(--text);
+}
+
+.chip:focus-visible,
+.chip:has(:focus-visible) {
+  outline: 2px solid var(--brand);
+  outline-offset: 1px;
+}
+
+.chip--on {
+  background: var(--surface);
+  border-color: var(--border-strong);
+  box-shadow: 0 3px 9px -7px var(--border-strong);
+  color: var(--text);
+}

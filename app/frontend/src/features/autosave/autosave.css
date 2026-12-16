@@ -1,0 +1,29 @@
+.save-state {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 3px;
+  cursor: default;
+}
+
+.save-state i {
+  width: 5px;
+  height: 5px;
+  border-radius: var(--radius-full);
+  background: var(--ok);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 16%, transparent);
+}
+
+.save-state--dirty i {
+  background: var(--warn);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--warn) 18%, transparent);
+}
+
+.save-state--saving i {
+  background: var(--info);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--info) 18%, transparent);
+}
+
+.save-state--failed i {
+  background: var(--danger);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 18%, transparent);
+}

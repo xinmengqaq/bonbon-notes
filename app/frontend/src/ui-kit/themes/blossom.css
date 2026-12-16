@@ -1,0 +1,21 @@
+/*
+ * 粉白主题：只覆盖颜色值。圆角、阴影、间距是产品骨架，不随主题变。
+ * v1 没有切换入口；挂上 data-theme="blossom" 就生效。取值见 docs/项目结构.md §11.4。
+ */
+
+[data-theme="blossom"] {
+  --bg: #FFF8FA;
+  --surface: #FFFDFD;
+  --surface-sunken: #FDF1F5;
+  --surface-glass: rgba(255, 251, 252, 0.66);
+  --text: #4A3D44;
+  --text-muted: #8A7880;
+  --text-faint: #B9A8B1;
+  --border: #F6E6EC;
+  --border-strong: #EED8E1;
+  --brand: #E59AB0;
+  --brand-solid: #D0809A;
+  --brand-soft: #FDEEF3;
+  --wash-a: rgba(255, 226, 238, 0.95);
+  --wash-b: rgba(243, 230, 250, 0.9);
+}

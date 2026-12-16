@@ -1,0 +1,62 @@
+.app {
+  position: relative;
+  height: 100%;
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--text);
+}
+
+/* 首启与启动失败共用一张居中的软卡片 */
+.boot {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  height: 100%;
+  place-items: center;
+  padding: var(--space-lg);
+}
+
+.boot__card {
+  display: grid;
+  gap: var(--space-sm);
+  justify-items: center;
+  width: min(360px, 100%);
+  padding: 34px 28px 30px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface-glass);
+  box-shadow: var(--shadow);
+  backdrop-filter: blur(20px) saturate(120%);
+  text-align: center;
+}
+
+.boot__brand {
+  margin-bottom: var(--space-xs);
+}
+
+.boot__title {
+  margin: 0;
+  color: var(--text);
+  font-family: var(--font-serif);
+  font-size: 26px;
+  font-weight: 400;
+  letter-spacing: 0.1em;
+  line-height: 1.4;
+}
+
+.boot__line {
+  margin: 0 0 var(--space-sm);
+  color: var(--text-muted);
+  font-size: 13px;
+  line-height: 1.8;
+}
+
+.boot__error {
+  margin: 0 0 var(--space-sm);
+  padding: var(--space-sm) 12px;
+  border-radius: var(--radius-sm);
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: 12px;
+  line-height: 1.7;
+}

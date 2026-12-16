@@ -1,0 +1,14 @@
+.crash {
+  min-height: 100vh;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: var(--space-md);
+  background: var(--bg);
+  color: var(--text);
+  text-align: center;
+}
+
+.crash__message {
+  margin: 0;
+}
