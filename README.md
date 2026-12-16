@@ -13,7 +13,7 @@
 <p align="center">
   <img alt="version" src="https://img.shields.io/badge/version-0.1.0-d96b8b">
   <img alt="platform" src="https://img.shields.io/badge/platform-Windows-0078D4">
-  <img alt="Markdown" src="https://img.shields.io/badge/Markdown-本地存储-353535?logo=markdown&amp;logoColor=white">
+  <img alt="mygo" src="https://img.shields.io/badge/mygo-桌面框架-2f81f7">
   <img alt="md-blockkit" src="https://img.shields.io/badge/md--blockkit-0.2.0-b35f82">
 </p>
 
