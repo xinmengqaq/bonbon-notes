@@ -17,7 +17,7 @@
   <img alt="md-blockkit" src="https://img.shields.io/badge/md--blockkit-0.2.0-b35f82">
 </p>
 
-糖纸（bonbon-notes）是一款本地优先的 Windows 块编辑笔记软件。你可以像平常一样从第一行开始写，也可以先记下几句摘抄、插一张照片，等想好怎么写了，再把最喜欢的那句话挪到开头。段落、图片、表格都能单独移动，写好的笔记则是一篇篇 Markdown 文件，放在你自己选的文件夹里。
+糖纸（bonbon-notes）是一款本地单机 Windows 块编辑笔记软件。你可以像平常一样从第一行开始写，也可以先记下几句摘抄、插一张照片，等想好怎么写了，再把最喜欢的那句话挪到开头。段落、图片、表格都能单独移动，写好的笔记则是一篇篇 Markdown 文件，放在你自己选的文件夹里。
 
 > **当前版本为 0.1.0，功能不完善。** 具体可用范围见[当前版本](#当前版本)，下载和版本说明见 [GitHub Releases](https://github.com/xinmengqaq/bonbon-notes/releases)。
 
