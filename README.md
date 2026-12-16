@@ -136,7 +136,6 @@ flowchart TB
 
 感谢这些项目：
 
-- [md-blockkit](https://www.npmjs.com/package/md-blockkit)：块编辑、图片和表格编辑，以及 Markdown 读写。
 - [mygo](https://github.com/egoist/mygo)：桌面窗口和本地文件操作所需的原生能力。
 - [React](https://react.dev/)、[Radix UI](https://www.radix-ui.com/) 和 [Lucide](https://lucide.dev/)：界面、交互组件和图标。
 - [GSAP](https://gsap.com/)：界面动效。
