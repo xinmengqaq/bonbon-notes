@@ -1,12 +1,39 @@
-import { useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
-import { Button, EmptyState, Icon, IconButton, Menu, Tag, staggerRows } from "../../ui-kit/index.ts";
-import type { LibraryView, NoteMenuAction, NoteRow } from "./store.ts";
+import {
+  Button,
+  EmptyState,
+  Icon,
+  IconButton,
+  Menu,
+  Tag,
+  animateRowsEnter,
+  animateRowsToPositions,
+  captureRowPositions,
+  spinOnce,
+  staggerRows,
+} from "../../ui-kit/index.ts";
+import type { RowPositions } from "../../ui-kit/index.ts";
+import type { LibraryView, NoteRow } from "./store.ts";
 import "./library.css";
+
+/** 目录菜单里的一个动作：id 交给 app 的动作表，目录不判断业务。 */
+export interface NoteActionItem {
+  id: string;
+  label: string;
+}
+
+/** 无结果空态的恢复动作；由根层按搜索/标签状态选好文案与回调，目录不判断业务。 */
+export interface LibraryEmptyAction {
+  label: string;
+  onClick: () => void;
+}
 
 export interface LibraryProps {
   /** 整库的载入状态；决定骨架、空库和失败。 */
   view: LibraryView;
+  /** 整库行（稳定顺序）；只用于识别真正新增的行，不受筛选影响。 */
+  allRows: readonly NoteRow[];
   /** 经搜索和标签筛过的行。 */
   rows: NoteRow[];
   /** 搜索框，由 search 模块画。 */
@@ -18,42 +45,89 @@ export interface LibraryProps {
   /** 封面相对路径换页面能加载的地址；由 app 传。 */
   coverUrl: (cover: string) => string;
   onOpen: (id: string) => void;
-  /** 行尾「更多」里的编辑；由 app 决定打开哪篇。 */
-  onEdit: (id: string) => void;
   /** 新建一篇；目录还在载入或载入失败时按钮不可用。 */
   onCreate: () => void;
-  /** 复制一份；副本由 app 插进目录，不切当前页。 */
-  onDuplicate: (id: string) => void;
-  /** 删除；确认与提示由 app 管。 */
-  onDelete: (id: string) => void;
-  /** 行右键：后端弹原生菜单，这里只把选中的动作交回来。 */
-  onNoteMenu: (id: string, x: number, y: number) => Promise<NoteMenuAction | null>;
+  /** 手动按最近更新重新排序；不自动随保存重排。 */
+  onRefreshOrder: () => void;
+  /** 无结果时由根层组合好的唯一恢复按钮；没有筛选时不传。 */
+  emptyRecovery?: LibraryEmptyAction;
+  /** 笔记动作（编辑 / 复制一份 / 删除），由 app 从动作表传入。 */
+  noteActions: readonly NoteActionItem[];
+  /** 菜单选中动作：只回传动作 id 与笔记 id，确认与弹窗归 app。 */
+  onAction: (actionId: string, noteId: string) => void;
+  /** 行右键：后端弹原生菜单，结果交回 app 走同一个动作表。 */
+  onNoteMenu: (id: string, x: number, y: number) => void;
   onRetry: () => void;
 }
 
-/** 目录：列出整库的笔记，点一行打开页签；筛选是 app 组合出来的。 */
+/** 目录：列出整库的笔记，点一行打开页签；筛选与动作分发都是 app 组合出来的。 */
 export function Library({
   view,
+  allRows,
   rows,
   search,
   tags,
   activeId,
   coverUrl,
   onOpen,
-  onEdit,
   onCreate,
-  onDuplicate,
-  onDelete,
+  onRefreshOrder,
+  emptyRecovery,
+  noteActions,
+  onAction,
   onNoteMenu,
   onRetry,
 }: LibraryProps) {
   const body = useRef<HTMLDivElement>(null);
+  const sortIcon = useRef<HTMLSpanElement>(null);
+  const knownIds = useRef(new Set<string>());
+  const readyEntered = useRef(false);
+  const pendingReorder = useRef<RowPositions | null>(null);
+  const ready = view.status === "ready";
 
-  useEffect(() => {
-    if (view.status === "ready" && body.current !== null) {
-      staggerRows(body.current);
+  useLayoutEffect(() => {
+    if (!ready) {
+      readyEntered.current = false;
+      knownIds.current = new Set();
+      pendingReorder.current = null;
+      return;
     }
-  }, [view.status]);
+    const currentAll = new Set(allRows.map((row) => row.id));
+    if (!readyEntered.current) {
+      readyEntered.current = true;
+      knownIds.current = currentAll;
+      if (body.current !== null) {
+        staggerRows(body.current);
+      }
+    } else {
+      const fresh = new Set([...currentAll].filter((id) => !knownIds.current.has(id)));
+      knownIds.current = currentAll;
+      if (fresh.size > 0 && body.current !== null) {
+        const entering = [
+          ...body.current.querySelectorAll<HTMLElement>(".note-row"),
+        ].filter(
+          (element) =>
+            element.dataset.noteId !== undefined && fresh.has(element.dataset.noteId),
+        );
+        animateRowsEnter(entering);
+      }
+    }
+    const before = pendingReorder.current;
+    if (before !== null) {
+      pendingReorder.current = null;
+      animateRowsToPositions(body.current, before, ".note-row");
+    }
+  }, [ready, allRows]);
+
+  function refreshOrder(): void {
+    if (body.current !== null) {
+      pendingReorder.current = captureRowPositions(body.current, ".note-row");
+    }
+    if (sortIcon.current !== null) {
+      spinOnce(sortIcon.current);
+    }
+    onRefreshOrder();
+  }
 
   return (
     <section className="library" aria-label="目录">
@@ -62,14 +136,26 @@ export function Library({
           糖纸
           <span className="library__en">sugar wrap</span>
         </h1>
-        <IconButton
-          className="library__new"
-          label="写一页"
-          disabled={view.status !== "ready"}
-          onClick={onCreate}
-        >
-          <Icon name="plus" size={15} strokeWidth={2} />
-        </IconButton>
+        <div className="library__actions">
+          <IconButton
+            className="library__sort"
+            label="刷新排序"
+            disabled={view.status !== "ready"}
+            onClick={refreshOrder}
+          >
+            <span className="library__sort-icon" ref={sortIcon} aria-hidden="true">
+              <Icon name="refresh" size={15} strokeWidth={1.9} />
+            </span>
+          </IconButton>
+          <IconButton
+            className="library__new"
+            label="写一页"
+            disabled={view.status !== "ready"}
+            onClick={onCreate}
+          >
+            <Icon name="plus" size={15} strokeWidth={2} />
+          </IconButton>
+        </div>
       </header>
 
       {search}
@@ -102,7 +188,17 @@ export function Library({
         ) : null}
 
         {view.status === "ready" && view.rows.length > 0 && rows.length === 0 ? (
-          <EmptyState icon="cloud" title="没有找到" />
+          <EmptyState
+            icon="cloud"
+            title="没有找到"
+            action={
+              emptyRecovery === undefined ? undefined : (
+                <Button variant="primary" onClick={emptyRecovery.onClick}>
+                  {emptyRecovery.label}
+                </Button>
+              )
+            }
+          />
         ) : null}
 
         {view.status === "ready" && rows.length > 0 ? (
@@ -114,9 +210,8 @@ export function Library({
                 active={row.id === activeId}
                 coverUrl={coverUrl}
                 onOpen={onOpen}
-                onEdit={onEdit}
-                onDuplicate={onDuplicate}
-                onDelete={onDelete}
+                actions={noteActions}
+                onAction={onAction}
                 onNoteMenu={onNoteMenu}
               />
             ))}
@@ -132,19 +227,17 @@ function Note({
   active,
   coverUrl,
   onOpen,
-  onEdit,
-  onDuplicate,
-  onDelete,
+  actions,
+  onAction,
   onNoteMenu,
 }: {
   row: NoteRow;
   active: boolean;
   coverUrl: (cover: string) => string;
   onOpen: (id: string) => void;
-  onEdit: (id: string) => void;
-  onDuplicate: (id: string) => void;
-  onDelete: (id: string) => void;
-  onNoteMenu: (id: string, x: number, y: number) => Promise<NoteMenuAction | null>;
+  actions: readonly NoteActionItem[];
+  onAction: (actionId: string, noteId: string) => void;
+  onNoteMenu: (id: string, x: number, y: number) => void;
 }) {
   /** 加载失败的封面地址；换新封面后地址变了就重新尝试。 */
   const [failedCover, setFailedCover] = useState<string | null>(null);
@@ -154,21 +247,14 @@ function Note({
     <div
       className="note-row"
       data-row
+      data-note-id={row.id}
       onContextMenu={(event) => {
         // 右键交给 mygo 的原生菜单；默认的 WebView 菜单是英文的，也不带笔记动作。
         event.preventDefault();
         const rect = event.currentTarget.getBoundingClientRect();
         const x = Math.round(event.clientX === 0 ? rect.left + 24 : event.clientX);
         const y = Math.round(event.clientY === 0 ? rect.top + rect.height / 2 : event.clientY);
-        void onNoteMenu(row.id, x, y).then((action) => {
-          if (action === "edit") {
-            onEdit(row.id);
-          } else if (action === "duplicate") {
-            onDuplicate(row.id);
-          } else if (action === "delete") {
-            onDelete(row.id);
-          }
-        });
+        onNoteMenu(row.id, x, y);
       }}
     >
       <button
@@ -217,11 +303,10 @@ function Note({
       <Menu
         className="note-row__more"
         label="笔记更多"
-        items={[
-          { label: "编辑", onSelect: () => onEdit(row.id) },
-          { label: "复制一份", onSelect: () => onDuplicate(row.id) },
-          { label: "删除", onSelect: () => onDelete(row.id) },
-        ]}
+        items={actions.map((action) => ({
+          label: action.label,
+          onSelect: () => onAction(action.id, row.id),
+        }))}
       />
     </div>
   );

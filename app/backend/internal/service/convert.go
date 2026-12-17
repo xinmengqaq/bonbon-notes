@@ -51,11 +51,15 @@ func codeOf(err error) errs.Code {
 		return errs.PlatformFailed
 	case errors.Is(err, errExternalURL), errors.Is(err, errExternalOpen):
 		return errs.LinkOpenFailed
+	case errors.Is(err, errUpdateTarget), errors.Is(err, errUpdateDownload), errors.Is(err, errUpdateBusy):
+		return errs.DownloadFailed
+	case errors.Is(err, errUpdateInstaller):
+		return errs.InstallerOpenFailed
 	case errors.Is(err, boot.ErrNotWritable):
 		return errs.RootNotWritable
 	case errors.Is(err, boot.ErrCorrupted):
 		return errs.ConfigCorrupted
-	case errors.Is(err, settings.ErrInvalidTheme):
+	case errors.Is(err, settings.ErrInvalidTheme), errors.Is(err, settings.ErrInvalidCodeBlock):
 		return errs.SettingsInvalid
 	case errors.Is(err, library.ErrUnavailable):
 		return errs.ReadFailed

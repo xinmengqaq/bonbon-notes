@@ -1,6 +1,13 @@
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
-import { useCallback, useRef } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Icon } from "../icons.ts";
+import {
+  animateMenuIn,
+  animateMenuOut,
+  cancelMotion,
+  surfaceMotionAction,
+  useMotionPresence,
+} from "../motion.ts";
 import { IconButton } from "./IconButton.tsx";
 import "./menu.css";
 
@@ -54,79 +61,133 @@ export function Menu({
   align = "start",
   side = "bottom",
 }: MenuProps) {
-  // 选中的动作等菜单收完再跑：弹窗记住的「原来的焦点」才是触发按钮，而不是即将卸掉的菜单项。
+  const [open, setOpen] = useState(false);
+  const { mounted, exiting } = useMotionPresence(open, "menu");
+  const trigger = useRef<HTMLButtonElement | null>(null);
+  const content = useRef<HTMLDivElement | null>(null);
+  const [contentNode, setContentNode] = useState<HTMLDivElement | null>(null);
+  /** 选中普通项后要执行的动作；等菜单关闭提交且焦点先归位后再调，不等待退场动画。 */
   const selected = useRef<(() => void) | null>(null);
-  const measure = useCallback((panel: HTMLDivElement | null) => {
+  const wasOpen = useRef(false);
+
+  const attachContent = useCallback((panel: HTMLDivElement | null) => {
+    content.current = panel;
+    // Radix Portal 在下一帧才挂载内容；节点状态作为入场触发信号，重渲染不重播。
+    setContentNode(panel);
     if (panel === null) {
       return;
     }
     syncScrollFade(panel);
     // 挂载这一帧的尺寸已经稳定，下一帧再量一次，字体与换行都算进去。
-    window.requestAnimationFrame(() => syncScrollFade(panel));
+    window.requestAnimationFrame(() => {
+      if (content.current === panel) {
+        syncScrollFade(panel);
+      }
+    });
   }, []);
 
+  useLayoutEffect(() => {
+    const action = surfaceMotionAction(mounted, exiting, contentNode !== null);
+    if (contentNode === null || action === "idle") {
+      return;
+    }
+    const node = contentNode;
+    node.inert = exiting;
+    if (action === "exit") {
+      animateMenuOut(node);
+    } else {
+      animateMenuIn(node, side);
+    }
+    return () => {
+      cancelMotion(node);
+    };
+  }, [contentNode, mounted, exiting, side]);
+
+  useEffect(() => {
+    if (open || !wasOpen.current) {
+      return;
+    }
+    wasOpen.current = false;
+    const action = selected.current;
+    selected.current = null;
+    // 菜单已经退出焦点陷阱（open=false）且内容 inert；先归位触发按钮，再执行动作。
+    // 动作在退场同时执行，不等待退场时长；弹窗记住的焦点才是触发按钮而不是将卸掉的菜单项。
+    trigger.current?.focus();
+    if (action !== null) {
+      action();
+    }
+  }, [open]);
+
+  function handleOpenChange(next: boolean): void {
+    if (next) {
+      wasOpen.current = true;
+    }
+    setOpen(next);
+  }
+
   return (
-    <DropdownMenu.Root>
+    <DropdownMenu.Root open={open} onOpenChange={handleOpenChange}>
       <DropdownMenu.Trigger asChild>
-        <IconButton label={label} className={className}>
+        <IconButton ref={trigger} label={label} className={className}>
           <Icon name="more" size={16} />
         </IconButton>
       </DropdownMenu.Trigger>
-      <DropdownMenu.Portal>
-        <DropdownMenu.Content
-          ref={measure}
-          className={["menu", contentClassName].filter(Boolean).join(" ")}
-          sideOffset={6}
-          side={side}
-          align={align}
-          collisionPadding={8}
-          onScroll={(event) => syncScrollFade(event.currentTarget)}
-          onCloseAutoFocus={() => {
-            const action = selected.current;
-            selected.current = null;
-            if (action !== null) {
-              // Radix 在这一步把焦点还给触发按钮；等它落地后再开弹窗，关掉时焦点才回得到目录。
-              window.setTimeout(action, 0);
-            }
-          }}
-        >
-          {items.map((item) =>
-            item.checkable === true ? (
-              <DropdownMenu.CheckboxItem
-                key={item.label}
-                className="menu__item"
-                checked={item.active === true}
-                disabled={item.disabled}
-                title={item.title}
-                data-active={item.active === true ? "true" : undefined}
-                data-current={item.current === true ? "true" : undefined}
-                aria-current={item.current === true ? "true" : undefined}
-                onSelect={(event) => {
-                  // 开关项不收起菜单：连续点几个固定标签时不用反复重开。
-                  event.preventDefault();
-                  item.onSelect();
-                }}
-              >
-                {item.label}
-              </DropdownMenu.CheckboxItem>
-            ) : (
-              <DropdownMenu.Item
-                key={item.label}
-                className="menu__item"
-                disabled={item.disabled}
-                title={item.title}
-                data-active={item.active === true ? "true" : undefined}
-                aria-current={item.active === true ? "true" : undefined}
-                onSelect={() => {
-                  selected.current = item.onSelect;
-                }}
-              >
-                {item.label}
-              </DropdownMenu.Item>
-            ),
-          )}
-        </DropdownMenu.Content>
-      </DropdownMenu.Portal>
+      {mounted ? (
+        <DropdownMenu.Portal forceMount>
+          <DropdownMenu.Content
+            ref={attachContent}
+            forceMount
+            className={["menu", contentClassName].filter(Boolean).join(" ")}
+            sideOffset={6}
+            side={side}
+            align={align}
+            collisionPadding={8}
+            data-exiting={exiting ? "true" : undefined}
+            onScroll={(event) => syncScrollFade(event.currentTarget)}
+            onCloseAutoFocus={(event) => {
+              // 焦点归位与后续动作在关闭提交后的 effect 里立即做，不受退场时长影响；
+              // 这里阻止 Radix 在退场卸载时再抢一次焦点。
+              event.preventDefault();
+            }}
+          >
+            {items.map((item) =>
+              item.checkable === true ? (
+                <DropdownMenu.CheckboxItem
+                  key={item.label}
+                  className="menu__item"
+                  checked={item.active === true}
+                  disabled={item.disabled}
+                  title={item.title}
+                  data-active={item.active === true ? "true" : undefined}
+                  data-current={item.current === true ? "true" : undefined}
+                  aria-current={item.current === true ? "true" : undefined}
+                  onSelect={(event) => {
+                    // 开关项不收起菜单：连续点几个固定标签时不用反复重开。
+                    event.preventDefault();
+                    item.onSelect();
+                  }}
+                >
+                  {item.label}
+                </DropdownMenu.CheckboxItem>
+              ) : (
+                <DropdownMenu.Item
+                  key={item.label}
+                  className="menu__item"
+                  disabled={item.disabled}
+                  title={item.title}
+                  data-active={item.active === true ? "true" : undefined}
+                  aria-current={item.active === true ? "true" : undefined}
+                  onSelect={() => {
+                    selected.current = item.onSelect;
+                  }}
+                >
+                  {item.label}
+                </DropdownMenu.Item>
+              ),
+            )}
+          </DropdownMenu.Content>
+        </DropdownMenu.Portal>
+      ) : null}
     </DropdownMenu.Root>
   );
 }

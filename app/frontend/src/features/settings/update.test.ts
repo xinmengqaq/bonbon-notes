@@ -4,6 +4,9 @@ import {
   APP_VERSION,
   checkForUpdate,
   compareVersions,
+  downloadPercent,
+  formatPlatform,
+  installerName,
   normalizeVersion,
   parseVersion,
   type FetchLike,
@@ -44,7 +47,7 @@ test("版本解析与比较：v 前缀、大小版本、预发布与非法输入
   assert.equal(compareVersions("0.2.0-beta.1", "0.2.0-beta"), 1);
   assert.equal(compareVersions("0.2.0-1", "0.2.0-alpha"), -1);
   assert.equal(compareVersions("bad", "0.1.0"), null);
-  assert.equal(APP_VERSION, "0.1.0");
+  assert.equal(APP_VERSION, "0.1.1");
 });
 
 test("仓库地址为空或不合法时直接失败，不发请求", async () => {
@@ -87,9 +90,95 @@ test("发现新版本：请求 latest release，规范化版本与发布页地�
     status: "available",
     version: "0.2.0",
     url: "https://github.com/acme/tangzhi/releases/tag/v0.2.0",
+    installer: null,
   });
   assert.equal(seenUrl, "https://api.github.com/repos/acme/tangzhi/releases/latest");
   assert.equal(seenAccept, "application/vnd.github+json");
+});
+
+test("按当前架构从 release 资产中匹配安装包，缺失时不伪造下载地址", async () => {
+  const armUrl = "https://github.com/acme/tangzhi/releases/download/v0.2.0/tangzhi-setup-0.2.0-arm64.exe";
+  const release = {
+    tag_name: "v0.2.0",
+    assets: [
+      {
+        name: "tangzhi-setup-0.2.0-amd64.exe",
+        browser_download_url:
+          "https://github.com/acme/tangzhi/releases/download/v0.2.0/tangzhi-setup-0.2.0-amd64.exe",
+        size: 100,
+      },
+      { name: "tangzhi-setup-0.2.0-arm64.exe", browser_download_url: armUrl, size: 200 },
+      { name: "tangzhi-0.2.0-arm64.exe", browser_download_url: "https://example.invalid/a", size: 1 },
+    ],
+  };
+  const matched = await checkForUpdate({
+    repoUrl: REPO,
+    currentVersion: "0.1.0",
+    arch: "arm64",
+    fetch: async () => reply(true, release),
+  });
+  assert.deepEqual(matched, {
+    status: "available",
+    version: "0.2.0",
+    url: "https://github.com/acme/tangzhi/releases/tag/v0.2.0",
+    installer: { name: "tangzhi-setup-0.2.0-arm64.exe", url: armUrl, size: 200 },
+  });
+
+  const missing: unknown[] = [
+    { tag_name: "v0.2.0" },
+    { tag_name: "v0.2.0", assets: "bad" },
+    {
+      tag_name: "v0.2.0",
+      assets: [{ name: "tangzhi-setup-0.2.0-amd64.exe", browser_download_url: "", size: 1 }],
+    },
+    {
+      tag_name: "v0.2.0",
+      assets: [{ name: "tangzhi-setup-0.2.0-amd64.exe", browser_download_url: "x", size: -1 }],
+    },
+    {
+      tag_name: "v0.2.0",
+      assets: [
+        {
+          name: "tangzhi-setup-0.2.0-amd64.exe",
+          browser_download_url:
+            "https://github.com/acme/tangzhi/releases/download/v0.2.0/tangzhi-setup-0.2.0-arm64.exe",
+          size: 1,
+        },
+      ],
+    },
+  ];
+  for (const data of missing) {
+    const result = await checkForUpdate({
+      repoUrl: REPO,
+      currentVersion: "0.1.0",
+      arch: "amd64",
+      fetch: async () => reply(true, data),
+    });
+    assert.deepEqual(result, {
+      status: "available",
+      version: "0.2.0",
+      url: "https://github.com/acme/tangzhi/releases/tag/v0.2.0",
+      installer: null,
+    });
+  }
+  assert.equal(installerName("0.2.0", "amd64"), "tangzhi-setup-0.2.0-amd64.exe");
+});
+
+test("系统版本显示与下载百分比在边界输入下安全", () => {
+  assert.equal(
+    formatPlatform({ os: "Windows 11", version: "10.0.26200", arch: "amd64" }),
+    "Windows 11 (x64) · 10.0.26200",
+  );
+  assert.equal(formatPlatform({ os: "Windows 10", version: "", arch: "arm64" }), "Windows 10 (ARM64)");
+  assert.equal(formatPlatform({ os: "Linux", version: "6.1.0", arch: "riscv64" }), "Linux (riscv64) · 6.1.0");
+  assert.equal(formatPlatform({ os: "", version: "", arch: "" }), "");
+
+  assert.equal(downloadPercent(0, 100), 0);
+  assert.equal(downloadPercent(42.6, 100), 43);
+  assert.equal(downloadPercent(150, 100), 100);
+  assert.equal(downloadPercent(10, 0), 0);
+  assert.equal(downloadPercent(-5, 100), 0);
+  assert.equal(downloadPercent(10, Number.NaN), 0);
 });
 
 test("同版本或更旧版本算已是最新", async () => {

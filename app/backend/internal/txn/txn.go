@@ -38,7 +38,7 @@ type Tx struct {
 	effects []effect
 }
 
-// Begin 要求 root 里已有 .staged 与 .journal（boot 建）。
+// Begin 要求 root 里已有 .bonbon-notes/staged 与 .bonbon-notes/journal（boot 建）。
 func Begin(root string) *Tx {
 	return &Tx{root: root, id: strings.ToLower(rand.Text()[:13])}
 }
@@ -58,7 +58,7 @@ func (t *Tx) Remove(target string, oldSum string) {
 	t.effects = append(t.effects, effect{Kind: kindRemove, Target: target, OldSum: oldSum, pre: preRemove})
 }
 
-// Commit 返回被顶替或移除的旧文件（.staged 里的绝对路径），以及每个 Put 目标在落位前的 mtime，
+// Commit 返回被顶替或移除的旧文件（staged 目录里的绝对路径），以及每个 Put 目标在落位前的 mtime，
 // 由调用方处置。mtimes 的 key 是 Put 时的原样相对路径（斜杠形式）；mtime 不能提交后再 stat，
 // 那会把别的程序刚写进来的时间当成我们的令牌（见 SaveBody 的 baseMtime）。
 // 失败时的错误见 ErrRolledBack / ErrRollbackFailed / fs.ErrExist / ErrTargetChanged。

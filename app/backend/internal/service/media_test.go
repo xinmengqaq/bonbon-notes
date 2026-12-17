@@ -18,9 +18,17 @@ import (
 	"strings"
 	"testing"
 
+	"tangzhi/internal/library"
 	"tangzhi/internal/media"
 	"tangzhi/internal/note"
 )
+
+func writeBytes(path string, data []byte, _ os.FileMode) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(path, data, 0o666)
+}
 
 func coverPNG(t *testing.T, w, h int, alpha bool) []byte {
 	t.Helper()
@@ -60,12 +68,15 @@ func b64(b []byte) string { return base64.StdEncoding.EncodeToString(b) }
 
 // coverRelPattern 只认目录、id 前缀与扩展名；随机段每次写都会变。
 func coverRelPattern(id, ext string) *regexp.Regexp {
-	return regexp.MustCompile("^covers/" + regexp.QuoteMeta(media.CoverName(id)) + `-[a-z2-7]{8}` + regexp.QuoteMeta(ext) + "$")
+	return regexp.MustCompile("^" + regexp.QuoteMeta(library.CoversDir) + "/" + regexp.QuoteMeta(media.CoverName(id)) + `-[a-z2-7]{8}` + regexp.QuoteMeta(ext) + "$")
 }
 
 func dirEmpty(t *testing.T, root, dir string) bool {
 	t.Helper()
-	ents, err := os.ReadDir(filepath.Join(root, dir))
+	ents, err := os.ReadDir(filepath.Join(root, filepath.FromSlash(dir)))
+	if os.IsNotExist(err) {
+		return true
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +90,7 @@ func TestCreateWritesTheCoverAndTheNoteInOneTxn(t *testing.T) {
 
 	n := mustCreate(t, s, MetaInput{Title: &title, Cover: &CoverInput{Data: b64(coverPNG(t, 8, 8, true))}})
 
-	wantRel := "covers/" + media.CoverName(n.ID) + "-<8 base32>.png"
+	wantRel := library.CoversDir + "/" + media.CoverName(n.ID) + "-<8 base32>.png"
 	if !coverRelPattern(n.ID, ".png").MatchString(n.Cover) {
 		t.Errorf("cover = %q, want %s", n.Cover, wantRel)
 	}
@@ -102,10 +113,10 @@ func TestCreateWritesTheCoverAndTheNoteInOneTxn(t *testing.T) {
 	if n.MTime != mustStat(t, filepath.Join(root, filepath.FromSlash(n.Path))).ModTime().UnixMilli() {
 		t.Errorf("returned mtime = %d, on disk %d", n.MTime, mustStat(t, filepath.Join(root, filepath.FromSlash(n.Path))).ModTime().UnixMilli())
 	}
-	assertDirsEmpty(t, root, ".staged", ".journal")
-	if dirEmpty(t, root, notesDir) {
-		t.Error("no note was written")
+	if n.Path != "带封面.md" {
+		t.Errorf("path = %q, want the new note in the library root", n.Path)
 	}
+	assertDirsEmpty(t, root, library.StagedDir, library.JournalDir)
 }
 
 func mustStat(t *testing.T, path string) os.FileInfo {
@@ -136,10 +147,10 @@ func TestCreateWithABadCoverWritesNothing(t *testing.T) {
 		if after := noteFiles(t, root); len(after) != 0 {
 			t.Errorf("%s: a rejected create wrote notes: %v", name, after)
 		}
-		if !dirEmpty(t, root, "covers") {
+		if !dirEmpty(t, root, library.CoversDir) {
 			t.Errorf("%s: a rejected create wrote a cover", name)
 		}
-		if !dirEmpty(t, root, "media") {
+		if !dirEmpty(t, root, library.MediaDir) {
 			t.Errorf("%s: a rejected create wrote to media/", name)
 		}
 	}
@@ -150,7 +161,7 @@ func TestUpdateMetaReplacesTheCover(t *testing.T) {
 	writeNote(t, root, "notes/三月.md", "---\nid: 7f3a2c\ncover: covers/7f3a2c.jpg\ntags: [日记]\n---\n正文\n")
 	s := startWith(t, root)
 	oldCover := filepath.Join(root, "covers", "7f3a2c.jpg")
-	if err := os.WriteFile(oldCover, []byte("old cover"), 0o666); err != nil {
+	if err := writeBytes(oldCover, []byte("old cover"), 0o666); err != nil {
 		t.Fatal(err)
 	}
 	n := findNote(t, listed(t, s), "notes/三月.md")
@@ -174,7 +185,7 @@ func TestUpdateMetaReplacesTheCover(t *testing.T) {
 	if !strings.Contains(content, "tags:") {
 		t.Error("the tags were dropped by a cover change")
 	}
-	assertDirsEmpty(t, root, ".staged", ".journal")
+	assertDirsEmpty(t, root, library.StagedDir, library.JournalDir)
 }
 
 func TestUpdateMetaReplacesTheCoverEvenWhenTheExtensionStays(t *testing.T) {
@@ -182,7 +193,7 @@ func TestUpdateMetaReplacesTheCoverEvenWhenTheExtensionStays(t *testing.T) {
 	writeNote(t, root, "notes/三月.md", "---\nid: 7f3a2c\ncover: covers/7f3a2c.jpg\n---\n正文\n")
 	s := startWith(t, root)
 	coverPath := filepath.Join(root, "covers", "7f3a2c.jpg")
-	if err := os.WriteFile(coverPath, []byte("old cover"), 0o666); err != nil {
+	if err := writeBytes(coverPath, []byte("old cover"), 0o666); err != nil {
 		t.Fatal(err)
 	}
 	n := findNote(t, listed(t, s), "notes/三月.md")
@@ -207,7 +218,7 @@ func TestUpdateMetaReplacesTheCoverEvenWhenTheExtensionStays(t *testing.T) {
 	if saved := s.SaveBody(SaveInput{ID: n.ID, Body: "改过\n", BaseMTime: got.MTime}); !saved.OK {
 		t.Errorf("SaveBody() after a cover change = %+v", saved)
 	}
-	assertDirsEmpty(t, root, ".staged", ".journal")
+	assertDirsEmpty(t, root, library.StagedDir, library.JournalDir)
 }
 
 func TestUpdateMetaClearsTheCover(t *testing.T) {
@@ -215,7 +226,7 @@ func TestUpdateMetaClearsTheCover(t *testing.T) {
 	writeNote(t, root, "notes/三月.md", "---\nid: 7f3a2c\ncover: covers/7f3a2c.jpg\n---\n正文\n")
 	s := startWith(t, root)
 	coverPath := filepath.Join(root, "covers", "7f3a2c.jpg")
-	if err := os.WriteFile(coverPath, []byte("old cover"), 0o666); err != nil {
+	if err := writeBytes(coverPath, []byte("old cover"), 0o666); err != nil {
 		t.Fatal(err)
 	}
 	n := findNote(t, listed(t, s), "notes/三月.md")
@@ -235,7 +246,7 @@ func TestUpdateMetaClearsTheCover(t *testing.T) {
 	if strings.Contains(content, "null") {
 		t.Errorf("an empty cover leaked a null into the frontmatter:\n%s", content)
 	}
-	assertDirsEmpty(t, root, ".staged", ".journal")
+	assertDirsEmpty(t, root, library.StagedDir, library.JournalDir)
 }
 
 func TestUpdateMetaLeavesExternalCoversAlone(t *testing.T) {
@@ -245,7 +256,7 @@ func TestUpdateMetaLeavesExternalCoversAlone(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(external), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(external, coverPNG(t, 4, 4, true), 0o666); err != nil {
+	if err := writeBytes(external, coverPNG(t, 4, 4, true), 0o666); err != nil {
 		t.Fatal(err)
 	}
 	s := startWith(t, root)
@@ -275,7 +286,7 @@ func TestUpdateMetaRejectsABadCoverWithoutWriting(t *testing.T) {
 	writeNote(t, root, "notes/三月.md", "---\nid: 7f3a2c\ncover: covers/7f3a2c.png\ntags: [日记]\n---\n正文\n")
 	s := startWith(t, root)
 	coverPath := filepath.Join(root, "covers", "7f3a2c.png")
-	if err := os.WriteFile(coverPath, []byte("old cover"), 0o666); err != nil {
+	if err := writeBytes(coverPath, []byte("old cover"), 0o666); err != nil {
 		t.Fatal(err)
 	}
 	n := findNote(t, listed(t, s), "notes/三月.md")
@@ -300,7 +311,7 @@ func TestUpdateMetaRejectsABadCoverWithoutWriting(t *testing.T) {
 	if got, err := os.ReadFile(coverPath); err != nil || string(got) != "old cover" {
 		t.Errorf("a rejected cover changed the old file: %q, %v", got, err)
 	}
-	assertDirsEmpty(t, root, ".staged", ".journal")
+	assertDirsEmpty(t, root, library.StagedDir, library.JournalDir)
 }
 
 func TestUpdateMetaChangesTitleAndCoverTogether(t *testing.T) {
@@ -329,7 +340,7 @@ func TestUpdateMetaChangesTitleAndCoverTogether(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(got.Cover))); err != nil {
 		t.Errorf("the cover is missing: %v", err)
 	}
-	assertDirsEmpty(t, root, ".staged", ".journal")
+	assertDirsEmpty(t, root, library.StagedDir, library.JournalDir)
 }
 
 func TestDuplicateCopiesTheCover(t *testing.T) {
@@ -338,7 +349,7 @@ func TestDuplicateCopiesTheCover(t *testing.T) {
 	s := startWith(t, root)
 	srcCover := filepath.Join(root, "covers", "7f3a2c.png")
 	srcBytes := coverPNG(t, 6, 6, true)
-	if err := os.WriteFile(srcCover, srcBytes, 0o666); err != nil {
+	if err := writeBytes(srcCover, srcBytes, 0o666); err != nil {
 		t.Fatal(err)
 	}
 	src := findNote(t, listed(t, s), "notes/三月.md")
@@ -359,7 +370,7 @@ func TestDuplicateCopiesTheCover(t *testing.T) {
 	if _, err := os.Stat(srcCover); err != nil {
 		t.Errorf("the source cover is gone: %v", err)
 	}
-	assertDirsEmpty(t, root, ".staged", ".journal")
+	assertDirsEmpty(t, root, library.StagedDir, library.JournalDir)
 
 	// 删副本：只有副本的封面进回收站，源封面不动。
 	trashed := stubTrash(t, func(p string) (string, error) {
@@ -403,7 +414,7 @@ func TestDeleteTrashesTheNoteAndItsCover(t *testing.T) {
 	writeNote(t, root, "notes/三月.md", "---\nid: 7f3a2c\ncover: covers/7f3a2c.png\n---\n正文\n")
 	s := startWith(t, root)
 	coverPath := filepath.Join(root, "covers", "7f3a2c.png")
-	if err := os.WriteFile(coverPath, coverPNG(t, 4, 4, true), 0o666); err != nil {
+	if err := writeBytes(coverPath, coverPNG(t, 4, 4, true), 0o666); err != nil {
 		t.Fatal(err)
 	}
 	n := findNote(t, listed(t, s), "notes/三月.md")
@@ -440,7 +451,7 @@ func TestDeleteKeepsTheNoteWhenTheCoverCannotBeTrashed(t *testing.T) {
 	writeNote(t, root, "notes/三月.md", "---\nid: 7f3a2c\ncover: covers/7f3a2c.png\n---\n正文\n")
 	s := startWith(t, root)
 	coverPath := filepath.Join(root, "covers", "7f3a2c.png")
-	if err := os.WriteFile(coverPath, coverPNG(t, 4, 4, true), 0o666); err != nil {
+	if err := writeBytes(coverPath, coverPNG(t, 4, 4, true), 0o666); err != nil {
 		t.Fatal(err)
 	}
 	n := findNote(t, listed(t, s), "notes/三月.md")
@@ -468,7 +479,7 @@ func TestDeleteRollsTheCoverBackWhenTheNoteFails(t *testing.T) {
 	s := startWith(t, root)
 	coverPath := filepath.Join(root, "covers", "7f3a2c.png")
 	coverBytes := coverPNG(t, 4, 4, true)
-	if err := os.WriteFile(coverPath, coverBytes, 0o666); err != nil {
+	if err := writeBytes(coverPath, coverBytes, 0o666); err != nil {
 		t.Fatal(err)
 	}
 	n := findNote(t, listed(t, s), "notes/三月.md")
@@ -505,7 +516,7 @@ func TestDeleteReportsAFailedRollback(t *testing.T) {
 	root := t.TempDir()
 	writeNote(t, root, "notes/三月.md", "---\nid: 7f3a2c\ncover: covers/7f3a2c.png\n---\n正文\n")
 	s := startWith(t, root)
-	if err := os.WriteFile(filepath.Join(root, "covers", "7f3a2c.png"), coverPNG(t, 4, 4, true), 0o666); err != nil {
+	if err := writeBytes(filepath.Join(root, "covers", "7f3a2c.png"), coverPNG(t, 4, 4, true), 0o666); err != nil {
 		t.Fatal(err)
 	}
 	n := findNote(t, listed(t, s), "notes/三月.md")
@@ -584,7 +595,7 @@ func TestDeleteLeavesAnExternalCoverAlone(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(external), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(external, coverPNG(t, 4, 4, true), 0o666); err != nil {
+	if err := writeBytes(external, coverPNG(t, 4, 4, true), 0o666); err != nil {
 		t.Fatal(err)
 	}
 	s := startWith(t, root)
@@ -622,8 +633,8 @@ func TestSaveImageWritesUnderMediaAndReturnsThePath(t *testing.T) {
 	if !isString {
 		t.Fatalf("data = %T, want a path string", res.Data)
 	}
-	if !regexp.MustCompile(`^media/2026/[a-z2-7]{12}\.png$`).MatchString(rel) {
-		t.Errorf("rel = %q, want media/<year>/<12 base32>.png", rel)
+	if !regexp.MustCompile("^" + regexp.QuoteMeta(library.MediaDir) + `/[0-9]{4}/[a-z2-7]{12}` + regexp.QuoteMeta(".png") + "$").MatchString(rel) {
+		t.Errorf("rel = %q, want the media dir under the app folder", rel)
 	}
 	data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
 	if err != nil {
@@ -664,8 +675,8 @@ func TestSaveImageRejectsBadRequests(t *testing.T) {
 			t.Errorf("%s: SaveImage() = %+v, want %d", name, res, c.code)
 		}
 	}
-	if ents, err := os.ReadDir(filepath.Join(root, "media")); err != nil || len(ents) != 0 {
-		t.Errorf("a rejected SaveImage left files: %v, %v", ents, err)
+	if !dirEmpty(t, root, library.MediaDir) {
+		t.Error("a rejected SaveImage left files")
 	}
 }
 
@@ -679,18 +690,32 @@ func TestSaveImageWithoutRootIsNotFound(t *testing.T) {
 func TestMediaHandlerServesTheCurrentRoot(t *testing.T) {
 	root := t.TempDir()
 	s := startWith(t, root)
-	if err := os.WriteFile(filepath.Join(root, "covers", "a.png"), []byte("cover bytes"), 0o666); err != nil {
-		t.Fatal(err)
+	for rel, body := range map[string]string{
+		library.CoversDir + "/a.png":         "cover bytes",
+		library.LegacyCoversDir + "/old.png": "old cover bytes",
+	} {
+		full := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := writeBytes(full, []byte(body), 0o666); err != nil {
+			t.Fatal(err)
+		}
 	}
 	h := MediaHandler(s)
 
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/covers/a.png", nil))
-	if rec.Code != http.StatusOK || rec.Body.String() != "cover bytes" {
-		t.Errorf("GET cover = %d %q", rec.Code, rec.Body.String())
+	for target, body := range map[string]string{
+		"/.bonbon-notes/covers/a.png": "cover bytes",
+		"/covers/old.png":             "old cover bytes",
+	} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, target, nil))
+		if rec.Code != http.StatusOK || rec.Body.String() != body {
+			t.Errorf("GET %s = %d %q, want 200 %q", target, rec.Code, rec.Body.String(), body)
+		}
 	}
 
-	rec = httptest.NewRecorder()
+	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/notes/x.md", nil))
 	if rec.Code != http.StatusNotFound {
 		t.Errorf("GET note = %d, want 404", rec.Code)

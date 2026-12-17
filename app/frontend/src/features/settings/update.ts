@@ -6,7 +6,9 @@
  * GITHUB_REPO_URL 是唯一配置点：填好后仓库链接、检查更新和发布页同时启用；留空时都不出现死链。
  */
 
-export const APP_VERSION = "0.1.0";
+import type { PlatformInfo } from "../../shared/types.ts";
+
+export const APP_VERSION = "0.1.1";
 
 export const GITHUB_REPO_URL = "https://github.com/xinmengqaq/bonbon-notes";
 
@@ -14,9 +16,16 @@ export const UPDATE_FAILED_MESSAGE = "检查更新失败，请稍后再试";
 
 const UPDATE_TIMEOUT_MS = 8000;
 
+/** 匹配到的安装包；url 是 GitHub Release 的资产直链，由后端校验后下载。 */
+export interface InstallerDownload {
+  name: string;
+  url: string;
+  size: number;
+}
+
 export type UpdateCheckResult =
   | { status: "latest" }
-  | { status: "available"; version: string; url: string }
+  | { status: "available"; version: string; url: string; installer: InstallerDownload | null }
   | { status: "failed" };
 
 export interface FetchResponse {
@@ -32,6 +41,8 @@ export type FetchLike = (
 export interface CheckUpdateOptions {
   currentVersion?: string;
   repoUrl?: string;
+  /** 当前运行架构（如 amd64 / arm64）；用来从 release 资产里挑对应安装包。 */
+  arch?: string;
   fetch?: FetchLike;
   timeoutMs?: number;
 }
@@ -158,6 +169,96 @@ function releasePageUrl(ref: RepoRef, tag: string): string {
   return `https://github.com/${ref.owner}/${ref.repo}/releases/tag/${encodeURIComponent(tag)}`;
 }
 
+/** 安装包命名与 scripts/release.sh 保持一致：tangzhi-setup-<版本>-<架构>.exe。 */
+export function installerName(version: string, arch: string): string {
+  return `tangzhi-setup-${version}-${arch}.exe`;
+}
+
+function isReleaseAssetUrl(raw: string, fileName: string): boolean {
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    return false;
+  }
+  if (
+    url.protocol !== "https:" ||
+    url.hostname.toLowerCase() !== "github.com" ||
+    url.username !== "" ||
+    url.password !== "" ||
+    url.port !== "" ||
+    url.search !== "" ||
+    url.hash !== ""
+  ) {
+    return false;
+  }
+  const segments = url.pathname.replace(/^\/+/, "").split("/");
+  if (segments.length !== 6 || segments.some((segment) => segment === "")) {
+    return false;
+  }
+  return segments[2] === "releases" && segments[3] === "download" && segments[5] === fileName;
+}
+
+function installerFromRelease(
+  data: unknown,
+  version: string,
+  arch: string,
+): InstallerDownload | null {
+  if (arch === "" || !/^[a-z0-9]+$/.test(arch) || data === null || typeof data !== "object") {
+    return null;
+  }
+  const assets = (data as { assets?: unknown }).assets;
+  if (!Array.isArray(assets)) {
+    return null;
+  }
+  const expected = installerName(version, arch);
+  for (const raw of assets) {
+    if (raw === null || typeof raw !== "object") {
+      continue;
+    }
+    const asset = raw as { name?: unknown; browser_download_url?: unknown; size?: unknown };
+    if (asset.name !== expected) {
+      continue;
+    }
+    const url =
+      typeof asset.browser_download_url === "string"
+        ? asset.browser_download_url.trim()
+        : "";
+    if (!isReleaseAssetUrl(url, expected)) {
+      return null;
+    }
+    const size =
+      typeof asset.size === "number" && Number.isFinite(asset.size) && asset.size >= 0
+        ? asset.size
+        : 0;
+    return { name: expected, url, size };
+  }
+  return null;
+}
+
+/** 关于页显示的当前系统：Windows 11 (x64) · 10.0.26200；缺少字段时省略。 */
+export function formatPlatform(platform: PlatformInfo): string {
+  const name = platform.os.trim();
+  const arch =
+    platform.arch === "amd64"
+      ? "x64"
+      : platform.arch === "arm64"
+        ? "ARM64"
+        : platform.arch.trim();
+  const version = platform.version.trim();
+  const base = arch === "" ? name : name === "" ? arch : `${name} (${arch})`;
+  return version === "" ? base : base === "" ? version : `${base} · ${version}`;
+}
+
+/** 下载百分比（0–100）；总大小未知时返回 0，进度条改用不确定态。 */
+export function downloadPercent(received: number, total: number): number {
+  if (!Number.isFinite(received) || !Number.isFinite(total) || total <= 0) {
+    return 0;
+  }
+  const percent = Math.round((Math.max(0, received) / total) * 100);
+  return Math.max(0, Math.min(100, percent));
+}
+
 /**
  * 手动检查 GitHub latest release：只认 GitHub 仓库地址；超时、网络错误、
  * 非 2xx（含限流）、坏 JSON 或无法比较的 tag 一律降级为 failed，不抛异常。
@@ -165,6 +266,7 @@ function releasePageUrl(ref: RepoRef, tag: string): string {
 export async function checkForUpdate(options: CheckUpdateOptions = {}): Promise<UpdateCheckResult> {
   const repoUrl = options.repoUrl ?? GITHUB_REPO_URL;
   const currentVersion = options.currentVersion ?? APP_VERSION;
+  const arch = options.arch ?? "";
   const timeoutMs = options.timeoutMs ?? UPDATE_TIMEOUT_MS;
   const doFetch = (options.fetch ?? globalThis.fetch) as unknown as FetchLike | undefined;
   const ref = parseRepo(repoUrl);
@@ -212,7 +314,12 @@ export async function checkForUpdate(options: CheckUpdateOptions = {}): Promise<
         return { status: "failed" };
       }
       if (order > 0) {
-        return { status: "available", version: latest, url: releasePageUrl(ref, trimmed) };
+        return {
+          status: "available",
+          version: latest,
+          url: releasePageUrl(ref, trimmed),
+          installer: installerFromRelease(data, latest, arch),
+        };
       }
       return { status: "latest" };
     } catch {

@@ -65,9 +65,24 @@ export interface SaveInput {
   baseMtime: number;
 }
 
-/** SettingsInput 是 UpdateSettings 的入参，只含主题。 */
+/** SettingsInput 是 UpdateSettings 的入参：主题与代码块偏好。 */
 export interface SettingsInput {
   theme: string;
+  codeBlock: string;
+}
+
+/** UpdateDownloadInput 是 DownloadUpdate 的入参；URL/FileName 来自 GitHub Release 资产列表，Size 用来校验完整性。 */
+export interface UpdateDownloadInput {
+  url: string;
+  fileName: string;
+  size: number;
+}
+
+/** UpdateProgress 是下载中推给页面的进度；Source 为 mirror / direct。 */
+export interface UpdateProgress {
+  received: number;
+  total?: number;
+  source: string;
 }
 
 /**
@@ -89,17 +104,23 @@ export const Service = {
   create: bind<[MetaInput], Result>("Service.Create", (in_: MetaInput) => [in_]),
   /** Delete 走系统回收站；md 与自己的封面各走一次，失败时按设计回滚。 */
   delete: bind<[string], Result>("Service.Delete", (id: string) => [id]),
+  /** DownloadUpdate 先试镜像、再回退直链下载安装包，过程中通过 update:progress 事件报告进度。 */
+  downloadUpdate: bind<[UpdateDownloadInput], Result>("Service.DownloadUpdate", (in_: UpdateDownloadInput) => [in_]),
   /** Duplicate 复制正文、标签与独立的封面副本，写到源笔记所在的目录。 */
   duplicate: bind<[string], Result>("Service.Duplicate", (id: string) => [id]),
-  /** GetSettings 读用户级设置，缺失或损坏时返回默认主题。 */
+  /** GetSettings 读用户级设置，缺失或损坏时返回默认值。 */
   getSettings: bind<[], Result>("Service.GetSettings", () => []),
   list: bind<[], Result>("Service.List", () => []),
   /** OpenExternal 只用系统浏览器打开 https://github.com/ 下的链接。 */
   openExternal: bind<[string], Result>("Service.OpenExternal", (url: string) => [url]),
   /** OpenNoteMenu 在右键处弹笔记的原生菜单，返回 edit / duplicate / delete，空串表示没选。 */
   openNoteMenu: bind<[NoteMenuInput], Result>("Service.OpenNoteMenu", (in_: NoteMenuInput) => [in_]),
+  /** OpenUpdateInstaller 打开最近一次下载成功的安装包；不接收前端传路径，避免打开任意文件。 */
+  openUpdateInstaller: bind<[], Result>("Service.OpenUpdateInstaller", () => []),
   /** PickRoot 取消时返回 nil，不是失败。 */
   pickRoot: bind<[], Result>("Service.PickRoot", () => []),
+  /** PlatformInfo 检测当前 Windows 版本与架构，用来在关于页显示并匹配安装包。 */
+  platformInfo: bind<[], Result>("Service.PlatformInfo", () => []),
   /** RetryPendingRoot 重试一个待恢复库根的恢复流程，不改变当前启用的库根。 */
   retryPendingRoot: bind<[string], Result>("Service.RetryPendingRoot", (path: string) => [path]),
   /** SaveBody 是单文件原子写，不进事务：失败时原文件保持原样。 */
@@ -110,7 +131,7 @@ export const Service = {
   unbindRoot: bind<[], Result>("Service.UnbindRoot", () => []),
   /** UpdateMeta 改元数据：改标题、换封面走事务，只改标签是单文件原子写。 */
   updateMeta: bind<[MetaInput], Result>("Service.UpdateMeta", (in_: MetaInput) => [in_]),
-  /** UpdateSettings 校验主题并写入用户级设置文件，返回更新后的设置。 */
+  /** UpdateSettings 校验主题与代码块偏好并写入用户级设置文件，返回更新后的设置。 */
   updateSettings: bind<[SettingsInput], Result>("Service.UpdateSettings", (in_: SettingsInput) => [in_]),
 } as const;
 
@@ -118,5 +139,6 @@ export const Service = {
 
 /** Events sent by the Go side. Subscribe with `events.name.on(listener)`. */
 export const events = {
+  updateProgress: event<UpdateProgress>("update:progress"),
   watchChange: event<WatchEvent>("watch:change"),
 } as const;

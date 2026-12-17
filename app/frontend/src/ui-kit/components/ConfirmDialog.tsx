@@ -1,4 +1,12 @@
 import * as AlertDialog from "@radix-ui/react-alert-dialog";
+import { useLayoutEffect, useRef, useState } from "react";
+import {
+  animateDialogIn,
+  animateDialogOut,
+  cancelMotion,
+  surfaceMotionAction,
+  useMotionPresence,
+} from "../motion.ts";
 import { Button } from "./Button.tsx";
 import "./confirm-dialog.css";
 
@@ -26,6 +34,17 @@ export interface ConfirmDialogProps {
   onCancel: () => void;
 }
 
+interface ConfirmView {
+  title: string;
+  description: string | undefined;
+  confirmLabel: string;
+  cancelLabel: string | undefined;
+  alternateAction: ConfirmDialogAction | undefined;
+  danger: boolean;
+  onConfirm: () => void;
+  onCancel: () => void;
+}
+
 /** 需要用户做决定的确认框。关闭与否由 open 决定，按钮只回动作。 */
 export function ConfirmDialog({
   open,
@@ -38,46 +57,110 @@ export function ConfirmDialog({
   onConfirm,
   onCancel,
 }: ConfirmDialogProps) {
-  if (!open) {
+  const overlay = useRef<HTMLDivElement | null>(null);
+  // Radix Portal 在下一帧才挂载内容；用节点状态做触发信号，节点出现后入场只播一次。
+  const [contentNode, setContentNode] = useState<HTMLDivElement | null>(null);
+  const snapshot = useRef<ConfirmView | null>(null);
+  const { mounted, exiting } = useMotionPresence(open, "dialog");
+  if (open) {
+    snapshot.current = {
+      title,
+      description,
+      confirmLabel,
+      cancelLabel,
+      alternateAction,
+      danger,
+      onConfirm,
+      onCancel,
+    };
+  }
+  const view = open
+    ? {
+        title,
+        description,
+        confirmLabel,
+        cancelLabel,
+        alternateAction,
+        danger,
+        onConfirm,
+        onCancel,
+      }
+    : snapshot.current;
+
+  useLayoutEffect(() => {
+    const action = surfaceMotionAction(mounted, exiting, contentNode !== null);
+    if (contentNode === null || action === "idle") {
+      return;
+    }
+    const node = contentNode;
+    const scrim = overlay.current;
+    node.inert = exiting;
+    if (action === "exit") {
+      animateDialogOut(node, scrim);
+    } else {
+      animateDialogIn(node, scrim);
+    }
+    return () => {
+      cancelMotion(node);
+      if (scrim !== null) {
+        cancelMotion(scrim);
+      }
+    };
+  }, [contentNode, mounted, exiting]);
+
+  if (!mounted || view === null) {
     return null;
   }
 
   return (
-    <AlertDialog.Root open>
-      <AlertDialog.Portal>
-        <AlertDialog.Overlay className="confirm__scrim" />
+    <AlertDialog.Root open={open}>
+      <AlertDialog.Portal forceMount>
+        <AlertDialog.Overlay
+          ref={overlay}
+          forceMount
+          className="confirm__scrim"
+          data-exiting={exiting ? "true" : undefined}
+        />
         <AlertDialog.Content
+          ref={setContentNode}
+          forceMount
           className="confirm"
+          data-exiting={exiting ? "true" : undefined}
+          inert={exiting || undefined}
           onEscapeKeyDown={(event) => {
             event.preventDefault();
-            onCancel();
+            if (open) {
+              view.onCancel();
+            }
           }}
         >
-          <AlertDialog.Title className="confirm__title">{title}</AlertDialog.Title>
-          {description === undefined ? null : (
-            <AlertDialog.Description className="confirm__text">{description}</AlertDialog.Description>
+          <AlertDialog.Title className="confirm__title">{view.title}</AlertDialog.Title>
+          {view.description === undefined ? null : (
+            <AlertDialog.Description className="confirm__text">
+              {view.description}
+            </AlertDialog.Description>
           )}
           <div className="confirm__actions">
-            {cancelLabel === undefined ? null : (
+            {view.cancelLabel === undefined ? null : (
               <AlertDialog.Cancel asChild>
-                <Button variant="secondary" onClick={onCancel}>
-                  {cancelLabel}
+                <Button variant="secondary" onClick={view.onCancel}>
+                  {view.cancelLabel}
                 </Button>
               </AlertDialog.Cancel>
             )}
-            {alternateAction === undefined ? null : (
+            {view.alternateAction === undefined ? null : (
               <AlertDialog.Action asChild>
                 <Button
-                  variant={alternateAction.danger === true ? "danger" : "secondary"}
-                  onClick={alternateAction.onClick}
+                  variant={view.alternateAction.danger === true ? "danger" : "secondary"}
+                  onClick={view.alternateAction.onClick}
                 >
-                  {alternateAction.label}
+                  {view.alternateAction.label}
                 </Button>
               </AlertDialog.Action>
             )}
             <AlertDialog.Action asChild>
-              <Button variant={danger ? "danger" : "primary"} onClick={onConfirm}>
-                {confirmLabel}
+              <Button variant={view.danger ? "danger" : "primary"} onClick={view.onConfirm}>
+                {view.confirmLabel}
               </Button>
             </AlertDialog.Action>
           </div>

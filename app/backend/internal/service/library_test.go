@@ -172,7 +172,7 @@ func TestCreateWritesANote(t *testing.T) {
 	if n.ID == "" || n.ID == "ignored" {
 		t.Errorf("id = %q, want a fresh id", n.ID)
 	}
-	if n.Title != title || n.Path != "notes/四月的信.md" {
+	if n.Title != title || n.Path != "四月的信.md" {
 		t.Errorf("title/path = %q/%q", n.Title, n.Path)
 	}
 	if n.Body != "" || n.Cover != "" {
@@ -188,7 +188,7 @@ func TestCreateWritesANote(t *testing.T) {
 		t.Error("mtime = 0, want the time of the file it wrote")
 	}
 
-	path := filepath.Join(root, "notes", "四月的信.md")
+	path := filepath.Join(root, "四月的信.md")
 	info, err := os.Stat(path)
 	if err != nil {
 		t.Fatal(err)
@@ -264,9 +264,9 @@ func TestCreateRejectsBadTagsWithoutWriting(t *testing.T) {
 
 func TestCreateAddsANumberWhenTheNameIsTaken(t *testing.T) {
 	root := t.TempDir()
-	writeNote(t, root, "notes/待办.md", "已经有这篇了\n")
-	writeNote(t, root, "notes/APRIL.md", "大小写占用\n")
-	if err := os.Mkdir(filepath.Join(root, "notes", "相册.md"), 0o755); err != nil {
+	writeNote(t, root, "待办.md", "已经有这篇了\n")
+	writeNote(t, root, "APRIL.md", "大小写占用\n")
+	if err := os.Mkdir(filepath.Join(root, "相册.md"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	s := startWith(t, root)
@@ -274,23 +274,23 @@ func TestCreateAddsANumberWhenTheNameIsTaken(t *testing.T) {
 
 	first := mustCreate(t, s, MetaInput{Title: &title})
 	second := mustCreate(t, s, MetaInput{Title: &title})
-	if first.Path != "notes/待办 (2).md" || first.Title != "待办 (2)" {
-		t.Errorf("first collision = %q, want notes/待办 (2).md", first.Path)
+	if first.Path != "待办 (2).md" || first.Title != "待办 (2)" {
+		t.Errorf("first collision = %q, want root 待办 (2).md", first.Path)
 	}
-	if second.Path != "notes/待办 (3).md" {
-		t.Errorf("second collision = %q, want notes/待办 (3).md", second.Path)
+	if second.Path != "待办 (3).md" {
+		t.Errorf("second collision = %q, want root 待办 (3).md", second.Path)
 	}
 	// 大小写算同一个名字：APRIL.md 已经占了 april.md。
 	april := "april"
-	if got := mustCreate(t, s, MetaInput{Title: &april}); got.Path != "notes/april (2).md" {
+	if got := mustCreate(t, s, MetaInput{Title: &april}); got.Path != "april (2).md" {
 		t.Errorf("case-insensitive collision = %q", got.Path)
 	}
 	// 同名目录也是别人的东西，不能往里写。
 	album := "相册"
-	if got := mustCreate(t, s, MetaInput{Title: &album}); got.Path != "notes/相册 (2).md" {
+	if got := mustCreate(t, s, MetaInput{Title: &album}); got.Path != "相册 (2).md" {
 		t.Errorf("directory collision = %q", got.Path)
 	}
-	if got := readFile(t, filepath.Join(root, "notes", "待办.md")); got != "已经有这篇了\n" {
+	if got := readFile(t, filepath.Join(root, "待办.md")); got != "已经有这篇了\n" {
 		t.Errorf("the existing note was overwritten: %q", got)
 	}
 }
@@ -301,7 +301,7 @@ func TestCreateCleansTheFileName(t *testing.T) {
 
 	got := mustCreate(t, s, MetaInput{Title: &title})
 
-	if got.Title != "三月-初雪-" || got.Path != "notes/三月-初雪-.md" {
+	if got.Title != "三月-初雪-" || got.Path != "三月-初雪-.md" {
 		t.Errorf("title/path = %q/%q", got.Title, got.Path)
 	}
 }
@@ -347,28 +347,24 @@ func TestCreatePutsTheNoteInTheIndex(t *testing.T) {
 	}
 }
 
-func TestCreateFailsWhenNotesIsAFile(t *testing.T) {
+func TestCreateIgnoresALegacyNotesFile(t *testing.T) {
 	root := t.TempDir()
 	s := startWith(t, root)
 	notesPath := filepath.Join(root, "notes")
-	if err := os.RemoveAll(notesPath); err != nil {
-		t.Fatal(err)
-	}
 	if err := os.WriteFile(notesPath, []byte("不是目录"), 0o666); err != nil {
 		t.Fatal(err)
 	}
 	title := "待办"
 
 	res := s.Create(MetaInput{Title: &title})
-
-	if res.OK || res.Op != "Create" {
-		t.Fatalf("Create() = %+v, want a failure", res)
+	if !res.OK {
+		t.Fatalf("Create() = %+v, want root note", res)
+	}
+	if got := res.Data.(note.Note).Path; got != "待办.md" {
+		t.Errorf("path = %q, want 待办.md", got)
 	}
 	if got := readFile(t, notesPath); got != "不是目录" {
-		t.Errorf("the file that occupied notes/ was changed: %q", got)
-	}
-	if after := noteFiles(t, root); len(after) != 0 {
-		t.Errorf("a failed create wrote files: %v", after)
+		t.Errorf("the legacy notes file was changed: %q", got)
 	}
 }
 

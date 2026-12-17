@@ -1,6 +1,8 @@
+import { useLayoutEffect, useRef } from "react";
 import type { ReactNode } from "react";
 import { Icon } from "../icons.ts";
 import type { IconName } from "../icons.ts";
+import { animateEmptyState } from "../motion.ts";
 import "./empty-state.css";
 
 export interface EmptyStateProps {
@@ -12,10 +14,16 @@ export interface EmptyStateProps {
   action?: ReactNode;
 }
 
-/** 空库、无结果、失败共用的一块居中提示。 */
+/** 空库、无结果、失败共用的一块居中提示；出现一次淡入。 */
 export function EmptyState({ icon, title, hint, action }: EmptyStateProps) {
+  const root = useRef<HTMLDivElement | null>(null);
+  useLayoutEffect(() => {
+    if (root.current !== null) {
+      animateEmptyState(root.current);
+    }
+  }, []);
   return (
-    <div className="empty">
+    <div className="empty" ref={root}>
       {icon === undefined ? null : (
         <span className="empty__icon">
           <Icon name={icon} size={22} />

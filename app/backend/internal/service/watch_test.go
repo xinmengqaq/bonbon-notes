@@ -316,8 +316,8 @@ func TestOwnNewNoteLifecycleHandlesImmediateExternalChanges(t *testing.T) {
 						t.Errorf("SaveBody() after immediate delete = %+v, want 1001", res)
 					}
 				case "rename":
-					newRel := "notes/外部改名.md"
-					if err := os.Rename(full, filepath.Join(root, "notes", "外部改名.md")); err != nil {
+					newRel := "外部改名.md"
+					if err := os.Rename(full, filepath.Join(root, "外部改名.md")); err != nil {
 						t.Fatal(err)
 					}
 					s.pollWatch()

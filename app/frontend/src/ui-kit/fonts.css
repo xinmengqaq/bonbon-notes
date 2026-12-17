@@ -1,0 +1,11 @@
+/*
+ * JetBrains Mono（SIL OFL 1.1）随包分发的拉丁可变字面子集，运行时不请求远端字体。
+ * 字体与许可证在 assets/fonts/；中文等缺字回退到系统字体栈。
+ */
+@font-face {
+  font-family: "JetBrains Mono";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 800;
+  src: url("./assets/fonts/jetbrains-mono-latin-wght-normal.woff2") format("woff2");
+}

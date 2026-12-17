@@ -3,7 +3,9 @@
  * 顺序有意义：editor-map.css 必须在 md-blockkit/style.css 之后覆盖变量。
  */
 import "md-blockkit/style.css";
+import "./fonts.css";
 import "./tokens.css";
+import "./motion.css";
 import "./themes/blossom.css";
 import "./themes/editor-map.css";
 
@@ -22,6 +24,8 @@ export { Field } from "./components/Field.tsx";
 export type { FieldProps } from "./components/Field.tsx";
 export { IconButton } from "./components/IconButton.tsx";
 export type { IconButtonProps } from "./components/IconButton.tsx";
+export { InlineNotice } from "./components/InlineNotice.tsx";
+export type { InlineNoticeProps, InlineNoticeTone } from "./components/InlineNotice.tsx";
 export { Menu } from "./components/Menu.tsx";
 export type { MenuItem, MenuProps } from "./components/Menu.tsx";
 export { Tag } from "./components/Tag.tsx";
@@ -29,16 +33,44 @@ export type { TagProps } from "./components/Tag.tsx";
 export { TagInput } from "./components/TagInput.tsx";
 export type { TagInputProps } from "./components/TagInput.tsx";
 export { Toast } from "./components/Toast.tsx";
-export type { ToastProps } from "./components/Toast.tsx";
+export type { ToastProps, ToastTone } from "./components/Toast.tsx";
+export { Tabs } from "./components/Tabs.tsx";
+export type { TabEntry, TabsProps } from "./components/Tabs.tsx";
+export { Tooltip } from "./components/Tooltip.tsx";
+export type { TooltipProps, TooltipSide } from "./components/Tooltip.tsx";
 export { Icon } from "./icons.ts";
 export type { IconName } from "./icons.ts";
-export { staggerRows } from "./motion.ts";
 export {
+  animateBootCard,
   animateDialogIn,
   animateDialogOut,
+  animateDotIn,
+  animateDotOut,
+  animateEmptyState,
+  animateFoldHeight,
+  animateMenuIn,
+  animateMenuOut,
   animateNotice,
   animatePanelSwitch,
+  animateRowsEnter,
+  animateRowsToPositions,
   animateSettingsEnter,
-  animateThemeCard,
-  pressButton,
+  animateTabsEnter,
+  animateOptionCard,
+  animateToastIn,
+  animateToastOut,
+  animateTooltipIn,
+  animateTooltipOut,
+  animateWordCountDown,
+  animateWordCountUp,
+  cancelMotion,
+  captureRowPositions,
+  motionExitMs,
+  pressButtonFromPointer,
+  settleToast,
+  spinOnce,
+  staggerRows,
+  useMotionPresence,
 } from "./motion.ts";
+export { WORD_COUNT_MERGE_MS } from "./motion.ts";
+export type { MotionExitKind, RowPositions } from "./motion.ts";

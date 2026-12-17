@@ -19,6 +19,11 @@
   transform: translate(-50%, -50%);
 }
 
+.confirm__scrim[data-exiting="true"],
+.confirm[data-exiting="true"] {
+  pointer-events: none;
+}
+
 .confirm__title {
   margin: 0;
   color: var(--text);

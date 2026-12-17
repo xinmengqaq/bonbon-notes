@@ -20,12 +20,22 @@
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm);
   background: var(--surface-sunken);
+  transition: var(--motion-transition-control);
 }
 
 .tag-input__box:focus-within {
   border-color: var(--brand);
   background: var(--surface);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand) 15%, transparent);
+}
+
+.tag-input__box[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+
+.tag-input__box[aria-invalid="true"]:focus-within {
+  border-color: var(--danger);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 16%, transparent);
 }
 
 .tag-input__box[aria-disabled="true"] {
@@ -82,11 +92,17 @@
   font-size: 12px;
   line-height: 1;
   cursor: pointer;
+  transition: var(--motion-transition-control);
 }
 
 .tag-input__remove:not(:disabled):hover {
   background: var(--danger-soft);
   color: var(--danger);
+}
+
+.tag-input__remove:not(:disabled):active {
+  background: color-mix(in srgb, var(--danger-soft) 68%, var(--danger));
+  color: var(--surface);
 }
 
 .tag-input__remove:focus-visible {
@@ -131,6 +147,7 @@
   font-size: 11px;
   line-height: 1.6;
   cursor: pointer;
+  transition: var(--motion-transition-control);
 }
 
 .tag-input__fold:hover {

@@ -51,12 +51,28 @@
   line-height: 1.8;
 }
 
-.boot__error {
-  margin: 0 0 var(--space-sm);
-  padding: var(--space-sm) 12px;
-  border-radius: var(--radius-sm);
-  background: var(--danger-soft);
-  color: var(--danger);
-  font-size: 12px;
-  line-height: 1.7;
+.boot__notice {
+  justify-self: stretch;
+}
+
+/* 启动中：同一张软卡片里只给品牌与一条轻量加载条，不拖慢首启。 */
+.boot__card--loading {
+  gap: 14px;
+}
+
+.boot__progress {
+  display: block;
+  width: 72px;
+  height: 3px;
+  overflow: hidden;
+  border-radius: var(--radius-full);
+  background: var(--surface-sunken);
+}
+
+.boot__progress i {
+  display: block;
+  width: 42%;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--brand);
 }

@@ -18,4 +18,13 @@
   --brand-soft: #FDEEF3;
   --wash-a: rgba(255, 226, 238, 0.95);
   --wash-b: rgba(243, 230, 250, 0.9);
+  --code-bg: #FDF2F6;
+  --code-header-bg: #F9E6EE;
+  --code-border: #F0D6E1;
+  --code-divider: #EDD0DD;
+  --code-text: #4A3D44;
+  --code-muted: #8A7880;
+  --code-control-hover-bg: #F3D9E5;
+  --code-control-hover-text: #33272E;
+  --code-caret: #4A3D44;
 }

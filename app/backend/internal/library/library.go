@@ -13,8 +13,14 @@ import (
 // ErrUnavailable 表示库根不在或不是文件夹；不要当成空库，否则用户会以为笔记丢了。
 var ErrUnavailable = errors.New("library: the root is unavailable")
 
-// ours 是应用自己的目录，Scan 扫描时整棵跳过。
-var ours = map[string]bool{"covers": true, "media": true, ".staged": true, ".journal": true}
+// ours 是应用自己的目录，Scan 扫描时整棵跳过；旧布局目录继续跳过，旧库里的附件不列成笔记。
+var ours = map[string]bool{
+	AppDir:           true,
+	LegacyCoversDir:  true,
+	LegacyMediaDir:   true,
+	LegacyStagedDir:  true,
+	LegacyJournalDir: true,
+}
 
 func Scan(root string) ([]string, error) {
 	info, err := os.Stat(root)

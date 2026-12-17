@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createCache } from "../../api/cache.ts";
 import type { Note } from "../../shared/types.ts";
-import { countChars, createEditorStore, formatStamp } from "./store.ts";
+import { countChars, createEditorStore, formatStamp, wordCountDirection } from "./store.ts";
 
 function note(overrides: Partial<Note> & { id: string }): Note {
   return {
@@ -52,6 +52,30 @@ test("正文变了才通知订阅者", async () => {
   off();
   editor.setBody("a", "又改");
   assert.equal(notified, 1);
+});
+
+test("阅读模式默认编辑；切值通知订阅者，同值不通知", async () => {
+  const editor = await editorWith([note({ id: "a", body: "甲" })]);
+  let notified = 0;
+  const off = editor.subscribe(() => {
+    notified += 1;
+  });
+
+  assert.equal(editor.mode(), "edit");
+  editor.setMode("edit");
+  assert.equal(notified, 0);
+
+  editor.setMode("read");
+  assert.equal(editor.mode(), "read");
+  assert.equal(notified, 1);
+
+  editor.setMode("read");
+  assert.equal(notified, 1);
+
+  editor.setMode("edit");
+  assert.equal(editor.mode(), "edit");
+  assert.equal(notified, 2);
+  off();
 });
 
 test("forget 丢掉草稿：bodyOf 回到副本正文", async () => {
@@ -111,4 +135,13 @@ test("纸面日期：今年不带年份，往年带；时间本地两位", () =>
     time: "18:40",
   });
   assert.deepEqual(formatStamp("坏时间", now), { day: "", time: "" });
+});
+
+test("字数动效方向：首次与切篇不动，同篇增加向上、减少向下、不变不动", () => {
+  const a1 = { noteId: "a", count: 10 };
+  assert.equal(wordCountDirection(null, a1), "none");
+  assert.equal(wordCountDirection(a1, { noteId: "b", count: 99 }), "none");
+  assert.equal(wordCountDirection(a1, { noteId: "a", count: 11 }), "up");
+  assert.equal(wordCountDirection(a1, { noteId: "a", count: 9 }), "down");
+  assert.equal(wordCountDirection(a1, { noteId: "a", count: 10 }), "none");
 });

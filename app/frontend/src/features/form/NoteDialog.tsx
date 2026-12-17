@@ -1,8 +1,15 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { Note } from "../../shared/types.ts";
-import { Button, Dialog, Field, TagInput } from "../../ui-kit/index.ts";
+import { Button, Dialog, Field, InlineNotice, TagInput } from "../../ui-kit/index.ts";
 import type { FormStore } from "./store.ts";
 import "./form.css";
+
+export interface NoteDialogClosed {
+  mode: "create" | "edit";
+  noteId: string;
+  /** 打开弹窗那一刻的焦点元素；关闭后由根层决定回到它还是回退到所在行。 */
+  trigger: HTMLElement | null;
+}
 
 export interface NoteDialogProps {
   store: FormStore;
@@ -12,14 +19,24 @@ export interface NoteDialogProps {
   tagCandidates?: string[];
   /** 新建成功后才调用：打开新页签并切过去；编辑成功不调用。 */
   onCreated?: (note: Note) => void;
+  /** 弹窗关闭（取消/Esc/保存/新建成功）后交回焦点归属信息；由根层编排回焦。 */
+  onClosed?: (closed: NoteDialogClosed) => void;
 }
 
 /** 新建与编辑共用的标题/封面/标签弹窗；外观只管画，提交和失败文案来自 form/store.ts。 */
-export function NoteDialog({ store, coverUrl, tagCandidates = [], onCreated }: NoteDialogProps) {
+export function NoteDialog({
+  store,
+  coverUrl,
+  tagCandidates = [],
+  onCreated,
+  onClosed,
+}: NoteDialogProps) {
   const state = useSyncExternalStore(store.subscribe, store.get, store.get);
   /** 加载失败的预览地址；地址换了就自动重新尝试。 */
   const [failedPreview, setFailedPreview] = useState<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
+  const wasOpen = useRef(false);
+  const opened = useRef<NoteDialogClosed>({ mode: "create", noteId: "", trigger: null });
   const creating = state.mode === "create";
   const preview =
     state.coverPreview ??
@@ -28,11 +45,27 @@ export function NoteDialog({ store, coverUrl, tagCandidates = [], onCreated }: N
   useEffect(() => {
     setFailedPreview(null);
   }, [state.open, preview]);
-  const error =
+
+  // 打开时记下触发元素，关闭时立即交回根层；不等待弹窗退场。
+  useLayoutEffect(() => {
+    if (state.open && !wasOpen.current) {
+      const active = document.activeElement;
+      opened.current = {
+        mode: state.mode,
+        noteId: state.id,
+        trigger: active instanceof HTMLElement && active !== document.body ? active : null,
+      };
+    } else if (!state.open && wasOpen.current) {
+      onClosed?.(opened.current);
+    }
+    wasOpen.current = state.open;
+  }, [state.open, state.mode, state.id, onClosed]);
+
+  const errorNotice = (animate: boolean) =>
     state.error === null ? null : (
-      <p className="form__error" role="alert">
+      <InlineNotice tone="danger" animate={animate}>
         {state.error}
-      </p>
+      </InlineNotice>
     );
 
   async function submit(): Promise<void> {
@@ -63,17 +96,24 @@ export function NoteDialog({ store, coverUrl, tagCandidates = [], onCreated }: N
           <Field
             label="标题"
             value={state.title}
+            invalid={state.errorField === "title"}
             onChange={(event) => store.setTitle(event.target.value)}
             disabled={state.pending}
             autoComplete="off"
             spellCheck={false}
           />
-          {state.errorField === "title" ? error : null}
+          {state.errorField === "title" ? errorNotice(true) : null}
         </div>
 
         <div className="form__group">
           <span className="field__label">封面</span>
-          <div className="form__cover">
+          <button
+            type="button"
+            className="form__cover"
+            aria-label={preview === null ? "选封面" : "换一张封面"}
+            disabled={state.pending}
+            onClick={() => fileInput.current?.click()}
+          >
             {preview === null ? null : (
               <img
                 className="form__cover-img"
@@ -85,7 +125,7 @@ export function NoteDialog({ store, coverUrl, tagCandidates = [], onCreated }: N
                 onLoad={() => setFailedPreview(null)}
               />
             )}
-          </div>
+          </button>
           <div className="form__cover-actions">
             <Button
               variant="secondary"
@@ -119,7 +159,7 @@ export function NoteDialog({ store, coverUrl, tagCandidates = [], onCreated }: N
               }
             }}
           />
-          {state.errorField === "cover" ? error : null}
+          {state.errorField === "cover" ? errorNotice(false) : null}
         </div>
 
         <div className="form__group">
@@ -127,17 +167,23 @@ export function NoteDialog({ store, coverUrl, tagCandidates = [], onCreated }: N
             label="标签"
             value={state.tags}
             draft={state.tagDraft}
+            invalid={state.errorField === "tags"}
             onDraftChange={(text) => store.setTagDraft(text)}
             onAdd={() => store.addTag()}
             onRemove={(index) => store.removeTag(index)}
             suggestions={tagCandidates}
             disabled={state.pending}
           />
-          {state.errorField === "tags" ? error : null}
+          {state.errorField === "tags" ? errorNotice(true) : null}
         </div>
-        {state.errorField === null ? error : null}
+        {state.errorField === null ? errorNotice(true) : null}
         <div className="form__actions">
-          <Button variant="secondary" type="button" onClick={() => store.close()} disabled={state.pending}>
+          <Button
+            variant="secondary"
+            type="button"
+            onClick={() => store.close()}
+            disabled={state.pending}
+          >
             取消
           </Button>
           <Button variant="primary" type="submit" disabled={state.pending}>

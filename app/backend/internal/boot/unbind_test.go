@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+
+	"tangzhi/internal/library"
 )
 
 func TestUnbindClearsRootKeepsPendingAndFiles(t *testing.T) {
@@ -25,10 +27,10 @@ func TestUnbindClearsRootKeepsPendingAndFiles(t *testing.T) {
 	if cfg.Root != "" || !slices.Equal(cfg.Pending, wantPending) {
 		t.Errorf("config after Unbind = %+v, want empty root and pending %v", cfg, wantPending)
 	}
-	if b, err := os.ReadFile(filepath.Join(root, ".staged", "x-old-0")); err != nil || string(b) != "A" {
+	if b, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(library.StagedDir), "x-old-0")); err != nil || string(b) != "A" {
 		t.Errorf("library file changed or removed: %q, %v", b, err)
 	}
-	if _, err := os.Stat(filepath.Join(root, ".journal", "x.json")); err != nil {
+	if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(library.JournalDir), "x.json")); err != nil {
 		t.Errorf("journal changed or removed: %v", err)
 	}
 }

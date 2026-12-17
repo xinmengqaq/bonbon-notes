@@ -1,4 +1,5 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { animateFoldHeight } from "../motion.ts";
 import { foldTags } from "./tag-fold.ts";
 import "./tag-input.css";
 
@@ -18,6 +19,8 @@ export interface TagInputProps {
   suggestions?: string[];
   placeholder?: string;
   disabled?: boolean;
+  /** 标签校验失败：只加错误视觉状态，不改变输入与提交。 */
+  invalid?: boolean;
 }
 
 /** 标签气泡编辑器：回车确认、空输入退格删末尾、点 × 删指定；超过五个折叠。 */
@@ -31,11 +34,14 @@ export function TagInput({
   suggestions = [],
   placeholder = "输入标签后回车",
   disabled = false,
+  invalid = false,
 }: TagInputProps) {
   const id = useId();
   const listId = `${id}-tags`;
   const input = useRef<HTMLInputElement>(null);
   const tags = useRef<HTMLDivElement>(null);
+  const box = useRef<HTMLDivElement>(null);
+  const foldFrom = useRef<number | null>(null);
   const [expanded, setExpanded] = useState(false);
   const [tail, setTail] = useState(false);
   const previousCount = useRef(value.length);
@@ -48,11 +54,27 @@ export function TagInput({
   const start = fold.start;
   const shown = fold.shown;
 
+  /** 折叠切换前记下当前高度，等这一帧 DOM 换完再平滑过渡到新高度。 */
+  function rememberHeight(): void {
+    foldFrom.current = box.current?.getBoundingClientRect().height ?? null;
+  }
+
   function expandToEnd(): void {
+    rememberHeight();
     revealLast.current = true;
     setTail(true);
     setExpanded(true);
   }
+
+  useLayoutEffect(() => {
+    const from = foldFrom.current;
+    foldFrom.current = null;
+    const target = box.current;
+    if (from === null || target === null) {
+      return;
+    }
+    animateFoldHeight(target, from, target.getBoundingClientRect().height);
+  }, [expanded, tail]);
 
   useEffect(() => {
     const previous = previousCount.current;
@@ -90,8 +112,10 @@ export function TagInput({
         {label}
       </label>
       <div
+        ref={box}
         className="tag-input__box"
         aria-disabled={disabled}
+        aria-invalid={invalid ? true : undefined}
         onClick={(event) => {
           if (!(event.target instanceof Element) || event.target.closest("button") === null) {
             input.current?.focus();
@@ -179,6 +203,7 @@ export function TagInput({
           className="tag-input__fold"
           aria-expanded={expanded}
           onClick={() => {
+            rememberHeight();
             setExpanded(!expanded);
             // 手动展开/收起从开头看，收起后不保留末尾窗口。
             setTail(false);

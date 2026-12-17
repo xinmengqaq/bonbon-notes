@@ -1,4 +1,4 @@
-export { EditorPane, WordCount } from "./EditorPane.tsx";
-export { leaveEditor } from "./focus.ts";
-export { countChars, createEditorStore, formatStamp } from "./store.ts";
-export type { EditorStore, NoteStamp } from "./store.ts";
+export { EditorPane, ReadingToggle, WordCount } from "./EditorPane.tsx";
+export { leaveEditor, focusEditorArea } from "./focus.ts";
+export { countChars, createEditorStore, formatStamp, wordCountDirection } from "./store.ts";
+export type { EditorStore, NoteStamp, WordCountDirection, WordCountSample } from "./store.ts";

@@ -1,9 +1,11 @@
 import type { Outcome } from "../../shared/call.ts";
 import { messageOf } from "../../shared/errors.ts";
+import type { PlatformInfo, UpdateDownloadResult, UpdateProgress } from "../../shared/types.ts";
 import {
   checkForUpdate,
   GITHUB_REPO_URL,
   UPDATE_FAILED_MESSAGE,
+  type InstallerDownload,
   type UpdateCheckResult,
 } from "./update.ts";
 
@@ -18,13 +20,21 @@ export type UpdateState =
   | { status: "idle" }
   | { status: "checking" }
   | { status: "latest" }
-  | { status: "available"; version: string; url: string }
+  | { status: "available"; version: string; url: string; installer: InstallerDownload | null }
+  | { status: "failed"; message: string };
+
+export type UpdateDownloadState =
+  | { status: "idle" }
+  | { status: "downloading"; received: number; total: number; source: string }
+  | { status: "done"; path: string; fileName: string }
   | { status: "failed"; message: string };
 
 export interface SettingsState {
   open: boolean;
   tab: SettingsTab;
   update: UpdateState;
+  platform: PlatformInfo | null;
+  download: UpdateDownloadState;
   workspaceBusy: "change" | "unbind" | null;
   workspaceError: string | null;
   confirmUnbind: boolean;
@@ -34,8 +44,16 @@ export interface SettingsState {
 
 export interface SettingsDeps {
   repoUrl?: string;
-  checkUpdate?: (repoUrl: string) => Promise<UpdateCheckResult>;
+  checkUpdate?: (repoUrl: string, arch: string) => Promise<UpdateCheckResult>;
   openExternal?: (url: string) => Promise<Outcome<unknown>>;
+  /** 检测当前 Windows 版本与架构；失败时关于页不显示系统行，仍可检查更新与打开发布页。 */
+  getPlatform?: () => Promise<Outcome<PlatformInfo>>;
+  subscribeUpdateProgress?: (listener: (progress: UpdateProgress) => void) => () => void;
+  downloadUpdate?: (
+    input: { url: string; fileName: string; size: number },
+    signal: AbortSignal,
+  ) => Promise<Outcome<UpdateDownloadResult>>;
+  openInstaller?: () => Promise<Outcome<unknown>>;
   changeWorkspace?: () => Promise<WorkspaceActionResult>;
   unbindWorkspace?: () => Promise<WorkspaceActionResult>;
 }
@@ -46,8 +64,12 @@ export interface SettingsStore {
   open(): void;
   close(): void;
   setTab(tab: SettingsTab): void;
-  /** 手动检查更新；没有仓库地址或检查中时不重复发。 */
+  /** 手动检查更新；没有仓库地址、检查中或下载中时不重复发。 */
   checkUpdate(): Promise<void>;
+  /** 下载匹配当前系统的安装包；进度由后端事件驱动，关闭设置会中止并清理未完成文件。 */
+  downloadUpdate(): Promise<void>;
+  /** 打开最近一次下载成功的安装包；失败留在关于页内联提示。 */
+  openInstaller(): Promise<void>;
   /** 调外部浏览器打开仓库或发布页；失败留在关于页内联提示。 */
   openExternal(url: string): Promise<void>;
   /** 更换工作区：先由 app 编排 flush、选夹与重建会话。 */
@@ -64,6 +86,8 @@ function initialState(repoUrl: string): SettingsState {
     open: false,
     tab: "appearance",
     update: { status: "idle" },
+    platform: null,
+    download: { status: "idle" },
     workspaceBusy: null,
     workspaceError: null,
     confirmUnbind: false,
@@ -77,6 +101,10 @@ export function createSettingsStore(deps: SettingsDeps = {}): SettingsStore {
   const repoUrl = deps.repoUrl ?? GITHUB_REPO_URL;
   let state = initialState(repoUrl);
   let updateToken = 0;
+  let downloadToken = 0;
+  let downloadAbort: AbortController | null = null;
+  let unsubscribeProgress: (() => void) | null = null;
+  let platformLoading: Promise<PlatformInfo | null> | null = null;
   const listeners = new Set<() => void>();
 
   function set(next: SettingsState): void {
@@ -86,18 +114,85 @@ export function createSettingsStore(deps: SettingsDeps = {}): SettingsStore {
     }
   }
 
+  function patch(partial: Partial<SettingsState>): void {
+    set({ ...state, ...partial });
+  }
+
+  function stopProgress(): void {
+    const unsubscribe = unsubscribeProgress;
+    unsubscribeProgress = null;
+    unsubscribe?.();
+  }
+
+  function cancelDownload(): void {
+    downloadToken += 1;
+    const controller = downloadAbort;
+    downloadAbort = null;
+    controller?.abort();
+    stopProgress();
+  }
+
+  async function ensurePlatform(): Promise<PlatformInfo | null> {
+    if (state.platform !== null || deps.getPlatform === undefined) {
+      return state.platform;
+    }
+    if (platformLoading === null) {
+      const getPlatform = deps.getPlatform;
+      platformLoading = (async () => {
+        let found: PlatformInfo | null = null;
+        try {
+          const outcome = await getPlatform();
+          if (
+            outcome.ok &&
+            outcome.data !== null &&
+            typeof outcome.data.os === "string" &&
+            typeof outcome.data.arch === "string"
+          ) {
+            found = {
+              os: outcome.data.os,
+              version: typeof outcome.data.version === "string" ? outcome.data.version : "",
+              arch: outcome.data.arch,
+            };
+          }
+        } catch {
+          found = null;
+        }
+        if (found !== null) {
+          patch({ platform: found });
+        }
+        return found;
+      })().finally(() => {
+        platformLoading = null;
+      });
+    }
+    return await platformLoading;
+  }
+
   async function check(): Promise<void> {
-    if (state.update.status === "checking" || state.repoUrl === "") {
+    if (
+      state.update.status === "checking" ||
+      state.repoUrl === "" ||
+      state.download.status === "downloading"
+    ) {
       return;
     }
     const token = ++updateToken;
-    set({ ...state, update: { status: "checking" }, linkError: null });
+    cancelDownload();
+    patch({ update: { status: "checking" }, download: { status: "idle" }, linkError: null });
+    let platform = state.platform;
+    if (platform === null && deps.getPlatform !== undefined) {
+      platform = await ensurePlatform();
+      if (token !== updateToken) {
+        return;
+      }
+    }
     let result: UpdateCheckResult;
     try {
+      const arch = platform?.arch ?? "";
       result =
         deps.checkUpdate === undefined
-          ? await checkForUpdate({ repoUrl: state.repoUrl })
-          : await deps.checkUpdate(state.repoUrl);
+          ? await checkForUpdate({ repoUrl: state.repoUrl, arch })
+          : await deps.checkUpdate(state.repoUrl, arch);
     } catch {
       result = { status: "failed" };
     }
@@ -105,15 +200,125 @@ export function createSettingsStore(deps: SettingsDeps = {}): SettingsStore {
       return;
     }
     if (result.status === "latest") {
-      set({ ...state, update: { status: "latest" } });
+      patch({ update: { status: "latest" } });
     } else if (result.status === "available") {
-      set({
-        ...state,
-        update: { status: "available", version: result.version, url: result.url },
+      patch({
+        update: {
+          status: "available",
+          version: result.version,
+          url: result.url,
+          installer: result.installer ?? null,
+        },
       });
     } else {
-      set({ ...state, update: { status: "failed", message: UPDATE_FAILED_MESSAGE } });
+      patch({ update: { status: "failed", message: UPDATE_FAILED_MESSAGE } });
     }
+  }
+
+  async function startDownload(): Promise<void> {
+    if (state.download.status === "downloading") {
+      return;
+    }
+    const update = state.update;
+    if (update.status !== "available" || update.installer === null) {
+      return;
+    }
+    const installer = update.installer;
+    const download = deps.downloadUpdate;
+    if (download === undefined) {
+      patch({ download: { status: "failed", message: messageOf(undefined) } });
+      return;
+    }
+
+    cancelDownload();
+    const token = downloadToken;
+    const controller = new AbortController();
+    downloadAbort = controller;
+    if (deps.subscribeUpdateProgress !== undefined) {
+      unsubscribeProgress = deps.subscribeUpdateProgress((progress) => {
+        if (token !== downloadToken || state.download.status !== "downloading") {
+          return;
+        }
+        const total =
+          progress.total !== undefined && progress.total > 0
+            ? progress.total
+            : installer.size > 0
+              ? installer.size
+              : 0;
+        patch({
+          download: {
+            status: "downloading",
+            received:
+              Number.isFinite(progress.received) && progress.received > 0
+                ? progress.received
+                : 0,
+            total,
+            source: progress.source,
+          },
+        });
+      });
+    }
+    patch({
+      download: {
+        status: "downloading",
+        received: 0,
+        total: installer.size > 0 ? installer.size : 0,
+        source: "",
+      },
+      linkError: null,
+    });
+
+    let outcome: Outcome<UpdateDownloadResult>;
+    try {
+      outcome = await download(
+        { url: installer.url, fileName: installer.name, size: installer.size },
+        controller.signal,
+      );
+    } catch {
+      outcome = { ok: false, code: 0, message: messageOf(undefined) };
+    }
+    if (token !== downloadToken) {
+      return;
+    }
+    downloadAbort = null;
+    stopProgress();
+    if (outcome.ok && outcome.data !== null) {
+      patch({
+        download: {
+          status: "done",
+          path: outcome.data.path,
+          fileName: outcome.data.fileName,
+        },
+      });
+    } else {
+      patch({
+        download: {
+          status: "failed",
+          message: outcome.ok ? messageOf(undefined) : outcome.message,
+        },
+      });
+    }
+  }
+
+  async function openDownloadedInstaller(): Promise<void> {
+    if (state.download.status !== "done") {
+      return;
+    }
+    if (deps.openInstaller === undefined) {
+      patch({ linkError: messageOf(undefined) });
+      return;
+    }
+    let outcome: Outcome<unknown>;
+    try {
+      outcome = await deps.openInstaller();
+    } catch {
+      outcome = { ok: false, code: 0, message: messageOf(undefined) };
+    }
+    if (!outcome.ok) {
+      patch({ linkError: outcome.message });
+      return;
+    }
+    patch({ linkError: null });
   }
 
   async function runWorkspace(
@@ -154,15 +359,18 @@ export function createSettingsStore(deps: SettingsDeps = {}): SettingsStore {
         return;
       }
       updateToken += 1;
+      cancelDownload();
       set({
         ...state,
         open: true,
         tab: "appearance",
         update: { status: "idle" },
+        download: { status: "idle" },
         workspaceError: null,
         confirmUnbind: false,
         linkError: null,
       });
+      void ensurePlatform();
     },
 
     close() {
@@ -170,9 +378,11 @@ export function createSettingsStore(deps: SettingsDeps = {}): SettingsStore {
         return;
       }
       updateToken += 1;
+      cancelDownload();
       set({
         ...state,
         open: false,
+        download: { status: "idle" },
         confirmUnbind: false,
         workspaceError: null,
         linkError: null,
@@ -187,6 +397,8 @@ export function createSettingsStore(deps: SettingsDeps = {}): SettingsStore {
     },
 
     checkUpdate: check,
+    downloadUpdate: startDownload,
+    openInstaller: openDownloadedInstaller,
 
     async openExternal(url) {
       if (deps.openExternal === undefined) {

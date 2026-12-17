@@ -1,0 +1,17 @@
+.tooltip {
+  z-index: 60;
+  max-width: 240px;
+  padding: 5px 8px;
+  border-radius: var(--radius-xs);
+  background: var(--brand-solid);
+  box-shadow: var(--shadow);
+  color: var(--surface);
+  font-size: 11px;
+  line-height: 1.45;
+  pointer-events: none;
+  user-select: none;
+}
+
+.tooltip[data-exiting="true"] {
+  pointer-events: none;
+}

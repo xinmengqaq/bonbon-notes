@@ -33,9 +33,6 @@ var (
 // trashItem 测试替换它；正常构建就是系统回收站，删不了时文件留在原处。
 var trashItem = mygo.Shell.TrashItemResult
 
-// notesDir 是应用自己新建的笔记落的地方；用户已有的 md 可以在库根下任何位置。
-const notesDir = "notes"
-
 // list 跳过读不了的篇：一篇坏文件不该拖垮整个列表；暂时读不了的路径记下来让 watch 重试。
 func (s *Service) list() (any, error) {
 	// 和写操作、外部改动轮询排队：扫描出的索引与内容必须对得上当时的磁盘。
@@ -163,10 +160,8 @@ func (s *Service) create(in MetaInput) (any, error) {
 		}
 		cover = &f
 	}
-	if err := os.MkdirAll(filepath.Join(root, notesDir), 0o755); err != nil {
-		return nil, writeError(err)
-	}
-	return s.writeNew(root, notesDir, stem, "Created", n, cover, nil)
+	// 新笔记直接落在库根，不再替用户建 notes/；已有子夹里的笔记照常读写。
+	return s.writeNew(root, ".", stem, "Created", n, cover, nil)
 }
 
 // duplicate 复制正文、标签与封面副本，写新 md 和封面到同一个事务。
@@ -316,7 +311,7 @@ func (s *Service) freshID() (string, error) {
 	return "", errIDExhausted
 }
 
-// writeNew 在 root 的 dir 里按重名规则给 stem 挑名字，写一份新 md 并加进索引。
+// writeNew 在 root 的 dir 里按重名规则给 stem 挑名字，写一份新 md 并加进索引；dir 为 "." 表示库根。
 // 有封面时封面先 Put、md 后 Put，同一个事务；没有封面时用无覆盖新建，名字被外部占了就重选。
 // 名字只负责加 (2)：调用方给的 stem 必须已经是合法的文件名。
 func (s *Service) writeNew(root, dir, stem, op string, n note.Note, cover *media.File, onRetry func() error) (note.Note, error) {

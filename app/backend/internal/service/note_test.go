@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"tangzhi/internal/boot"
+	"tangzhi/internal/library"
 	"tangzhi/internal/logx"
 	"tangzhi/internal/note"
 	"tangzhi/internal/tags"
@@ -353,7 +354,7 @@ func TestUpdateMetaRewritesTagsOnly(t *testing.T) {
 	if !slices.Equal(findNote(t, listed(t, s), "notes/三月.md").Tags, tags) {
 		t.Error("List does not see the new tags")
 	}
-	assertDirsEmpty(t, root, ".staged", ".journal")
+	assertDirsEmpty(t, root, library.StagedDir, library.JournalDir)
 }
 
 func TestUpdateMetaClearsTagsWithAnEmptyList(t *testing.T) {
@@ -467,7 +468,7 @@ func TestUpdateMetaDoesNotWriteWhenOnlyWhitespaceChanged(t *testing.T) {
 	if after := readFile(t, path); after != before {
 		t.Error("the file content changed")
 	}
-	assertDirsEmpty(t, root, ".staged", ".journal")
+	assertDirsEmpty(t, root, library.StagedDir, library.JournalDir)
 }
 
 func TestUpdateMetaRenamesTheFileAndKeepsTheNote(t *testing.T) {
@@ -501,7 +502,7 @@ func TestUpdateMetaRenamesTheFileAndKeepsTheNote(t *testing.T) {
 	if got.MTime != info.ModTime().UnixMilli() {
 		t.Errorf("returned mtime = %d, on disk %d", got.MTime, info.ModTime().UnixMilli())
 	}
-	assertDirsEmpty(t, root, ".staged", ".journal")
+	assertDirsEmpty(t, root, library.StagedDir, library.JournalDir)
 
 	// 索引已经换成新路径：同一篇还能接着存正文，List 也只看得到新路径。
 	saved := s.SaveBody(SaveInput{ID: n.ID, Body: "\n改后正文\n", BaseMTime: got.MTime})
@@ -537,7 +538,7 @@ func TestUpdateMetaChangesTitleAndTagsAtOnce(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(root, "notes", "三月.md")); !errors.Is(err, fs.ErrNotExist) {
 		t.Error("the old file is still there")
 	}
-	assertDirsEmpty(t, root, ".staged", ".journal")
+	assertDirsEmpty(t, root, library.StagedDir, library.JournalDir)
 }
 
 func TestUpdateMetaAddsANumberWhenTheNameIsTaken(t *testing.T) {
@@ -637,7 +638,7 @@ func TestUpdateMetaWithoutAChangeWritesNothing(t *testing.T) {
 	if readFile(t, path) != before {
 		t.Error("the file content changed")
 	}
-	assertDirsEmpty(t, root, ".staged", ".journal")
+	assertDirsEmpty(t, root, library.StagedDir, library.JournalDir)
 }
 
 func TestUpdateMetaIgnoresACaseOnlyTitleChange(t *testing.T) {
@@ -688,7 +689,7 @@ func TestUpdateMetaWritesTagsWhenOnlyTheTitleCaseChanged(t *testing.T) {
 	if !slices.Equal(again.Tags, tags) || again.Body != "正文\n" {
 		t.Errorf("on disk = %+v", again)
 	}
-	assertDirsEmpty(t, root, ".staged", ".journal")
+	assertDirsEmpty(t, root, library.StagedDir, library.JournalDir)
 }
 
 func TestUpdateMetaCleansTheFileName(t *testing.T) {

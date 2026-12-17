@@ -29,9 +29,11 @@ const (
 	RootNotWritable Code = 4003
 	SettingsInvalid Code = 4004
 
-	DialogFailed   Code = 5001
-	PlatformFailed Code = 5002
-	LinkOpenFailed Code = 5003
+	DialogFailed        Code = 5001
+	PlatformFailed      Code = 5002
+	LinkOpenFailed      Code = 5003
+	DownloadFailed      Code = 5004
+	InstallerOpenFailed Code = 5005
 
 	CodeGeneric Code = 9000
 )

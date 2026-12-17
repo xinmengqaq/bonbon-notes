@@ -724,6 +724,7 @@ func TestDotDirectoriesAreScannedListedAndWatched(t *testing.T) {
 	writeNote(t, root, "media/忽略.md", "ignored\n")
 	writeNote(t, root, ".journal/忽略.md", "ignored\n")
 	writeNote(t, root, ".staged/忽略.md", "ignored\n")
+	writeNote(t, root, ".bonbon-notes/忽略.md", "ignored\n")
 	s := startWith(t, root)
 	notes := listed(t, s)
 	if len(notes) != 2 {
@@ -732,6 +733,7 @@ func TestDotDirectoriesAreScannedListedAndWatched(t *testing.T) {
 	events := captureWatch(s)
 	writeNote(t, root, ".日记/新篇.md", "---\nid: newdiary\n---\n新增\n")
 	writeNote(t, root, "covers/外部忽略.md", "ignored\n")
+	writeNote(t, root, ".bonbon-notes/外部忽略.md", "ignored\n")
 	s.pollWatch()
 	if len(*events) != 1 || (*events)[0].Kind != "added" || (*events)[0].Note == nil || (*events)[0].Note.Path != ".日记/新篇.md" {
 		t.Fatalf("add events = %+v, want only the dot-directory note", *events)

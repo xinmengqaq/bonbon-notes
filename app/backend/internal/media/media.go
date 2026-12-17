@@ -26,6 +26,7 @@ import (
 	_ "golang.org/x/image/webp" // 让 image.Decode 认 WebP
 
 	"tangzhi/internal/atomic"
+	"tangzhi/internal/library"
 )
 
 const (
@@ -38,7 +39,7 @@ var (
 	ErrDecode      = errors.New("media: the image cannot be decoded")
 )
 
-// Kind 决定缩放上限与命名位置：封面进 covers/，插图进 media/<年>/。
+// Kind 决定缩放上限与命名位置：封面进 .bonbon-notes/covers/，插图进 .bonbon-notes/media/<年>/。
 type Kind int
 
 const (
@@ -121,7 +122,7 @@ func Format(src []byte) (ext string, ok bool) {
 
 var safeCoverName = regexp.MustCompile(`^[A-Za-z0-9_-]{1,40}$`)
 
-// CoverName 把笔记 id 变成封面文件名：不安全的 id 换成哈希，否则 id 里的分隔符会跑出 covers/。
+// CoverName 把笔记 id 变成封面文件名：不安全的 id 换成哈希，否则 id 里的分隔符会跑出封面目录。
 func CoverName(id string) string {
 	if safeCoverName.MatchString(id) {
 		return id
@@ -137,12 +138,13 @@ func coverStem(id string) string {
 
 var coverSuffix = regexp.MustCompile(`^[A-Za-z0-9]{8}$`)
 
-// OwnsCover 判断 rel 是不是这个 id 自己写在 covers/ 下的封面。
+// OwnsCover 判断 rel 是不是这个 id 自己写在封面目录下的封面。
 // 认两种 stem：导入笔记常见的 <CoverName>，和现在每次写都换随机段的 <CoverName>-<8 位>。
-// 只有它为真时，删除或换封面才会去动这个文件；别的路径是用户自己的图。
+// 旧库的 covers/ 与新布局的 .bonbon-notes/covers/ 都算；别的路径是用户自己的图，不能动。
 func OwnsCover(id, rel string) bool {
 	rel = strings.ReplaceAll(rel, `\`, "/")
-	if path.Dir(rel) != "covers" {
+	dir := path.Dir(rel)
+	if dir != library.CoversDir && dir != library.LegacyCoversDir {
 		return false
 	}
 	base := path.Base(rel)
@@ -161,7 +163,7 @@ func CoverFromBytes(id string, src []byte) (File, bool) {
 	if !ok {
 		return File{}, false
 	}
-	return File{Rel: "covers/" + coverStem(id) + ext, Data: slices.Clone(src)}, true
+	return File{Rel: library.CoversDir + "/" + coverStem(id) + ext, Data: slices.Clone(src)}, true
 }
 
 // Reroll 给同一张已准备好的封面换一个新的落盘名；只在新建/改名撞上外部同名文件重试时用。
@@ -169,7 +171,7 @@ func Reroll(kind Kind, id string, f File) File {
 	if kind != Cover {
 		return File{Rel: f.Rel, Data: slices.Clone(f.Data)}
 	}
-	return File{Rel: "covers/" + coverStem(id) + path.Ext(f.Rel), Data: slices.Clone(f.Data)}
+	return File{Rel: library.CoversDir + "/" + coverStem(id) + path.Ext(f.Rel), Data: slices.Clone(f.Data)}
 }
 
 // Write 建好目录再原子落盘；插图不经过事务，所以这里自己建年份目录。
@@ -183,9 +185,9 @@ func Write(root string, f File) error {
 
 func relFor(kind Kind, id, ext string, at time.Time) string {
 	if kind == Cover {
-		return "covers/" + coverStem(id) + ext
+		return library.CoversDir + "/" + coverStem(id) + ext
 	}
-	return "media/" + strconv.Itoa(at.Year()) + "/" + strings.ToLower(rand.Text()[:12]) + ext
+	return library.MediaDir + "/" + strconv.Itoa(at.Year()) + "/" + strings.ToLower(rand.Text()[:12]) + ext
 }
 
 // flatten 统一转成 NRGBA：透明检查和 JPEG 编码都要它，顺便把长边缩到 maxEdge。

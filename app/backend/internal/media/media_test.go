@@ -18,6 +18,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"tangzhi/internal/library"
 )
 
 func pngBytes(t *testing.T, w, h int, alpha bool) []byte {
@@ -263,7 +265,7 @@ func TestPrepareNamesCoversAndInlineImages(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !regexp.MustCompile(`^covers/7f3a2c-[a-z2-7]{8}\.png$`).MatchString(cover.Rel) {
+	if !regexp.MustCompile(`^\.bonbon-notes/covers/7f3a2c-[a-z2-7]{8}\.png$`).MatchString(cover.Rel) {
 		t.Errorf("cover rel = %q, want covers/7f3a2c-<8 base32>.png", cover.Rel)
 	}
 
@@ -271,7 +273,7 @@ func TestPrepareNamesCoversAndInlineImages(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pattern := regexp.MustCompile(`^media/2025/[a-z2-7]{12}\.png$`)
+	pattern := regexp.MustCompile(`^\.bonbon-notes/media/2025/[a-z2-7]{12}\.png$`)
 	if !pattern.MatchString(inline.Rel) {
 		t.Errorf("inline rel = %q, want media/<year>/<12 base32>.png", inline.Rel)
 	}
@@ -291,7 +293,7 @@ func TestCoverNameSanitizesUnsafeIDs(t *testing.T) {
 		if len(got) != 16 || !strings.HasPrefix(got, "h") {
 			t.Errorf("CoverName(%q) = %q, want h + 15 hex chars", id, got)
 		}
-		rel := "covers/" + got + ".png"
+		rel := library.CoversDir + "/" + got + ".png"
 		if !filepath.IsLocal(filepath.FromSlash(rel)) {
 			t.Errorf("CoverName(%q) produced %q, which escapes covers/", id, rel)
 		}
@@ -334,7 +336,7 @@ func TestCoverFromBytesCopiesWithoutReEncoding(t *testing.T) {
 	if !ok {
 		t.Fatal("CoverFromBytes(gif) = false")
 	}
-	if !regexp.MustCompile(`^covers/9x-[a-z2-7]{8}\.gif$`).MatchString(f.Rel) {
+	if !regexp.MustCompile(`^\.bonbon-notes/covers/9x-[a-z2-7]{8}\.gif$`).MatchString(f.Rel) {
 		t.Errorf("rel = %q, want covers/9x-<8 base32>.gif", f.Rel)
 	}
 	if !bytes.Equal(f.Data, src) {
@@ -356,11 +358,11 @@ func TestCoverFromBytesCopiesWithoutReEncoding(t *testing.T) {
 
 func TestWriteCreatesDirectoriesAndWritesTheBytes(t *testing.T) {
 	root := t.TempDir()
-	f := File{Rel: "media/2026/abc.png", Data: []byte("png bytes")}
+	f := File{Rel: library.MediaDir + "/2026/abc.png", Data: []byte("png bytes")}
 	if err := Write(root, f); err != nil {
 		t.Fatal(err)
 	}
-	got, err := os.ReadFile(filepath.Join(root, "media", "2026", "abc.png"))
+	got, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(library.MediaDir), "2026", "abc.png"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -426,6 +428,42 @@ func TestHandlerServesOnlyCoversAndMedia(t *testing.T) {
 		"/covers/sub",
 		"/covers/missing.png",
 		"/",
+	} {
+		if rec := serve(t, h, target); rec.Code != http.StatusNotFound {
+			t.Errorf("GET %s = %d, want 404", target, rec.Code)
+		}
+	}
+}
+
+func TestHandlerServesNewLayoutPathsAndRejectsEscape(t *testing.T) {
+	root := newRoot(t)
+	newCover := filepath.Join(root, filepath.FromSlash(library.CoversDir), "new.png")
+	newMedia := filepath.Join(root, filepath.FromSlash(library.MediaDir), "2026", "pic.png")
+	for path, body := range map[string]string{newCover: "new cover bytes", newMedia: "new media bytes"} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o666); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h := Handler(func() string { return root })
+	for target, body := range map[string]string{
+		"/.bonbon-notes/covers/new.png":     "new cover bytes",
+		"/.bonbon-notes/media/2026/pic.png": "new media bytes",
+	} {
+		rec := serve(t, h, target)
+		if rec.Code != http.StatusOK || rec.Body.String() != body {
+			t.Errorf("GET %s = %d %q, want 200 %q", target, rec.Code, rec.Body.String(), body)
+		}
+	}
+	for _, target := range []string{
+		"/.bonbon-notes/covers/../notes/x.md",
+		"/.bonbon-notes/%2e%2e/notes/x.md",
+		"/.bonbon-notes/covers",
+		"/.bonbon-notes/media/",
+		"/.bonbon-notes/other/a.png",
+		"/.bonbon-notes/covers/missing.png",
 	} {
 		if rec := serve(t, h, target); rec.Code != http.StatusNotFound {
 			t.Errorf("GET %s = %d, want 404", target, rec.Code)

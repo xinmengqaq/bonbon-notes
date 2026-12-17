@@ -1,10 +1,10 @@
-import type { ButtonHTMLAttributes } from "react";
-import { pressButton } from "../motion.ts";
+import type { ComponentPropsWithRef } from "react";
+import { pressButtonFromPointer } from "../motion.ts";
 import "./button.css";
 
 type Variant = "primary" | "secondary" | "ghost" | "danger";
 
-export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
+export interface ButtonProps extends ComponentPropsWithRef<"button"> {
   /** 主 / 次 / 文字 / 危险。差异先加 variant；className 只拿来做布局。 */
   variant?: Variant;
 }
@@ -13,6 +13,7 @@ export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 export function Button({
   variant = "secondary",
   className,
+  ref,
   onPointerDown,
   onPointerUp,
   onPointerLeave,
@@ -23,22 +24,23 @@ export function Button({
   return (
     <button
       type="button"
+      ref={ref}
       className={classes}
       {...rest}
       onPointerDown={(event) => {
-        pressButton(event.currentTarget, true);
+        pressButtonFromPointer(event.currentTarget, event.button, true);
         onPointerDown?.(event);
       }}
       onPointerUp={(event) => {
-        pressButton(event.currentTarget, false);
+        pressButtonFromPointer(event.currentTarget, event.button, false);
         onPointerUp?.(event);
       }}
       onPointerLeave={(event) => {
-        pressButton(event.currentTarget, false);
+        pressButtonFromPointer(event.currentTarget, event.button, false);
         onPointerLeave?.(event);
       }}
       onPointerCancel={(event) => {
-        pressButton(event.currentTarget, false);
+        pressButtonFromPointer(event.currentTarget, event.button, false);
         onPointerCancel?.(event);
       }}
     />

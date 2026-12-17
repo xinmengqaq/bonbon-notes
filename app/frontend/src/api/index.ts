@@ -1,7 +1,15 @@
 import { Service, events as mygoEvents } from "../generated/mygo.ts";
 import { call } from "../shared/call.ts";
 import type { Outcome } from "../shared/call.ts";
-import type { BootState, Note, RootInfo, Settings } from "../shared/types.ts";
+import type {
+  BootState,
+  Note,
+  PlatformInfo,
+  RootInfo,
+  Settings,
+  UpdateDownloadResult,
+  UpdateProgress,
+} from "../shared/types.ts";
 import { createCache } from "./cache.ts";
 import { createEvents } from "./events.ts";
 import { createMutations } from "./mutation.ts";
@@ -44,14 +52,33 @@ export function createApi() {
       call<unknown>(Service.retryPendingRoot(path)),
     /** 解除当前工作区绑定；文件不动。 */
     unbindRoot: (): Promise<Outcome<unknown>> => call<unknown>(Service.unbindRoot()),
-    /** 读用户级设置；缺失或损坏时后端给默认主题。 */
+    /** 读用户级设置；缺失或损坏时后端给默认值。 */
     getSettings: (): Promise<Outcome<Settings>> => call<Settings>(Service.getSettings()),
     /** 写用户级设置；成功返回更新后的完整设置。 */
-    updateSettings: (theme: string): Promise<Outcome<Settings>> =>
-      call<Settings>(Service.updateSettings({ theme })),
+    updateSettings: (theme: string, codeBlock: string): Promise<Outcome<Settings>> =>
+      call<Settings>(Service.updateSettings({ theme, codeBlock })),
     /** 用系统浏览器打开后端放行的 GitHub 链接。 */
     openExternal: (url: string): Promise<Outcome<unknown>> =>
       call<unknown>(Service.openExternal(url)),
+    /** 检测当前 Windows 版本与架构；关于页显示并匹配安装包。 */
+    platformInfo: (): Promise<Outcome<PlatformInfo>> =>
+      call<PlatformInfo>(Service.platformInfo()),
+    /** 下载安装包：后端先试镜像再回退直链，进度走 update:progress 事件。 */
+    downloadUpdate: (
+      input: { url: string; fileName: string; size: number },
+      signal?: AbortSignal,
+    ): Promise<Outcome<UpdateDownloadResult>> =>
+      call<UpdateDownloadResult>(
+        signal === undefined
+          ? Service.downloadUpdate(input)
+          : Service.downloadUpdate.with({ signal })(input),
+      ),
+    /** 打开最近一次下载成功的安装包。 */
+    openUpdateInstaller: (): Promise<Outcome<unknown>> =>
+      call<unknown>(Service.openUpdateInstaller()),
+    /** 订阅下载进度事件；返回退订函数。 */
+    subscribeUpdateProgress: (listener: (progress: UpdateProgress) => void): (() => void) =>
+      mygoEvents.updateProgress.on(listener),
     list,
     /** 笔记副本：全前端只此一份，目录、搜索、页签都从它取。 */
     cache,

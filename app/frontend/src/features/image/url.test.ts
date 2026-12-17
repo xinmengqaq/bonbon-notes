@@ -116,6 +116,32 @@ test("标题、尖括号目标和成对圆括号都保留原样", () => {
   );
 });
 
+test("新布局：.bonbon-notes 下的封面与插图也转换并往返", () => {
+  const body = [
+    "![窗台](.bonbon-notes/media/2026/a.webp)",
+    "<img src='.bonbon-notes/covers/b.png'>",
+    "![旧图](media/2026/old.webp)",
+  ].join("\n");
+  const shown = toDisplayBody(body, "win32");
+  assert.equal(
+    shown,
+    [
+      "![窗台](http://media.localhost/.bonbon-notes/media/2026/a.webp)",
+      "<img src='http://media.localhost/.bonbon-notes/covers/b.png'>",
+      "![旧图](http://media.localhost/media/2026/old.webp)",
+    ].join("\n"),
+  );
+  assert.equal(toDiskBody(shown, () => undefined), body);
+  assert.equal(
+    toDisplayBody("![带点](./.bonbon-notes/media/a.png)", "linux"),
+    "![带点](media://localhost/.bonbon-notes/media/a.png)",
+  );
+  assert.equal(
+    toDisplayBody("![其它](.bonbon-notes/other/a.png)", "win32"),
+    "![其它](.bonbon-notes/other/a.png)",
+  );
+});
+
 test("保存转换：协议地址换回相对路径，其它地址不动", () => {
   const body = [
     "![窗台](http://media.localhost/media/2026/a.webp)",

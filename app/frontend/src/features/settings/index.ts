@@ -8,17 +8,33 @@ export type {
   SettingsState,
   SettingsStore,
   SettingsTab,
+  UpdateDownloadState,
   UpdateState,
   WorkspaceActionResult,
 } from "./store.ts";
-export { applyTheme, createThemeStore, isTheme } from "./theme.ts";
-export type { Theme, ThemeDeps, ThemeState, ThemeStore } from "./theme.ts";
+export {
+  applyCodeBlock,
+  applyTheme,
+  createAppearanceStore,
+  isCodeBlockMode,
+  isTheme,
+} from "./appearance.ts";
+export type {
+  AppearanceDeps,
+  AppearanceState,
+  AppearanceStore,
+  CodeBlockMode,
+  Theme,
+} from "./appearance.ts";
 export {
   APP_VERSION,
   GITHUB_REPO_URL,
   UPDATE_FAILED_MESSAGE,
   checkForUpdate,
   compareVersions,
+  downloadPercent,
+  formatPlatform,
+  installerName,
   normalizeVersion,
   parseVersion,
 } from "./update.ts";
@@ -26,5 +42,6 @@ export type {
   CheckUpdateOptions,
   FetchLike,
   FetchResponse,
+  InstallerDownload,
   UpdateCheckResult,
 } from "./update.ts";

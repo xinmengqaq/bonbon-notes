@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 
 	"tangzhi/internal/atomic"
+	"tangzhi/internal/library"
 )
 
 // Action 是本次恢复对一份账本实际做的事：RolledBack=false 表示前滚（清理完成账本）。
@@ -49,13 +50,30 @@ var errMissingOldEvidence = errors.New("txn: the journal has no original-version
 // readDir 测试可注入列目录失败，验证恢复保留原始错误链并停止清理。
 var readDir = os.ReadDir
 
+type dirs struct {
+	staged  string
+	journal string
+}
+
+var currentDirs = dirs{staged: StagedDir, journal: JournalDir}
+var legacyDirs = dirs{staged: library.LegacyStagedDir, journal: library.LegacyJournalDir}
+
 // Recover 检查整笔事务后才动手：目标全已是事务最终状态就前滚；否则安全回滚。
 // 只有确认没有待恢复账本后才清理无主暂存；任何账本读不了或无法判定归属都保留材料并返回 ErrRollbackFailed。
 func Recover(root string) (Recovery, error) {
+	return recoverIn(root, currentDirs)
+}
+
+// RecoverLegacy 只处理 0.1.0 的 .staged/.journal；成功后由调用方清掉空的旧目录。
+func RecoverLegacy(root string) (Recovery, error) {
+	return recoverIn(root, legacyDirs)
+}
+
+func recoverIn(root string, d dirs) (Recovery, error) {
 	var rec Recovery
-	dir := filepath.Join(root, JournalDir)
+	dir := filepath.Join(root, d.journal)
 	if info, statErr := os.Stat(dir); statErr == nil && !info.IsDir() {
-		return rec, fmt.Errorf("%w: %s is not a directory", ErrRollbackFailed, JournalDir)
+		return rec, fmt.Errorf("%w: %s is not a directory", ErrRollbackFailed, d.journal)
 	} else if statErr != nil && !errors.Is(statErr, fs.ErrNotExist) {
 		return rec, fmt.Errorf("%w: inspect journal directory: %w", ErrRollbackFailed, statErr)
 	}
@@ -72,7 +90,7 @@ func Recover(root string) (Recovery, error) {
 		j, err := readJournal(path)
 		var action Action
 		if err == nil {
-			action, err = recoverJournal(root, path, j)
+			action, err = recoverJournal(root, d, path, j)
 		}
 		if err != nil {
 			failed = append(failed, fmt.Errorf("%w: %s: %w", ErrRollbackFailed, ent.Name(), err))
@@ -83,7 +101,7 @@ func Recover(root string) (Recovery, error) {
 	if len(failed) > 0 {
 		return rec, errors.Join(failed...)
 	}
-	cleaned, err := cleanupOrphans(root)
+	cleaned, err := cleanupOrphans(root, d)
 	if err != nil {
 		return rec, fmt.Errorf("%w: cleanup: %w", ErrRollbackFailed, err)
 	}
@@ -91,16 +109,16 @@ func Recover(root string) (Recovery, error) {
 	return rec, nil
 }
 
-func recoverJournal(root, path string, j journal) (Action, error) {
+func recoverJournal(root string, d dirs, path string, j journal) (Action, error) {
 	states, err := classifyAll(root, j.Effects)
 	if err != nil {
 		return Action{}, err
 	}
 	if !allFinal(j.Effects, states) {
-		if err := restoreFromStates(root, j.Effects, states, -1); err != nil {
+		if err := restoreFromStates(root, d, j.Effects, states, -1); err != nil {
 			return Action{}, err
 		}
-		if err := cleanupEffects(root, j.Effects); err != nil {
+		if err := cleanupEffectsIn(root, d.staged, j.Effects); err != nil {
 			return Action{}, err
 		}
 		if err := removeIfExists(path); err != nil {
@@ -108,7 +126,7 @@ func recoverJournal(root, path string, j journal) (Action, error) {
 		}
 		return Action{ID: j.ID, RolledBack: true}, nil
 	}
-	if err := cleanupEffects(root, j.Effects); err != nil {
+	if err := cleanupEffectsIn(root, d.staged, j.Effects); err != nil {
 		return Action{}, err
 	}
 	if err := removeIfExists(path); err != nil {
@@ -198,14 +216,14 @@ const (
 )
 
 // planRollback 决定一个效果在给定目标状态下怎么撤销，并在动手前确认所需备份完整可验证。
-func planRollback(root string, e effect, state targetState, allowExternal bool) (rollbackOp, error) {
+func planRollback(root string, d dirs, e effect, state targetState, allowExternal bool) (rollbackOp, error) {
 	if e.Kind == kindPut {
 		if e.HadOld {
 			switch state {
 			case stateOld:
 				return opNone, nil
 			case stateNew, stateAbsent:
-				if err := verifyBackup(root, e); err != nil {
+				if err := verifyBackup(root, d.staged, e); err != nil {
 					return opNone, err
 				}
 				return opRestoreOld, nil
@@ -232,7 +250,7 @@ func planRollback(root string, e effect, state targetState, allowExternal bool) 
 		case stateOld:
 			return opNone, nil
 		case stateAbsent:
-			if err := verifyBackup(root, e); err != nil {
+			if err := verifyBackup(root, d.staged, e); err != nil {
 				return opNone, err
 			}
 			return opRestoreOld, nil
@@ -246,11 +264,11 @@ func planRollback(root string, e effect, state targetState, allowExternal bool) 
 	return opNone, fmt.Errorf("target %q should be absent but exists", e.orig)
 }
 
-func verifyBackup(root string, e effect) error {
+func verifyBackup(root, stagedDir string, e effect) error {
 	if !e.HadOld || e.Old == "" || e.OldSum == "" {
 		return fmt.Errorf("target %q cannot prove its original version", e.orig)
 	}
-	path := filepath.Join(root, StagedDir, e.Old)
+	path := filepath.Join(root, stagedDir, e.Old)
 	info, err := os.Lstat(path)
 	if err != nil {
 		return fmt.Errorf("backup for %q is missing: %w", e.orig, err)
@@ -269,18 +287,22 @@ func verifyBackup(root string, e effect) error {
 }
 
 func restoreEffects(root string, effects []effect, skipExternal int) error {
+	return restoreEffectsIn(root, currentDirs, effects, skipExternal)
+}
+
+func restoreEffectsIn(root string, d dirs, effects []effect, skipExternal int) error {
 	states, err := classifyAll(root, effects)
 	if err != nil {
 		return err
 	}
-	return restoreFromStates(root, effects, states, skipExternal)
+	return restoreFromStates(root, d, effects, states, skipExternal)
 }
 
-func restoreFromStates(root string, effects []effect, states []targetState, skipExternal int) error {
+func restoreFromStates(root string, d dirs, effects []effect, states []targetState, skipExternal int) error {
 	// 先检查整笔事务并核对全部所需备份，再动任何一个目标。
 	for i, e := range effects {
 		allow := i == skipExternal && e.Kind == kindPut && !e.HadOld && states[i] == stateExternal
-		if _, err := planRollback(root, e, states[i], allow); err != nil {
+		if _, err := planRollback(root, d, e, states[i], allow); err != nil {
 			return fmt.Errorf("effect %d: %w", i, err)
 		}
 	}
@@ -294,7 +316,7 @@ func restoreFromStates(root string, effects []effect, states []targetState, skip
 			return fmt.Errorf("effect %d: %w", i, err)
 		}
 		allow := i == skipExternal && e.Kind == kindPut && !e.HadOld && cur == stateExternal
-		op, err := planRollback(root, e, cur, allow)
+		op, err := planRollback(root, d, e, cur, allow)
 		if err != nil {
 			return fmt.Errorf("effect %d: %w", i, err)
 		}
@@ -303,16 +325,16 @@ func restoreFromStates(root string, effects []effect, states []targetState, skip
 		case opNone, opSkipExternal:
 			continue
 		case opRemoveNew:
-			if err := setAsideNew(root, e, target); err != nil {
+			if err := setAsideNew(root, d.staged, e, target); err != nil {
 				return fmt.Errorf("effect %d: %w", i, err)
 			}
 		case opRestoreOld:
 			if cur == stateNew {
-				if err := setAsideNew(root, e, target); err != nil {
+				if err := setAsideNew(root, d.staged, e, target); err != nil {
 					return fmt.Errorf("effect %d: %w", i, err)
 				}
 			}
-			backup := filepath.Join(root, StagedDir, e.Old)
+			backup := filepath.Join(root, d.staged, e.Old)
 			if err := atomic.PlaceNew(backup, target); err != nil {
 				return fmt.Errorf("effect %d: cannot restore the original without overwriting: %w", i, err)
 			}
@@ -321,10 +343,10 @@ func restoreFromStates(root string, effects []effect, states []targetState, skip
 	return nil
 }
 
-// setAsideNew 把确认属于本事务的新版本挪进 .staged（随后清理），而不是直接删除：
+// setAsideNew 把确认属于本事务的新版本挪进暂存（随后清理），而不是直接删除：
 // 挪走后若发现内容其实已被外部改过，就原样放回并报告冲突，绝不消灭外部版本。
-func setAsideNew(root string, e effect, target string) error {
-	staged := filepath.Join(root, StagedDir, e.New)
+func setAsideNew(root, stagedDir string, e effect, target string) error {
+	staged := filepath.Join(root, stagedDir, e.New)
 	if err := removeIfExists(staged); err != nil {
 		return err
 	}
@@ -346,7 +368,11 @@ func setAsideNew(root string, e effect, target string) error {
 }
 
 func cleanupEffects(root string, effects []effect) error {
-	staged := filepath.Join(root, StagedDir)
+	return cleanupEffectsIn(root, StagedDir, effects)
+}
+
+func cleanupEffectsIn(root, stagedDir string, effects []effect) error {
+	staged := filepath.Join(root, stagedDir)
 	for _, e := range effects {
 		for _, name := range []string{e.Old, e.New} {
 			if name == "" {
@@ -360,19 +386,21 @@ func cleanupEffects(root string, effects []effect) error {
 	return nil
 }
 
-func cleanupOrphans(root string) (int, error) {
+func cleanupOrphans(root string, d dirs) (int, error) {
 	cleaned := 0
-	stagedEntries, err := os.ReadDir(filepath.Join(root, StagedDir))
+	staged := filepath.Join(root, d.staged)
+	stagedEntries, err := os.ReadDir(staged)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return cleaned, err
 	}
 	for _, ent := range stagedEntries {
-		if err := os.RemoveAll(filepath.Join(root, StagedDir, ent.Name())); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if err := os.RemoveAll(filepath.Join(staged, ent.Name())); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return cleaned, err
 		}
 		cleaned++
 	}
-	journalEntries, err := os.ReadDir(filepath.Join(root, JournalDir))
+	journal := filepath.Join(root, d.journal)
+	journalEntries, err := os.ReadDir(journal)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return cleaned, err
 	}
@@ -380,7 +408,7 @@ func cleanupOrphans(root string) (int, error) {
 		if !ent.IsDir() && filepath.Ext(ent.Name()) == ".json" {
 			continue
 		}
-		if err := os.RemoveAll(filepath.Join(root, JournalDir, ent.Name())); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if err := os.RemoveAll(filepath.Join(journal, ent.Name())); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return cleaned, err
 		}
 		cleaned++

@@ -6,6 +6,7 @@
   background: var(--surface);
   color: var(--text);
   cursor: pointer;
+  transition: var(--motion-transition-control);
 }
 
 .btn:focus-visible {
@@ -27,12 +28,21 @@
   background: var(--brand);
 }
 
+.btn--primary:not(:disabled):active {
+  background: color-mix(in srgb, var(--brand) 78%, var(--text));
+}
+
 .btn--secondary {
   border-color: var(--border-strong);
 }
 
 .btn--secondary:not(:disabled):hover {
+  border-color: color-mix(in srgb, var(--border-strong) 72%, var(--brand));
   background: var(--surface-sunken);
+}
+
+.btn--secondary:not(:disabled):active {
+  background: color-mix(in srgb, var(--surface-sunken) 72%, var(--border-strong));
 }
 
 .btn--ghost {
@@ -45,7 +55,20 @@
   color: var(--text);
 }
 
+.btn--ghost:not(:disabled):active {
+  background: color-mix(in srgb, var(--surface-sunken) 72%, var(--border-strong));
+  color: var(--text);
+}
+
 .btn--danger {
   background: var(--danger);
   color: var(--surface);
+}
+
+.btn--danger:not(:disabled):hover {
+  background: color-mix(in srgb, var(--danger) 86%, var(--text));
+}
+
+.btn--danger:not(:disabled):active {
+  background: color-mix(in srgb, var(--danger) 74%, var(--text));
 }

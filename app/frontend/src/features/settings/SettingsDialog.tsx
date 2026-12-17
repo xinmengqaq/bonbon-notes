@@ -7,20 +7,26 @@ import {
   Dialog,
   Icon,
   IconButton,
+  InlineNotice,
   animateNotice,
+  animateOptionCard,
   animatePanelSwitch,
   animateSettingsEnter,
-  animateThemeCard,
 } from "../../ui-kit/index.ts";
 import { SETTINGS_TRIGGER_ID } from "./SettingsButton.tsx";
 import type { SettingsState, SettingsStore, SettingsTab } from "./store.ts";
-import type { Theme, ThemeState, ThemeStore } from "./theme.ts";
-import { APP_VERSION } from "./update.ts";
+import type {
+  AppearanceState,
+  AppearanceStore,
+  CodeBlockMode,
+  Theme,
+} from "./appearance.ts";
+import { APP_VERSION, downloadPercent, formatPlatform } from "./update.ts";
 import "./settings.css";
 
 export interface SettingsDialogProps {
   store: SettingsStore;
-  theme: ThemeStore;
+  appearance: AppearanceStore;
   /** 当前工作区完整路径；来自 boot store 的 ready 视图。 */
   rootPath: string;
 }
@@ -36,10 +42,19 @@ const THEME_OPTIONS: readonly { id: Theme; label: string }[] = [
   { id: "blossom", label: "粉白" },
 ];
 
+const CODE_BLOCK_OPTIONS: readonly { id: CodeBlockMode; label: string }[] = [
+  { id: "compact", label: "收紧" },
+  { id: "full", label: "全开" },
+];
+
 /** 设置弹窗：左侧分类，右侧内容；关闭后焦点由 Radix 还给齿轮按钮。 */
-export function SettingsDialog({ store, theme, rootPath }: SettingsDialogProps) {
+export function SettingsDialog({ store, appearance, rootPath }: SettingsDialogProps) {
   const state = useSyncExternalStore(store.subscribe, store.get, store.get);
-  const themeState = useSyncExternalStore(theme.subscribe, theme.get, theme.get);
+  const appearanceState = useSyncExternalStore(
+    appearance.subscribe,
+    appearance.get,
+    appearance.get,
+  );
   const settingsRef = useRef<HTMLDivElement | null>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const wasOpen = useRef(false);
@@ -97,7 +112,7 @@ export function SettingsDialog({ store, theme, rootPath }: SettingsDialogProps) 
     state.workspaceError,
     state.linkError,
     state.update,
-    themeState.error,
+    appearanceState.error,
   ]);
 
   function moveTab(index: number, step: number): void {
@@ -129,7 +144,6 @@ export function SettingsDialog({ store, theme, rootPath }: SettingsDialogProps) 
         title="设置"
         size="wide"
         showClose
-        animated
         onOpenChange={(open) => {
           if (!open) {
             store.close();
@@ -173,9 +187,12 @@ export function SettingsDialog({ store, theme, rootPath }: SettingsDialogProps) 
           >
             {state.tab === "appearance" ? (
               <AppearancePane
-                state={themeState}
-                onSelect={(next) => {
-                  void theme.select(next);
+                state={appearanceState}
+                onSelectTheme={(next) => {
+                  void appearance.selectTheme(next);
+                }}
+                onSelectCodeBlock={(next) => {
+                  void appearance.selectCodeBlock(next);
                 }}
               />
             ) : null}
@@ -191,6 +208,8 @@ export function SettingsDialog({ store, theme, rootPath }: SettingsDialogProps) 
               <AboutPane
                 state={state}
                 onCheck={() => void store.checkUpdate()}
+                onDownload={() => void store.downloadUpdate()}
+                onOpenInstaller={() => void store.openInstaller()}
                 onOpen={(url) => void store.openExternal(url)}
               />
             ) : null}
@@ -222,61 +241,102 @@ export function SettingsDialog({ store, theme, rootPath }: SettingsDialogProps) 
 
 function AppearancePane({
   state,
-  onSelect,
+  onSelectTheme,
+  onSelectCodeBlock,
 }: {
-  state: ThemeState;
-  onSelect: (theme: Theme) => void;
+  state: AppearanceState;
+  onSelectTheme: (theme: Theme) => void;
+  onSelectCodeBlock: (mode: CodeBlockMode) => void;
 }) {
   return (
-    <fieldset className="settings-pane">
-      <legend className="settings__label">主题</legend>
-      <div className="theme-options">
-        {THEME_OPTIONS.map((option) => {
-          const on = state.theme === option.id;
-          return (
-            <label
-              key={option.id}
-              className={on ? "theme-card theme-card--on" : "theme-card"}
-            >
-              <input
-                className="theme-card__input"
-                type="radio"
-                name="settings-theme"
-                value={option.id}
-                checked={on}
-                onChange={(event) => {
-                  const card = event.currentTarget.closest<HTMLElement>(".theme-card");
-                  if (card !== null) {
-                    animateThemeCard(card);
-                  }
-                  onSelect(option.id);
-                }}
-              />
-              <span className="theme-preview" data-theme={option.id} aria-hidden="true">
-                <span className="theme-preview__sheet">
-                  <span className="theme-preview__head">
-                    <span className="theme-preview__brand" />
-                    <span className="theme-preview__title" />
+    <div className="settings-pane">
+      <fieldset className="settings-group">
+        <legend className="settings__label">主题</legend>
+        <div className="theme-options">
+          {THEME_OPTIONS.map((option) => {
+            const on = state.theme === option.id;
+            return (
+              <label
+                key={option.id}
+                className={on ? "theme-card theme-card--on" : "theme-card"}
+              >
+                <input
+                  className="theme-card__input"
+                  type="radio"
+                  name="settings-theme"
+                  value={option.id}
+                  checked={on}
+                  onChange={(event) => {
+                    const card = event.currentTarget.closest<HTMLElement>(".theme-card");
+                    if (card !== null) {
+                      animateOptionCard(card);
+                    }
+                    onSelectTheme(option.id);
+                  }}
+                />
+                <span className="theme-preview" data-theme={option.id} aria-hidden="true">
+                  <span className="theme-preview__sheet">
+                    <span className="theme-preview__head">
+                      <span className="theme-preview__brand" />
+                      <span className="theme-preview__title" />
+                    </span>
+                    <span className="theme-preview__line" />
+                    <span className="theme-preview__line theme-preview__line--short" />
+                    <span className="theme-preview__pill" />
                   </span>
-                  <span className="theme-preview__line" />
-                  <span className="theme-preview__line theme-preview__line--short" />
-                  <span className="theme-preview__pill" />
                 </span>
-              </span>
-              <span className="theme-card__foot">
-                <span className="theme-card__name">{option.label}</span>
-                <span className="theme-card__mark" aria-hidden="true" />
-              </span>
-            </label>
-          );
-        })}
+                <span className="theme-card__foot">
+                  <span className="theme-card__name">{option.label}</span>
+                  <span className="theme-card__mark" aria-hidden="true" />
+                </span>
+              </label>
+            );
+          })}
+        </div>
+      </fieldset>
+      <div className="settings-row">
+        <span className="settings__label" id="settings-code-block-label">
+          代码块
+        </span>
+        <div
+          className="code-options"
+          role="radiogroup"
+          aria-labelledby="settings-code-block-label"
+        >
+          {CODE_BLOCK_OPTIONS.map((option) => {
+            const on = state.codeBlock === option.id;
+            return (
+              <label
+                key={option.id}
+                className={on ? "code-option code-option--on" : "code-option"}
+              >
+                <input
+                  className="code-option__input"
+                  type="radio"
+                  name="settings-code-block"
+                  value={option.id}
+                  checked={on}
+                  onChange={(event) => {
+                    const card = event.currentTarget.closest<HTMLElement>(".code-option");
+                    if (card !== null) {
+                      animateOptionCard(card);
+                    }
+                    onSelectCodeBlock(option.id);
+                  }}
+                />
+                <span className="code-option__mark" aria-hidden="true" />
+                <span className="code-option__name">{option.label}</span>
+              </label>
+            );
+          })}
+        </div>
       </div>
       {state.error === null ? null : (
-        <p className="settings__error" role="alert" data-motion-feedback>
-          {state.error}
-        </p>
+        <div data-motion-feedback>
+          <InlineNotice tone="danger">{state.error}</InlineNotice>
+        </div>
       )}
-    </fieldset>
+    </div>
   );
 }
 
@@ -305,9 +365,9 @@ function WorkspacePane({
         </Button>
       </div>
       {state.workspaceError === null ? null : (
-        <p className="settings__error" role="alert" data-motion-feedback>
-          {state.workspaceError}
-        </p>
+        <div data-motion-feedback>
+          <InlineNotice tone="danger">{state.workspaceError}</InlineNotice>
+        </div>
       )}
     </div>
   );
@@ -316,15 +376,24 @@ function WorkspacePane({
 function AboutPane({
   state,
   onCheck,
+  onDownload,
+  onOpenInstaller,
   onOpen,
 }: {
   state: SettingsState;
   onCheck: () => void;
+  onDownload: () => void;
+  onOpenInstaller: () => void;
   onOpen: (url: string) => void;
 }) {
   const update = state.update;
   const available = update.status === "available" ? update : null;
   const checking = update.status === "checking";
+  const download = state.download;
+  const downloading = download.status === "downloading" ? download : null;
+  const downloaded = download.status === "done" ? download : null;
+  const downloadFailed = download.status === "failed" ? download : null;
+  const percent = downloading === null ? 0 : downloadPercent(downloading.received, downloading.total);
   return (
     <div className="settings-pane settings-pane--about">
       <div className="about__brand">
@@ -332,37 +401,81 @@ function AboutPane({
         <div className="about__identity">
           <p className="about__name">糖纸</p>
           <p className="about__version">v{APP_VERSION}</p>
+          {state.platform === null ? null : (
+            <p className="about__platform">{formatPlatform(state.platform)}</p>
+          )}
         </div>
       </div>
 
       <div className="about__update" data-motion-feedback>
         <Button
           variant="secondary"
-          disabled={state.repoUrl === "" || checking}
+          disabled={state.repoUrl === "" || checking || downloading !== null}
           onClick={onCheck}
         >
           {checking ? "正在检查…" : "检查更新"}
         </Button>
-        {update.status === "latest" ? <p className="about__status">已是最新</p> : null}
+        {update.status === "latest" ? <InlineNotice tone="ok">已是最新</InlineNotice> : null}
         {available === null ? null : (
           <div className="about__found">
-            <p className="about__status">发现新版本 v{available.version}</p>
-            <Button variant="primary" onClick={() => onOpen(available.url)}>
-              查看发布页
-            </Button>
+            <InlineNotice tone="info">发现新版本 v{available.version}</InlineNotice>
+            <div className="about__actions">
+              {available.installer === null || downloaded !== null ? null : (
+                <Button variant="primary" disabled={downloading !== null} onClick={onDownload}>
+                  {downloading === null ? "下载新版本" : "正在下载…"}
+                </Button>
+              )}
+              {downloaded === null ? null : (
+                <Button variant="primary" onClick={onOpenInstaller}>
+                  打开安装包
+                </Button>
+              )}
+              <Button variant="secondary" onClick={() => onOpen(available.url)}>
+                查看发布页
+              </Button>
+            </div>
+            {downloading === null ? null : (
+              <div className="about__download">
+                <div
+                  className="update-progress"
+                  role="progressbar"
+                  aria-label="正在下载安装包"
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={downloading.total > 0 ? percent : undefined}
+                >
+                  {downloading.total > 0 ? (
+                    <span
+                      className="update-progress__fill"
+                      style={{ width: `${percent}%` }}
+                    />
+                  ) : (
+                    <span className="update-progress__fill update-progress__fill--indeterminate motion-indeterminate" />
+                  )}
+                </div>
+                <p className="about__download-text">
+                  {downloading.total > 0 ? `${percent}%` : "正在下载…"}
+                  {downloading.source === "direct" ? " · GitHub 直链" : ""}
+                </p>
+              </div>
+            )}
+            {downloaded === null ? null : (
+              <InlineNotice tone="ok">下载完成：{downloaded.fileName}</InlineNotice>
+            )}
+            {downloadFailed === null ? null : (
+              <InlineNotice tone="danger">{downloadFailed.message}</InlineNotice>
+            )}
           </div>
         )}
         {update.status === "failed" ? (
-          <p className="settings__error" role="alert">
-            {update.message}
-          </p>
+          <InlineNotice tone="danger">{update.message}</InlineNotice>
         ) : null}
       </div>
 
       {state.linkError === null ? null : (
-        <p className="settings__error" role="alert" data-motion-feedback>
-          {state.linkError}
-        </p>
+        <div data-motion-feedback>
+          <InlineNotice tone="danger">{state.linkError}</InlineNotice>
+        </div>
       )}
     </div>
   );

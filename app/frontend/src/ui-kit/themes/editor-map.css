@@ -43,6 +43,26 @@
   --mbk-color-border-strong: var(--border-strong);
   --mbk-color-focus-ring: color-mix(in srgb, var(--brand) 18%, transparent);
 
+  /* 代码块：外壳与文字随主题，语法 token 共用默认 */
+  --mbk-code-bg: var(--code-bg);
+  --mbk-code-header-bg: var(--code-header-bg);
+  --mbk-code-border: var(--code-border);
+  --mbk-code-divider: var(--code-divider);
+  --mbk-code-text: var(--code-text);
+  --mbk-code-muted: var(--code-muted);
+  --mbk-code-control-hover-bg: var(--code-control-hover-bg);
+  --mbk-code-control-hover-text: var(--code-control-hover-text);
+  --mbk-code-caret: var(--code-caret);
+  --mbk-code-token-comment: var(--code-token-comment);
+  --mbk-code-token-punctuation: var(--code-token-punctuation);
+  --mbk-code-token-constant: var(--code-token-constant);
+  --mbk-code-token-number: var(--code-token-number);
+  --mbk-code-token-string: var(--code-token-string);
+  --mbk-code-token-operator: var(--code-token-operator);
+  --mbk-code-token-keyword: var(--code-token-keyword);
+  --mbk-code-token-function: var(--code-token-function);
+  --mbk-code-token-variable: var(--code-token-variable);
+
   /*
    * 圆角：编辑器内部都是小件（行内代码、小块标记、小面板），用小的两档。
    * 「圆角与内边距成比例」，小件用大圆角会发圆。

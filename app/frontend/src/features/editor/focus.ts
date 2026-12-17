@@ -8,3 +8,40 @@ export function leaveEditor(): void {
     active.blur();
   }
 }
+
+/**
+ * 新建成功后把焦点移到编辑器可编辑区域，用户可以直接继续写。
+ * 空编辑器还没有可编辑段落时，按一次空白处的点击唤出尾段草稿并聚焦。
+ */
+export function focusEditorArea(): boolean {
+  const editor = document.querySelector<HTMLElement>(".paper__block-editor");
+  if (editor === null) {
+    return false;
+  }
+  const input = editor.querySelector<HTMLElement>("[data-editor-input]");
+  if (input !== null) {
+    input.focus({ preventScroll: true });
+    return true;
+  }
+  const documentElement = editor.querySelector<HTMLElement>(".block-editor__document");
+  if (documentElement === null) {
+    return false;
+  }
+  const rect = documentElement.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) {
+    return false;
+  }
+  const x = rect.left + Math.min(24, Math.max(1, rect.width / 4));
+  const y = rect.top + Math.min(40, Math.max(1, rect.height / 4));
+  documentElement.dispatchEvent(
+    new MouseEvent("click", {
+      bubbles: true,
+      cancelable: true,
+      view: window,
+      clientX: x,
+      clientY: y,
+      button: 0,
+    }),
+  );
+  return document.activeElement instanceof HTMLElement && editor.contains(document.activeElement);
+}

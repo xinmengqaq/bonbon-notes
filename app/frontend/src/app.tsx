@@ -2,77 +2,65 @@ import {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   useSyncExternalStore,
 } from "react";
-import { createApi } from "./api/index.ts";
+import {
+  buildPaletteCommands,
+  createGlobalCommands,
+  createNoteActions,
+  openNoteMenuAction,
+  removeNote,
+} from "./app-actions.ts";
+import { restoreDialogFocus } from "./app-focus.ts";
 import { startExternalChanges } from "./app-events.ts";
 import {
+  changeWorkspace as runChangeWorkspace,
+  createControl,
+  createSession,
+  unbindWorkspace as runUnbindWorkspace,
+} from "./app-session.ts";
+import { installSaveShortcut } from "./app-shortcuts.ts";
+import {
   ClosePromptDialog,
+  SaveButton,
   SaveFailureDialog,
   SaveStatus,
-  createAutosaveStore,
   installCloseAsk,
   installFlush,
 } from "./features/autosave/index.ts";
-import { BootScreen, createBootStore } from "./features/boot/index.ts";
-import { EditorPane, WordCount, createEditorStore, leaveEditor } from "./features/editor/index.ts";
-import { NoteDialog, createFormStore } from "./features/form/index.ts";
-import { createImageStore } from "./features/image/index.ts";
-import { Library, createLibraryStore, noteMenuAction } from "./features/library/index.ts";
-import { SearchField, createSearchStore, matches } from "./features/search/index.ts";
+import { BootScreen } from "./features/boot/index.ts";
+import { EditorPane, ReadingToggle, WordCount, focusEditorArea, leaveEditor } from "./features/editor/index.ts";
+import { NoteDialog } from "./features/form/index.ts";
+import type { NoteDialogClosed } from "./features/form/index.ts";
+import { Library } from "./features/library/index.ts";
+import { CommandPalette, SearchField, matches, orderRows } from "./features/search/index.ts";
 import {
   SettingsButton,
   SettingsDialog,
   createSettingsStore,
-  createThemeStore,
 } from "./features/settings/index.ts";
 import type { WorkspaceActionResult } from "./features/settings/index.ts";
-import { MainEmpty, Shell } from "./features/shell/index.ts";
-import { TagFilter, createTagFilterStore, matchesTag } from "./features/tag-filter/index.ts";
-import { TabBar, createWorkspaceStore } from "./features/workspace/index.ts";
+import {
+  MainEmpty,
+  Shell,
+  ToastHost,
+  createToastStore,
+  failureFeedback,
+} from "./features/shell/index.ts";
+import { TagFilter, matchesTag } from "./features/tag-filter/index.ts";
+import { TabBar } from "./features/workspace/index.ts";
 import type { TabItem } from "./features/workspace/index.ts";
+import type { Failed } from "./shared/call.ts";
 import { messageOf } from "./shared/errors.ts";
-import { ConfirmDialog, Toast } from "./ui-kit/index.ts";
+import { ConfirmDialog, Icon, IconButton } from "./ui-kit/index.ts";
 
-/** 一个工作区的全部前端状态；换库/解绑时整组换新，旧的缓存与在途请求不再被新库看见。 */
-function createSession() {
-  const api = createApi();
-  const library = createLibraryStore(api.cache);
-  const search = createSearchStore();
-  const tagFilter = createTagFilterStore();
-  const form = createFormStore(api.create, api.updateMeta);
-  const editor = createEditorStore(api.cache);
-  const image = createImageStore({ saveImage: api.saveImage });
-  const workspace = createWorkspaceStore();
-  const autosave = createAutosaveStore({
-    save: api.saveBody,
-    // 落到磁盘的正文总是相对路径：上传没完成时 toDisk 给 null，自动保存就等一等。
-    draftOf: (id) => image.toDisk(editor.bodyOf(id)),
-    blockedReasonOf: (id) => image.blockedReason(editor.bodyOf(id)),
-    savedOf: (id) => api.cache.getById(id)?.body,
-    titleOf: (id) => api.cache.getById(id)?.title ?? "这篇笔记",
-  });
-  return { api, library, search, tagFilter, form, editor, image, workspace, autosave };
-}
-
-/** 跨工作区保留的控制面：启动状态、用户级主题与设置弹窗。 */
-function createControl() {
-  const api = createApi();
-  return {
-    api,
-    boot: createBootStore({ bootState: api.bootState, pickRoot: api.pickRoot }),
-    theme: createThemeStore({ getSettings: api.getSettings, updateSettings: api.updateSettings }),
-  };
-}
-
-const FLUSH_FAILED_MESSAGE = "还有内容没保存好，先存好再试。";
-
-/** 组合根：跨模块的编排在这里与 app-events.ts。 */
+/** 组合根：跨模块的编排在这里；纯逻辑拆到同层 app-*.ts，只由这里调用。 */
 export function App() {
   const [control] = useState(createControl);
-  const { boot, theme: themeStore } = control;
+  const { boot, appearance } = control;
   const [session, setSession] = useState(createSession);
   const sessionRef = useRef(session);
   const changeWorkspaceRef = useRef<() => Promise<WorkspaceActionResult>>(() =>
@@ -84,6 +72,10 @@ export function App() {
   const [settings] = useState(() =>
     createSettingsStore({
       openExternal: control.api.openExternal,
+      getPlatform: control.api.platformInfo,
+      subscribeUpdateProgress: control.api.subscribeUpdateProgress,
+      downloadUpdate: control.api.downloadUpdate,
+      openInstaller: control.api.openUpdateInstaller,
       changeWorkspace: () => changeWorkspaceRef.current(),
       unbindWorkspace: () => unbindWorkspaceRef.current(),
     }),
@@ -92,11 +84,43 @@ export function App() {
   const { api, library, search, tagFilter, form, editor, image, workspace, autosave } = session;
   /** 正在等确认删除的那篇；null 时不弹确认框。 */
   const [deleting, setDeleting] = useState<string | null>(null);
-  /** 复制或删除失败的一句话提示；没有 toast 模块，用只有一个按钮的确认框。 */
-  const [notice, setNotice] = useState<{ title: string; message: string } | null>(null);
-  /** 启动恢复回滚过的轻提示；只由一次性消费的恢复信号触发。 */
-  const [toast, setToast] = useState<string | null>(null);
-  const dismissToast = useCallback(() => setToast(null), []);
+  /** 只有必须停下处理的失败（2008）才留在确认框里。 */
+  const [blockingNotice, setBlockingNotice] = useState<{ title: string; message: string } | null>(
+    null,
+  );
+  /** 一次性结果的轻提示队列；宿主由 shell 统一挂载。 */
+  const [toast] = useState(createToastStore);
+  /** 新建成功后要把焦点交给编辑器的那篇；空串/null 表示没有待处理的焦点请求。 */
+  const [focusEditorId, setFocusEditorId] = useState<string | null>(null);
+  /** 命令面板开关；命令与笔记分别由下面的根层编排提供。 */
+  const [paletteOpen, setPaletteOpen] = useState(false);
+
+  const reportFailure = useCallback(
+    (title: string, failure: Failed): void => {
+      const feedback = failureFeedback(title, failure);
+      if (feedback.carrier === "dialog") {
+        setBlockingNotice({ title: feedback.title, message: feedback.message });
+        return;
+      }
+      toast.show(feedback.message, { tone: "danger" });
+    },
+    [toast],
+  );
+
+  const handleNoteDialogClosed = useCallback((closed: NoteDialogClosed): void => {
+    restoreDialogFocus(closed);
+  }, []);
+
+  const noteActions = useMemo(
+    () =>
+      createNoteActions({
+        api: session.api,
+        form: session.form,
+        reportFailure,
+        requestDelete: setDeleting,
+      }),
+    [session, reportFailure],
+  );
 
   const screen = useSyncExternalStore(boot.subscribe, boot.get, boot.get);
   const libraryView = useSyncExternalStore(library.subscribe, library.get, library.get);
@@ -105,14 +129,39 @@ export function App() {
   const space = useSyncExternalStore(workspace.subscribe, workspace.get, workspace.get);
   const imageDrafts = useSyncExternalStore(image.subscribe, image.drafts, image.drafts);
 
+  const globalCommands = useMemo(
+    () =>
+      createGlobalCommands({
+        openCreate: () => {
+          if (libraryView.status === "ready") {
+            form.openCreate();
+          }
+        },
+        saveNow: (id) => autosave.saveNow(id),
+        refreshOrder: () => library.refreshOrder(),
+        openSettings: () => settings.open(),
+      }),
+    [libraryView.status, form, autosave, library, settings],
+  );
+
+  const paletteCommands = useMemo(
+    () =>
+      buildPaletteCommands({
+        noteActions: noteActions.table,
+        globalCommands: globalCommands.table,
+        activeNoteId: space.activeId,
+      }),
+    [noteActions, globalCommands, space.activeId],
+  );
+
   useEffect(() => {
     sessionRef.current = session;
   }, [session]);
 
-  // 主题是用户级偏好：尽快读并应用，不等启动选夹结束。
+  // 外观偏好（主题与代码块展示）是用户级的：尽快读并应用，不等启动选夹结束。
   useEffect(() => {
-    void themeStore.load();
-  }, [themeStore]);
+    void appearance.load();
+  }, [appearance]);
 
   useEffect(() => {
     void boot.load();
@@ -130,9 +179,9 @@ export function App() {
   // 恢复信号只在进库后消费一次；再次渲染或重取启动状态都不会重复提示。
   useEffect(() => {
     if (screen.status === "ready" && boot.takeRecovered()) {
-      setToast("上次没做完的操作已撤回。");
+      toast.show("上次没做完的操作已撤回。");
     }
-  }, [boot, screen]);
+  }, [boot, screen, toast]);
 
   // 整库数据就绪才同步标签可用性；搜索无结果与加载中不能清掉当前筛选。
   useEffect(() => {
@@ -182,79 +231,37 @@ export function App() {
   useLayoutEffect(() => installCloseAsk(autosave), [autosave]);
 
   // 编辑器只有自己聚焦时才收到 Ctrl+S；焦点在目录或页签上也要能存，且别让 WebView 弹保存页。
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "s") {
-        return;
-      }
-      if (settings.get().open) {
-        return;
-      }
-      const target = event.target;
-      if (target instanceof Element && target.closest(".block-editor") !== null) {
-        return;
-      }
-      event.preventDefault();
-      if (autosave.failure() === null && space.activeId !== null) {
-        autosave.saveNow(space.activeId);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [autosave, settings, space.activeId]);
+  useEffect(
+    () =>
+      installSaveShortcut({
+        autosave,
+        settings,
+        activeId: space.activeId,
+      }),
+    [autosave, settings, space.activeId],
+  );
 
-  const changeWorkspace = useCallback(async (): Promise<WorkspaceActionResult> => {
-    const current = sessionRef.current;
-    let saved: boolean;
-    try {
-      saved = await current.autosave.flush();
-    } catch {
-      saved = false;
-    }
-    if (!saved) {
-      return {
-        status: "failed",
-        message: current.autosave.failure()?.message ?? FLUSH_FAILED_MESSAGE,
-      };
-    }
-    const outcome = await current.api.pickRoot();
-    if (!outcome.ok) {
-      return { status: "failed", message: outcome.message };
-    }
-    if (outcome.data === null) {
-      return { status: "cancelled" };
-    }
-    current.autosave.dispose();
-    current.image.dispose();
-    setSession(createSession());
-    boot.setRoot(outcome.data.path, outcome.data.recovered === true);
-    return { status: "done" };
-  }, [boot]);
+  const changeWorkspace = useCallback(
+    (): Promise<WorkspaceActionResult> =>
+      runChangeWorkspace({
+        current: sessionRef.current,
+        boot,
+        newSession: createSession,
+        replaceSession: setSession,
+      }),
+    [boot],
+  );
 
-  const unbindWorkspace = useCallback(async (): Promise<WorkspaceActionResult> => {
-    const current = sessionRef.current;
-    let saved: boolean;
-    try {
-      saved = await current.autosave.flush();
-    } catch {
-      saved = false;
-    }
-    if (!saved) {
-      return {
-        status: "failed",
-        message: current.autosave.failure()?.message ?? FLUSH_FAILED_MESSAGE,
-      };
-    }
-    const outcome = await current.api.unbindRoot();
-    if (!outcome.ok) {
-      return { status: "failed", message: outcome.message };
-    }
-    current.autosave.dispose();
-    current.image.dispose();
-    setSession(createSession());
-    boot.clearRoot();
-    return { status: "done" };
-  }, [boot]);
+  const unbindWorkspace = useCallback(
+    (): Promise<WorkspaceActionResult> =>
+      runUnbindWorkspace({
+        current: sessionRef.current,
+        boot,
+        newSession: createSession,
+        replaceSession: setSession,
+      }),
+    [boot],
+  );
 
   useEffect(() => {
     changeWorkspaceRef.current = changeWorkspace;
@@ -264,7 +271,35 @@ export function App() {
   const allRows = libraryView.status === "ready" ? libraryView.rows : [];
   const allTagCandidates = api.cache.tagCandidates();
   const tagCandidateNames = allTagCandidates.map((candidate) => candidate.tag);
-  const visibleRows = allRows.filter((row) => matches(row, query) && matchesTag(row, activeTag));
+  const matchedRows = allRows.filter((row) => matches(row, query) && matchesTag(row, activeTag));
+  const visibleRows = orderRows(matchedRows, query);
+  const paletteNotes = allRows.map((row) => ({ id: row.id, title: row.title }));
+  // 无结果空态唯一恢复按钮：先清搜索（保留标签），清完仍为空再显示查看全部。
+  const emptyRecovery =
+    query !== ""
+      ? { label: "清空搜索", onClick: () => search.set("") }
+      : activeTag !== null
+        ? { label: "查看全部", onClick: () => tagFilter.set(null) }
+        : undefined;
+
+  // 没有打开的页签时回到编辑态；切页签保持当前模式，换库会建新 session 默认也是 edit。
+  useEffect(() => {
+    if (space.activeId === null) {
+      editor.setMode("edit");
+    }
+  }, [editor, space.activeId]);
+
+  // 新建成功后焦点交给编辑器；等新页签的编辑器挂载并完成一帧布局再聚焦。
+  useEffect(() => {
+    if (focusEditorId === null || space.activeId !== focusEditorId) {
+      return;
+    }
+    const frame = window.requestAnimationFrame(() => {
+      focusEditorArea();
+      setFocusEditorId(null);
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [focusEditorId, space.activeId]);
 
   if (screen.status !== "ready") {
     return (
@@ -276,7 +311,7 @@ export function App() {
         />
         {/* 关窗握手在启动页也会走，确认框不能等进库后才挂。 */}
         <ClosePromptDialog store={autosave} />
-        <Toast message={toast} onDismiss={dismissToast} />
+        <ToastHost store={toast} />
       </>
     );
   }
@@ -298,10 +333,22 @@ export function App() {
     }
   };
 
-  async function duplicateNote(id: string): Promise<void> {
-    const outcome = await api.duplicate(id);
-    if (!outcome.ok) {
-      setNotice({ title: "没能复制这一页", message: outcome.message });
+  async function handleNoteMenu(id: string, x: number, y: number): Promise<void> {
+    await openNoteMenuAction(id, x, y, {
+      api,
+      actions: noteActions.table,
+      reportFailure,
+    });
+  }
+
+  function handleNoteAction(actionId: string, noteId: string): void {
+    void noteActions.table.run(actionId, { noteId });
+  }
+
+  function runPaletteCommand(id: string): void {
+    const command = paletteCommands.find((entry) => entry.id === id);
+    if (command !== undefined) {
+      void command.run();
     }
   }
 
@@ -311,20 +358,15 @@ export function App() {
       return;
     }
     setDeleting(null);
-    const outcome = await api.remove(id);
-    if (!outcome.ok) {
-      setNotice({ title: "没能删掉这一页", message: outcome.message });
-      return;
-    }
-    // 删完先让自动保存与编辑器忘掉这篇，定时器才不会再拿草稿去发 SaveBody。
-    autosave.forget(id);
-    editor.forget(id);
-    leaveEditor();
-    workspace.close(id);
-    const next = workspace.get().activeId;
-    if (next !== null) {
-      prepareBody(next);
-    }
+    await removeNote(id, {
+      api,
+      autosave,
+      editor,
+      workspace,
+      leaveEditor,
+      prepareBody,
+      reportFailure,
+    });
   }
 
   const deletingNote = deleting === null ? undefined : api.cache.getById(deleting);
@@ -362,6 +404,8 @@ export function App() {
         onCreate={libraryView.status === "ready" ? openCreate : undefined}
         trailing={
           <>
+            <ReadingToggle store={editor} />
+            <SaveButton store={autosave} noteId={space.activeId} />
             <SaveStatus store={autosave} noteId={space.activeId} />
             <WordCount store={editor} noteId={space.activeId} />
           </>
@@ -389,7 +433,7 @@ export function App() {
             autosave.touch(id);
             const reason = image.blockedReason(editor.bodyOf(id));
             if (reason !== null) {
-              setNotice({ title: "图片没能存进文件夹", message: reason });
+              toast.show(`图片没能存进文件夹：${reason}`, { tone: "danger" });
             }
           });
         }}
@@ -405,30 +449,36 @@ export function App() {
   return (
     <>
       <Shell
-        railFooter={<SettingsButton onClick={() => settings.open()} />}
+        railFooter={
+          <>
+            <IconButton
+              id="command-trigger"
+              className="shell__command"
+              label="命令面板"
+              onClick={() => setPaletteOpen(true)}
+            >
+              <Icon name="search" size={17} />
+            </IconButton>
+            <SettingsButton onClick={() => settings.open()} />
+          </>
+        }
         topbar={topbar}
         sidebar={
           <Library
             view={libraryView}
+            allRows={allRows}
             rows={visibleRows}
             search={<SearchField store={search} />}
             tags={<TagFilter store={tagFilter} candidates={allTagCandidates} />}
             activeId={space.activeId}
             coverUrl={image.coverUrl}
             onOpen={(id) => openNote(id, "open")}
-            onEdit={(id) => {
-              const note = api.cache.getById(id);
-              if (note !== undefined) {
-                form.open(note);
-              }
-            }}
             onCreate={openCreate}
-            onDuplicate={(id) => void duplicateNote(id)}
-            onDelete={(id) => setDeleting(id)}
-            onNoteMenu={async (id, x, y) => {
-              const outcome = await api.openNoteMenu(id, x, y);
-              return outcome.ok ? noteMenuAction(outcome.data) : null;
-            }}
+            onRefreshOrder={() => library.refreshOrder()}
+            emptyRecovery={emptyRecovery}
+            noteActions={noteActions.items}
+            onAction={handleNoteAction}
+            onNoteMenu={(id, x, y) => void handleNoteMenu(id, x, y)}
             onRetry={() => void library.load()}
           />
         }
@@ -440,30 +490,41 @@ export function App() {
         store={form}
         coverUrl={image.coverUrl}
         tagCandidates={tagCandidateNames}
-        onCreated={(note) => openNote(note.id, "open")}
+        onCreated={(note) => {
+          editor.setMode("edit");
+          openNote(note.id, "open");
+          setFocusEditorId(note.id);
+        }}
+        onClosed={handleNoteDialogClosed}
       />
-      <SettingsDialog store={settings} theme={themeStore} rootPath={screen.root} />
-      {deleting === null ? null : (
-        <ConfirmDialog
-          open
-          title="删除这篇笔记？"
-          description={`《${deletingTitle}》会进系统回收站，还能还原。`}
-          confirmLabel="删除"
-          cancelLabel="取消"
-          danger
-          onConfirm={() => void confirmDelete()}
-          onCancel={() => setDeleting(null)}
-        />
-      )}
+      <CommandPalette
+        open={paletteOpen}
+        onOpenChange={setPaletteOpen}
+        commands={paletteCommands}
+        notes={paletteNotes}
+        onRunCommand={runPaletteCommand}
+        onOpenNote={(id) => openNote(id, "open")}
+      />
+      <SettingsDialog store={settings} appearance={appearance} rootPath={screen.root} />
       <ConfirmDialog
-        open={notice !== null}
-        title={notice?.title ?? ""}
-        description={notice?.message}
-        confirmLabel="知道了"
-        onConfirm={() => setNotice(null)}
-        onCancel={() => setNotice(null)}
+        open={deleting !== null}
+        title="删除这篇笔记？"
+        description={deleting === null ? undefined : `《${deletingTitle}》会进系统回收站，还能还原。`}
+        confirmLabel="删除"
+        cancelLabel="取消"
+        danger
+        onConfirm={() => void confirmDelete()}
+        onCancel={() => setDeleting(null)}
       />
-      <Toast message={toast} onDismiss={dismissToast} />
+      <ConfirmDialog
+        open={blockingNotice !== null}
+        title={blockingNotice?.title ?? ""}
+        description={blockingNotice?.message}
+        confirmLabel="知道了"
+        onConfirm={() => setBlockingNotice(null)}
+        onCancel={() => setBlockingNotice(null)}
+      />
+      <ToastHost store={toast} />
     </>
   );
 }

@@ -7,11 +7,17 @@
   background: transparent;
   color: var(--text-faint);
   cursor: pointer;
+  transition: var(--motion-transition-control);
 }
 
 .icon-btn:not(:disabled):hover {
   background: var(--surface-sunken);
   color: var(--text);
+}
+
+.icon-btn:not(:disabled):active {
+  background: color-mix(in srgb, var(--surface-sunken) 70%, var(--border-strong));
+  color: var(--brand-solid);
 }
 
 .icon-btn:focus-visible {

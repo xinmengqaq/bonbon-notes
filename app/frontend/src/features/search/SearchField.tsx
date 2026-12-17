@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { Icon } from "../../ui-kit/index.ts";
+import { Icon, IconButton } from "../../ui-kit/index.ts";
 import type { SearchStore } from "./store.ts";
 import "./search.css";
 
@@ -19,6 +19,19 @@ export function SearchField({ store }: { store: SearchStore }) {
         autoComplete="off"
         spellCheck={false}
       />
+      {query === "" ? null : (
+        <IconButton
+          className="find__clear"
+          label="清空搜索"
+          onClick={(event) => {
+            // 只清搜索词，保留标签筛选；点按钮不要把焦点交给外层 label。
+            event.preventDefault();
+            store.set("");
+          }}
+        >
+          <Icon name="close" size={12} strokeWidth={2} />
+        </IconButton>
+      )}
     </label>
   );
 }

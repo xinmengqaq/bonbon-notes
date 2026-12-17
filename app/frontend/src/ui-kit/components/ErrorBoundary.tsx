@@ -1,5 +1,6 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
 import { Button } from "./Button.tsx";
+import { EmptyState } from "./EmptyState.tsx";
 import "./error-boundary.css";
 
 interface Props {
@@ -31,8 +32,11 @@ export class ErrorBoundary extends Component<Props, State> {
     }
     return (
       <main className="crash">
-        <p className="crash__message">界面出了点问题。</p>
-        <Button onClick={() => location.reload()}>重新开始</Button>
+        <EmptyState
+          icon="warning"
+          title="界面出了点问题。"
+          action={<Button onClick={() => location.reload()}>重新开始</Button>}
+        />
       </main>
     );
   }

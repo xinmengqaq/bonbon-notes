@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Outcome } from "../../shared/call.ts";
-import type { UpdateCheckResult } from "./update.ts";
+import type {
+  PlatformInfo,
+  UpdateDownloadResult,
+  UpdateProgress,
+} from "../../shared/types.ts";
+import type { InstallerDownload, UpdateCheckResult } from "./update.ts";
 import { UPDATE_FAILED_MESSAGE } from "./update.ts";
 import type { WorkspaceActionResult } from "./store.ts";
 import { createSettingsStore } from "./store.ts";
@@ -82,12 +87,14 @@ test("手动检查更新：检查中、已是最新、发现新版本与失败�
     status: "available",
     version: "0.2.0",
     url: "https://github.com/acme/tangzhi/releases/tag/v0.2.0",
+    installer: null,
   });
   await second;
   assert.deepEqual(store.get().update, {
     status: "available",
     version: "0.2.0",
     url: "https://github.com/acme/tangzhi/releases/tag/v0.2.0",
+    installer: null,
   });
 
   gate = deferred<UpdateCheckResult>();
@@ -235,4 +242,217 @@ test("编排函数抛错按通用失败提示处理", async () => {
   await store.changeWorkspace();
   assert.equal(store.get().open, true);
   assert.equal(store.get().workspaceError, "出了点问题，请稍后再试");
+});
+
+const INSTALLER: InstallerDownload = {
+  name: "tangzhi-setup-0.2.0-amd64.exe",
+  url: "https://github.com/acme/tangzhi/releases/download/v0.2.0/tangzhi-setup-0.2.0-amd64.exe",
+  size: 100,
+};
+
+async function flushTasks(): Promise<void> {
+  await new Promise<void>((resolve) => setTimeout(resolve, 0));
+}
+
+test("打开时检测系统版本，并把架构传给检查更新", async () => {
+  const platform: PlatformInfo = { os: "Windows 11", version: "10.0.26200", arch: "amd64" };
+  let gets = 0;
+  let seenArch = "";
+  const store = createSettingsStore({
+    repoUrl: "https://github.com/acme/tangzhi",
+    getPlatform: async () => {
+      gets += 1;
+      return { ok: true, data: platform };
+    },
+    checkUpdate: async (_repoUrl, arch) => {
+      seenArch = arch;
+      return { status: "latest" };
+    },
+  });
+  store.open();
+  await flushTasks();
+  assert.deepEqual(store.get().platform, platform);
+
+  await store.checkUpdate();
+  assert.equal(seenArch, "amd64");
+  assert.equal(gets, 1);
+
+  store.close();
+  store.open();
+  await flushTasks();
+  assert.equal(gets, 1);
+});
+
+test("下载安装包：进度事件驱动进度、完成可打开安装包", async () => {
+  const progressListeners: ((progress: UpdateProgress) => void)[] = [];
+  let unsubscribed = 0;
+  const gate = deferred<Outcome<UpdateDownloadResult>>();
+  let seenInput: { url: string; fileName: string; size: number } | null = null;
+  let signal: AbortSignal | undefined;
+  let openOutcome: Outcome<unknown> = { ok: true, data: null };
+  const store = createSettingsStore({
+    repoUrl: "https://github.com/acme/tangzhi",
+    getPlatform: async () => ({
+      ok: true,
+      data: { os: "Windows 11", version: "10.0.26200", arch: "amd64" },
+    }),
+    checkUpdate: async () => ({
+      status: "available",
+      version: "0.2.0",
+      url: "https://github.com/acme/tangzhi/releases/tag/v0.2.0",
+      installer: INSTALLER,
+    }),
+    subscribeUpdateProgress: (fn) => {
+      progressListeners.push(fn);
+      return () => {
+        unsubscribed += 1;
+      };
+    },
+    downloadUpdate: (input, abortSignal) => {
+      seenInput = input;
+      signal = abortSignal;
+      return gate.promise;
+    },
+    openInstaller: async () => openOutcome,
+  });
+  store.open();
+  await store.checkUpdate();
+
+  const pending = store.downloadUpdate();
+  assert.deepEqual(store.get().download, {
+    status: "downloading",
+    received: 0,
+    total: 100,
+    source: "",
+  });
+  progressListeners[0]?.({ received: 40, total: 100, source: "mirror" });
+  assert.deepEqual(store.get().download, {
+    status: "downloading",
+    received: 40,
+    total: 100,
+    source: "mirror",
+  });
+  await store.downloadUpdate();
+  gate.resolve({
+    ok: true,
+    data: { path: "C:\\Downloads\\tangzhi-setup-0.2.0-amd64.exe", fileName: INSTALLER.name },
+  });
+  await pending;
+  assert.deepEqual(store.get().download, {
+    status: "done",
+    path: "C:\\Downloads\\tangzhi-setup-0.2.0-amd64.exe",
+    fileName: INSTALLER.name,
+  });
+  assert.deepEqual(seenInput, { url: INSTALLER.url, fileName: INSTALLER.name, size: 100 });
+  assert.equal(signal?.aborted, false);
+  assert.equal(unsubscribed, 1);
+
+  await store.openInstaller();
+  assert.equal(store.get().linkError, null);
+  openOutcome = { ok: false, code: 5005, message: "没能打开下载的安装包" };
+  await store.openInstaller();
+  assert.equal(store.get().linkError, "没能打开下载的安装包");
+});
+
+test("下载失败显示后端文案；关闭设置会中止下载并忽略迟到结果", async () => {
+  let gate = deferred<Outcome<UpdateDownloadResult>>();
+  let aborted = false;
+  let unsubscribed = 0;
+  const progressListeners: ((progress: UpdateProgress) => void)[] = [];
+  const store = createSettingsStore({
+    repoUrl: "https://github.com/acme/tangzhi",
+    getPlatform: async () => ({
+      ok: true,
+      data: { os: "Windows 11", version: "10.0.26200", arch: "amd64" },
+    }),
+    checkUpdate: async () => ({
+      status: "available",
+      version: "0.2.0",
+      url: "https://github.com/acme/tangzhi/releases/tag/v0.2.0",
+      installer: INSTALLER,
+    }),
+    subscribeUpdateProgress: (fn) => {
+      progressListeners.push(fn);
+      return () => {
+        unsubscribed += 1;
+      };
+    },
+    downloadUpdate: (_input, signal) => {
+      signal?.addEventListener("abort", () => {
+        aborted = true;
+      });
+      return gate.promise;
+    },
+  });
+  store.open();
+  await store.checkUpdate();
+
+  const failing = store.downloadUpdate();
+  gate.resolve({ ok: false, code: 5004, message: "安装包没能下载完，检查网络后再试" });
+  await failing;
+  assert.deepEqual(store.get().download, {
+    status: "failed",
+    message: "安装包没能下载完，检查网络后再试",
+  });
+
+  gate = deferred<Outcome<UpdateDownloadResult>>();
+  const pending = store.downloadUpdate();
+  progressListeners[progressListeners.length - 1]?.({
+    received: 10,
+    total: 100,
+    source: "direct",
+  });
+  assert.deepEqual(store.get().download, {
+    status: "downloading",
+    received: 10,
+    total: 100,
+    source: "direct",
+  });
+  store.close();
+  assert.equal(aborted, true);
+  assert.deepEqual(store.get().download, { status: "idle" });
+  gate.resolve({ ok: true, data: { path: "x", fileName: INSTALLER.name } });
+  await pending;
+  assert.deepEqual(store.get().download, { status: "idle" });
+  assert.equal(unsubscribed, 2);
+});
+
+test("下载中不重复检查更新，下载完成前不打开安装包；关闭再打开清空下载状态", async () => {
+  const downloadGate = deferred<Outcome<UpdateDownloadResult>>();
+  let checks = 0;
+  const store = createSettingsStore({
+    repoUrl: "https://github.com/acme/tangzhi",
+    getPlatform: async () => ({
+      ok: true,
+      data: { os: "Windows 11", version: "10.0.26200", arch: "amd64" },
+    }),
+    checkUpdate: async () => {
+      checks += 1;
+      return {
+        status: "available",
+        version: "0.2.0",
+        url: "https://github.com/acme/tangzhi/releases/tag/v0.2.0",
+        installer: INSTALLER,
+      };
+    },
+    downloadUpdate: () => downloadGate.promise,
+  });
+  store.open();
+  await store.checkUpdate();
+  assert.equal(checks, 1);
+
+  const pending = store.downloadUpdate();
+  await store.checkUpdate();
+  assert.equal(checks, 1);
+
+  await store.openInstaller();
+  assert.equal(store.get().linkError, null);
+  downloadGate.resolve({ ok: true, data: { path: "x", fileName: INSTALLER.name } });
+  await pending;
+  assert.equal(store.get().download.status, "done");
+
+  store.close();
+  store.open();
+  assert.deepEqual(store.get().download, { status: "idle" });
+  assert.deepEqual(store.get().update, { status: "idle" });
 });

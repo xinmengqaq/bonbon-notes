@@ -13,6 +13,7 @@ import (
 
 	"github.com/egoist/mygo"
 
+	"tangzhi/internal/library"
 	"tangzhi/internal/note"
 )
 
@@ -274,26 +275,26 @@ func TestCreateRetriesNameWhenExternalFileAppearsAfterTakenIn(t *testing.T) {
 		}
 		calls++
 		if calls == 1 {
-			writeNote(t, root, "notes/待办.md", "外部同名 1\n")
+			writeNote(t, root, "待办.md", "外部同名 1\n")
 		}
 		if calls == 2 {
-			writeNote(t, root, "notes/待办 (2).md", "外部同名 2\n")
+			writeNote(t, root, "待办 (2).md", "外部同名 2\n")
 		}
 	}
 	note := mustCreate(t, s, MetaInput{Title: &title})
-	if note.Path != "notes/待办 (3).md" {
-		t.Fatalf("Create() path = %q, want notes/待办 (3).md", note.Path)
+	if note.Path != "待办 (3).md" {
+		t.Fatalf("Create() path = %q, want 待办 (3).md", note.Path)
 	}
-	if got := readFile(t, filepath.Join(root, "notes", "待办.md")); got != "外部同名 1\n" {
+	if got := readFile(t, filepath.Join(root, "待办.md")); got != "外部同名 1\n" {
 		t.Errorf("first external file = %q", got)
 	}
-	if got := readFile(t, filepath.Join(root, "notes", "待办 (2).md")); got != "外部同名 2\n" {
+	if got := readFile(t, filepath.Join(root, "待办 (2).md")); got != "外部同名 2\n" {
 		t.Errorf("second external file = %q", got)
 	}
-	if paths := pathsSnapshot(s); !slices.Equal(paths[note.ID], []string{"notes/待办 (3).md"}) {
+	if paths := pathsSnapshot(s); !slices.Equal(paths[note.ID], []string{"待办 (3).md"}) {
 		t.Errorf("index = %v", paths)
 	}
-	assertDirsEmpty(t, root, ".staged", ".journal")
+	assertDirsEmpty(t, root, library.StagedDir, library.JournalDir)
 }
 
 func TestCreateRetriesCaseInsensitiveCollision(t *testing.T) {
@@ -306,14 +307,14 @@ func TestCreateRetriesCaseInsensitiveCollision(t *testing.T) {
 	testSync = func(step string) {
 		if step == "writeNew:before-place:Created" && !once {
 			once = true
-			writeNote(t, root, "notes/APRIL.md", "大小写占用\n")
+			writeNote(t, root, "APRIL.md", "大小写占用\n")
 		}
 	}
 	note := mustCreate(t, s, MetaInput{Title: &title})
-	if !strings.EqualFold(note.Path, "notes/april (2).md") {
+	if !strings.EqualFold(note.Path, "april (2).md") {
 		t.Errorf("Create() path = %q, want the next case-folded name", note.Path)
 	}
-	if got := readFile(t, filepath.Join(root, "notes", "APRIL.md")); got != "大小写占用\n" {
+	if got := readFile(t, filepath.Join(root, "APRIL.md")); got != "大小写占用\n" {
 		t.Errorf("external case-insensitive file changed: %q", got)
 	}
 }
@@ -405,7 +406,7 @@ func TestDuplicateRechecksSourceBeforeRetry(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(root, "notes", "三月 (3).md")); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("failed duplicate published a new path: %v", err)
 	}
-	assertDirsEmpty(t, root, ".staged", ".journal")
+	assertDirsEmpty(t, root, library.StagedDir, library.JournalDir)
 }
 
 func TestUpdateMetaRetriesRenameAndKeepsSourceOnExternalCollision(t *testing.T) {
@@ -445,7 +446,7 @@ func TestUpdateMetaRetriesRenameAndKeepsSourceOnExternalCollision(t *testing.T) 
 	if !saved.OK {
 		t.Fatalf("SaveBody() after retried rename = %+v", saved)
 	}
-	assertDirsEmpty(t, root, ".staged", ".journal")
+	assertDirsEmpty(t, root, library.StagedDir, library.JournalDir)
 }
 
 func TestUpdateMetaRetriesRenameWithCoverChangeWithoutLosingOldCover(t *testing.T) {
@@ -474,7 +475,7 @@ func TestUpdateMetaRetriesRenameWithCoverChangeWithoutLosingOldCover(t *testing.
 	if _, err := os.Stat(filepath.Join(root, "covers", "7f3a2c.webp")); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("old cover should be removed after success: %v", err)
 	}
-	assertDirsEmpty(t, root, ".staged", ".journal")
+	assertDirsEmpty(t, root, library.StagedDir, library.JournalDir)
 }
 
 func TestUpdateMetaRechecksSourceBeforeRetry(t *testing.T) {
@@ -503,7 +504,7 @@ func TestUpdateMetaRechecksSourceBeforeRetry(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(root, "notes", "四月 (2).md")); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("failed update published a new path: %v", err)
 	}
-	assertDirsEmpty(t, root, ".staged", ".journal")
+	assertDirsEmpty(t, root, library.StagedDir, library.JournalDir)
 }
 
 // 重试前重读源文件失败时，不存在保留 1001、读取失败保留 2003，不能都降级成外部变更 2004。
@@ -553,7 +554,7 @@ func TestUpdateMetaRetryPreservesSourceMissingAndReadFailure(t *testing.T) {
 				t.Errorf("failed retry published a new path: %v", err)
 			}
 			assertServiceIndexUnchanged(t, s, pathsBefore, seenBefore)
-			assertDirsEmpty(t, root, ".staged", ".journal")
+			assertDirsEmpty(t, root, library.StagedDir, library.JournalDir)
 		})
 	}
 }
@@ -607,7 +608,7 @@ func TestDuplicateRetryPreservesSourceMissingAndReadFailure(t *testing.T) {
 				t.Errorf("failed retry published a duplicate: %v", err)
 			}
 			assertServiceIndexUnchanged(t, s, pathsBefore, seenBefore)
-			assertDirsEmpty(t, root, ".staged", ".journal")
+			assertDirsEmpty(t, root, library.StagedDir, library.JournalDir)
 		})
 	}
 }
@@ -622,22 +623,22 @@ func TestCreateWithCoverRetriesAfterExternalName(t *testing.T) {
 	testSync = func(step string) {
 		if step == "writeNew:before-place:Created" && !once {
 			once = true
-			writeNote(t, root, "notes/带封面.md", "外部同名\n")
+			writeNote(t, root, "带封面.md", "外部同名\n")
 		}
 	}
 	got := mustCreate(t, s, MetaInput{Title: &title, Cover: &CoverInput{Data: b64(coverPNG(t, 8, 8, true))}})
-	if got.Path != "notes/带封面 (2).md" || got.Cover == "" {
+	if got.Path != "带封面 (2).md" || got.Cover == "" {
 		t.Fatalf("got = %+v, want renamed note with cover", got)
 	}
-	if readFile(t, filepath.Join(root, "notes", "带封面.md")) != "外部同名\n" {
+	if readFile(t, filepath.Join(root, "带封面.md")) != "外部同名\n" {
 		t.Error("external file changed")
 	}
 	if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(got.Cover))); err != nil {
 		t.Errorf("cover missing: %v", err)
 	}
 	// covers 里只能有这一张封面（冲突重试不能留孤儿）。
-	if ents, _ := os.ReadDir(filepath.Join(root, "covers")); len(ents) != 1 {
+	if ents, _ := os.ReadDir(filepath.Join(root, filepath.FromSlash(library.CoversDir))); len(ents) != 1 {
 		t.Errorf("covers files = %v, want only the final cover", ents)
 	}
-	assertDirsEmpty(t, root, ".staged", ".journal")
+	assertDirsEmpty(t, root, library.StagedDir, library.JournalDir)
 }

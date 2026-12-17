@@ -24,6 +24,8 @@ func TestScanFindsEveryMarkdownFileButOurs(t *testing.T) {
 	root := t.TempDir()
 	for _, rel := range []string{
 		"notes/a.md", "b.md", "旧事/子/三月.md", "notes/Note.MD",
+		".bonbon-notes/covers/封面.md", ".bonbon-notes/media/图.md",
+		".bonbon-notes/journal/x.md", ".bonbon-notes/staged/y.md",
 		"covers/封面.md", "media/图.md", ".journal/x.md", ".staged/y.md",
 		".日记/今天.md", ".obsidian/meta.md", "notes/.隐藏/子/深.md",
 		"notes/readme.txt",

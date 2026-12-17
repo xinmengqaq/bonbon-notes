@@ -10,12 +10,13 @@ import (
 	"strings"
 
 	"tangzhi/internal/atomic"
+	"tangzhi/internal/library"
 )
 
-// StagedDir 与 JournalDir 必须和 notes/ 在同一个库根下：跨盘的 rename 不是原子的。
+// StagedDir 与 JournalDir 必须和笔记在同一个库根下：跨盘的 rename 不是原子的。
 const (
-	StagedDir  = ".staged"
-	JournalDir = ".journal"
+	StagedDir  = library.StagedDir
+	JournalDir = library.JournalDir
 
 	kindPut    = "put"
 	kindRemove = "remove"

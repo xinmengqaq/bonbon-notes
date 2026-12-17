@@ -13,6 +13,7 @@ import (
 	"go.uber.org/zap"
 
 	"tangzhi/internal/atomic"
+	"tangzhi/internal/library"
 	"tangzhi/internal/logx"
 	"tangzhi/internal/txn"
 )
@@ -21,13 +22,6 @@ var ErrNotWritable = errors.New("boot: the folder cannot be written to")
 
 // ErrNotPending 表示想重试的根不在待恢复记录里。
 var ErrNotPending = errors.New("boot: the root is not waiting for recovery")
-
-// notesDir / coversDir / mediaDir 用户看得见；.staged 与 .journal 的名字归 txn。
-const (
-	notesDir  = "notes"
-	coversDir = "covers"
-	mediaDir  = "media"
-)
 
 // 测试可注入探测文件名与写步骤，验证独占创建、写失败与清理结果。
 var (
@@ -55,15 +49,16 @@ func open(root string) error {
 	if !info.IsDir() {
 		return errors.New("boot: the library root is not a folder")
 	}
-	for _, d := range []string{notesDir, coversDir, mediaDir, txn.StagedDir, txn.JournalDir} {
-		full := filepath.Join(root, d)
+	// 只建 .bonbon-notes 与事务目录；covers/media 在第一次写入时按需创建。
+	for _, d := range []string{library.AppDir, library.StagedDir, library.JournalDir} {
+		full := filepath.Join(root, filepath.FromSlash(d))
 		if info, err := os.Stat(full); err == nil {
 			if info.IsDir() {
 				continue
 			}
-			// .journal 位置被文件占住时交给 Recover 报 ErrRollbackFailed，
+			// journal 位置被文件占住时交给 Recover 报 ErrRollbackFailed，
 			// 不能被前置建目录失败伪装成“不可写”。
-			if d == txn.JournalDir {
+			if d == library.JournalDir {
 				continue
 			}
 			return fmt.Errorf("%s is not a directory", d)
@@ -117,13 +112,30 @@ func enable(root string) (txn.Recovery, error) {
 	if err := checkWritable(root); err != nil {
 		return rec, fmt.Errorf("%w: %w", ErrNotWritable, err)
 	}
-	rec, err := txn.Recover(root)
+	// 先恢复 0.1.0 的旧事务目录，再处理新布局；旧材料失败时不能启用来清理它。
+	legacy, err := txn.RecoverLegacy(root)
+	if err != nil {
+		logRecovery(legacy, err)
+		return legacy, err
+	}
+	current, err := txn.Recover(root)
+	rec = legacy
+	rec.Actions = append(rec.Actions, current.Actions...)
+	rec.CleanedStaged += current.CleanedStaged
 	logRecovery(rec, err)
 	if err != nil {
 		return rec, err
 	}
+	removeEmptyLegacyTxnDirs(root)
 	sweep(root)
 	return rec, nil
+}
+
+// removeEmptyLegacyTxnDirs 在旧事务收尾后清掉空的旧内部目录；非空或删不掉就留着。
+func removeEmptyLegacyTxnDirs(root string) {
+	for _, d := range []string{library.LegacyStagedDir, library.LegacyJournalDir} {
+		os.Remove(filepath.Join(root, filepath.FromSlash(d)))
+	}
 }
 
 // recoveryLogger 测试可替换成 observer，验证等级、scope、op 与字段。
@@ -225,11 +237,19 @@ func Unbind(appData string) (Outcome, error) {
 	return Outcome{Pending: cfg.Pending}, nil
 }
 
-// sweep 只扫这几个应用目录；用户放在库根里的别的东西不碰。
+// sweep 只扫应用目录与库根一层的临时文件；用户放在库根里的别的东西不碰。
 func sweep(root string) {
-	dirs := make([]string, 0, 4)
-	for _, d := range []string{notesDir, coversDir, mediaDir, txn.JournalDir} {
-		dirs = append(dirs, filepath.Join(root, d))
+	dirs := []string{
+		filepath.Join(root, filepath.FromSlash(library.CoversDir)),
+		filepath.Join(root, filepath.FromSlash(library.MediaDir)),
+		filepath.Join(root, filepath.FromSlash(library.JournalDir)),
+		// 旧布局里旧笔记/旧附件可能还在用，崩溃留下的临时文件也要清。
+		filepath.Join(root, library.LegacyCoversDir),
+		filepath.Join(root, library.LegacyMediaDir),
+		filepath.Join(root, library.LegacyJournalDir),
+		filepath.Join(root, "notes"),
 	}
 	atomic.Sweep(dirs...)
+	// 新笔记落在库根，写入临时文件也在这一层；不递归扫整个用户文件夹。
+	atomic.SweepFlat(root)
 }

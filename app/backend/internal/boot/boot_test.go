@@ -13,6 +13,7 @@ import (
 	"go.uber.org/zap"
 	"go.uber.org/zap/zaptest/observer"
 
+	"tangzhi/internal/library"
 	"tangzhi/internal/txn"
 )
 
@@ -44,17 +45,30 @@ func saveConfigForTest(t *testing.T, appData string, cfg Config) {
 	must(t, os.WriteFile(configPath(appData), data, 0o666))
 }
 
-// makeUncertain 造一个恢复会失败（ErrRollbackFailed）的库：a.md 被目录占住，旧内容在 .staged。
+// makeUncertain 造一个恢复会失败（ErrRollbackFailed）的库：a.md 被目录占住，旧内容在事务暂存里。
 func makeUncertain(t *testing.T, root string) {
 	t.Helper()
-	for _, d := range []string{"notes", "covers", "media", ".staged", ".journal"} {
+	for _, d := range []string{"notes", library.StagedDir, library.JournalDir} {
+		must(t, os.MkdirAll(filepath.Join(root, filepath.FromSlash(d)), 0o755))
+	}
+	must(t, os.MkdirAll(filepath.Join(root, "notes", "a.md", "blocker"), 0o755))
+	must(t, os.WriteFile(filepath.Join(root, filepath.FromSlash(library.StagedDir), "x-old-0"), []byte("A"), 0o666))
+	j := `{"id":"x","effects":[{"kind":"put","target":"notes/a.md","new":"x-new-0","old":"x-old-0","hadOld":true,"sum":"` +
+		txn.Sum([]byte("A2")) + `","oldSum":"` + txn.Sum([]byte("A")) + `"}]}`
+	must(t, os.WriteFile(filepath.Join(root, filepath.FromSlash(library.JournalDir), "x.json"), []byte(j), 0o666))
+}
+
+// makeLegacyUncertain 按 0.1.0 的旧目录摆同样的待恢复材料，验证升级后的旧库还能恢复。
+func makeLegacyUncertain(t *testing.T, root string) {
+	t.Helper()
+	for _, d := range []string{"notes", library.LegacyStagedDir, library.LegacyJournalDir} {
 		must(t, os.MkdirAll(filepath.Join(root, d), 0o755))
 	}
 	must(t, os.MkdirAll(filepath.Join(root, "notes", "a.md", "blocker"), 0o755))
-	must(t, os.WriteFile(filepath.Join(root, ".staged", "x-old-0"), []byte("A"), 0o666))
+	must(t, os.WriteFile(filepath.Join(root, library.LegacyStagedDir, "x-old-0"), []byte("A"), 0o666))
 	j := `{"id":"x","effects":[{"kind":"put","target":"notes/a.md","new":"x-new-0","old":"x-old-0","hadOld":true,"sum":"` +
 		txn.Sum([]byte("A2")) + `","oldSum":"` + txn.Sum([]byte("A")) + `"}]}`
-	must(t, os.WriteFile(filepath.Join(root, ".journal", "x.json"), []byte(j), 0o666))
+	must(t, os.WriteFile(filepath.Join(root, library.LegacyJournalDir, "x.json"), []byte(j), 0o666))
 }
 
 func fixUncertain(t *testing.T, root string) {
@@ -67,12 +81,17 @@ func TestUseLaysOutRootAndRemembersIt(t *testing.T) {
 	_, err := use(t, appData, root)
 	must(t, err)
 
-	for _, d := range []string{"notes", "covers", "media", ".staged", ".journal"} {
-		if !isDir(t, filepath.Join(root, d)) {
+	for _, d := range []string{library.AppDir, library.StagedDir, library.JournalDir} {
+		if !isDir(t, filepath.Join(root, filepath.FromSlash(d))) {
 			t.Errorf("%s is not a directory after Use", d)
 		}
 	}
-	if ents, _ := os.ReadDir(filepath.Join(root, ".staged")); len(ents) != 0 {
+	for _, d := range []string{"notes", "covers", "media", ".staged", ".journal"} {
+		if _, err := os.Stat(filepath.Join(root, d)); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("Use created the legacy directory %s: %v", d, err)
+		}
+	}
+	if ents, _ := os.ReadDir(filepath.Join(root, filepath.FromSlash(library.StagedDir))); len(ents) != 0 {
 		t.Errorf("the write probe left files behind: %v", ents)
 	}
 	cfg, err := Load(appData)
@@ -84,6 +103,58 @@ func TestUseLaysOutRootAndRemembersIt(t *testing.T) {
 	}
 	if got := Prepare(appData); got.Root != root || got.RolledBack {
 		t.Errorf("Prepare() second = %+v, want root without recovery signal", got)
+	}
+}
+
+func TestLegacyTxnDirsAreRecoveredThenRemoved(t *testing.T) {
+	appData, root := t.TempDir(), t.TempDir()
+	makeLegacyUncertain(t, root)
+
+	if out, err := use(t, appData, root); !errors.Is(err, txn.ErrRollbackFailed) {
+		t.Fatalf("Use(legacy uncertain) = %+v, %v, want ErrRollbackFailed", out, err)
+	}
+	fixUncertain(t, root)
+	out, err := use(t, appData, root)
+	if err != nil || !out.Recovery.RolledBack() {
+		t.Fatalf("Use(legacy fixed) = %+v, %v, want rollback success", out, err)
+	}
+	if got := readA(t, root); got != "A" {
+		t.Errorf("restored a.md = %q, want A", got)
+	}
+	for _, d := range []string{library.LegacyStagedDir, library.LegacyJournalDir} {
+		if _, err := os.Stat(filepath.Join(root, d)); !errors.Is(err, fs.ErrNotExist) {
+			t.Errorf("legacy txn dir %s survived a successful recovery: %v", d, err)
+		}
+	}
+	for _, d := range []string{library.AppDir, library.StagedDir, library.JournalDir} {
+		if !isDir(t, filepath.Join(root, filepath.FromSlash(d))) {
+			t.Errorf("%s is not a directory after upgrading a legacy root", d)
+		}
+	}
+}
+
+func TestLegacyJournalFailureKeepsMaterialsAndPending(t *testing.T) {
+	appData, root := t.TempDir(), t.TempDir()
+	must(t, os.MkdirAll(filepath.Join(root, "notes"), 0o755))
+	must(t, os.MkdirAll(filepath.Join(root, library.LegacyStagedDir), 0o755))
+	keep := []byte("not a directory")
+	journalFile := filepath.Join(root, library.LegacyJournalDir)
+	must(t, os.WriteFile(journalFile, keep, 0o666))
+	staged := filepath.Join(root, library.LegacyStagedDir, "x-old-0")
+	must(t, os.WriteFile(staged, []byte("A"), 0o666))
+
+	out, err := use(t, appData, root)
+	if !errors.Is(err, txn.ErrRollbackFailed) || errors.Is(err, ErrNotWritable) {
+		t.Fatalf("Use() = %+v, %v, want ErrRollbackFailed without ErrNotWritable", out, err)
+	}
+	if !slices.Equal(out.Pending, []string{root}) {
+		t.Errorf("Pending = %v, want [%s]", out.Pending, root)
+	}
+	if b, err := os.ReadFile(journalFile); err != nil || string(b) != string(keep) {
+		t.Errorf("legacy journal file was changed: %q, %v", b, err)
+	}
+	if b, err := os.ReadFile(staged); err != nil || string(b) != "A" {
+		t.Errorf("legacy staged material was changed: %q, %v", b, err)
 	}
 }
 
@@ -110,14 +181,14 @@ func TestUseRejectsRootItCannotWriteTo(t *testing.T) {
 
 func TestProbeUsesExclusiveCreateAndKeepsAUserFile(t *testing.T) {
 	appData, root := t.TempDir(), t.TempDir()
-	for _, d := range []string{"notes", "covers", "media", ".staged", ".journal"} {
-		must(t, os.MkdirAll(filepath.Join(root, d), 0o755))
+	for _, d := range []string{library.StagedDir, library.JournalDir} {
+		must(t, os.MkdirAll(filepath.Join(root, filepath.FromSlash(d)), 0o755))
 	}
 	oldName, oldWrite := probeName, probeWrite
 	t.Cleanup(func() { probeName, probeWrite = oldName, oldWrite })
 	probeName = func() string { return "write-probe-fixed" }
 	probeWrite = func(f *os.File) error { return errors.New("must not write over a user file") }
-	userProbe := filepath.Join(root, ".staged", "write-probe-fixed")
+	userProbe := filepath.Join(root, filepath.FromSlash(library.StagedDir), "write-probe-fixed")
 	must(t, os.WriteFile(userProbe, []byte("用户的文件"), 0o666))
 
 	if _, err := use(t, appData, root); !errors.Is(err, ErrNotWritable) {
@@ -146,13 +217,13 @@ func TestProbeFailureBlocksBothEntries(t *testing.T) {
 		t.Errorf("Prepare() = %+v, want no enabled root when probe fails", prep)
 	}
 	// 探测失败时不能顺手动账本/暂存。
-	if _, err := os.Stat(filepath.Join(root, ".journal", "x.json")); err != nil {
+	if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(library.JournalDir), "x.json")); err != nil {
 		t.Errorf("journal was swept before the probe succeeded: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(root, ".staged", "x-old-0")); err != nil {
+	if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(library.StagedDir), "x-old-0")); err != nil {
 		t.Errorf("staged recovery material was removed before the probe succeeded: %v", err)
 	}
-	if ents, _ := os.ReadDir(filepath.Join(root, ".staged")); len(ents) != 1 {
+	if ents, _ := os.ReadDir(filepath.Join(root, filepath.FromSlash(library.StagedDir))); len(ents) != 1 {
 		t.Errorf("probe left files behind or removed recovery material: %v", ents)
 	}
 	probeWrite = oldWrite
@@ -216,9 +287,16 @@ func TestPrepareCleansWhatACrashLeftBehind(t *testing.T) {
 	appData, root := t.TempDir(), t.TempDir()
 	_, err := use(t, appData, root)
 	must(t, err)
-	leftovers := []string{".staged/abc-new-0", "notes/a.md." + strings.Repeat("A", 26) + ".tmp"}
+	leftovers := []string{
+		library.StagedDir + "/abc-new-0",
+		library.JournalDir + "/abc.json." + strings.Repeat("A", 26) + ".tmp",
+		"a.md." + strings.Repeat("A", 26) + ".tmp",
+		"notes/a.md." + strings.Repeat("A", 26) + ".tmp",
+	}
 	for _, rel := range leftovers {
-		must(t, os.WriteFile(filepath.Join(root, filepath.FromSlash(rel)), []byte("half"), 0o666))
+		full := filepath.Join(root, filepath.FromSlash(rel))
+		must(t, os.MkdirAll(filepath.Dir(full), 0o755))
+		must(t, os.WriteFile(full, []byte("half"), 0o666))
 	}
 
 	if got := Prepare(appData); got.Root != root {
@@ -262,10 +340,10 @@ func TestUseRefusesRootWithUncertainStateAndRemembersPending(t *testing.T) {
 	if cfg.Root != root || len(cfg.Pending) != 0 {
 		t.Errorf("config after retry = %+v, want root and no pending", cfg)
 	}
-	if ents, _ := os.ReadDir(filepath.Join(root, ".staged")); len(ents) != 0 {
+	if ents, _ := os.ReadDir(filepath.Join(root, filepath.FromSlash(library.StagedDir))); len(ents) != 0 {
 		t.Errorf("staged leftovers after retry: %v", ents)
 	}
-	if _, err := os.Stat(filepath.Join(root, ".journal", "x.json")); !errors.Is(err, fs.ErrNotExist) {
+	if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(library.JournalDir), "x.json")); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("journal survived a successful retry: %v", err)
 	}
 }
@@ -454,12 +532,12 @@ func TestRecoveryLogsUseSharedLogic(t *testing.T) {
 
 func TestJournalFileIsRecoveryFailureNotWriteFailure(t *testing.T) {
 	appData, root := t.TempDir(), t.TempDir()
-	for _, d := range []string{"notes", "covers", "media", ".staged"} {
-		must(t, os.MkdirAll(filepath.Join(root, d), 0o755))
-	}
-	journalFile := filepath.Join(root, ".journal")
+	must(t, os.MkdirAll(filepath.Join(root, library.AppDir), 0o755))
+	journalFile := filepath.Join(root, filepath.FromSlash(library.JournalDir))
 	must(t, os.WriteFile(journalFile, []byte("not a directory"), 0o666))
-	staged := filepath.Join(root, ".staged", "abc-old-0")
+	stagedDir := filepath.Join(root, filepath.FromSlash(library.StagedDir))
+	must(t, os.MkdirAll(stagedDir, 0o755))
+	staged := filepath.Join(stagedDir, "abc-old-0")
 	must(t, os.WriteFile(staged, []byte("A"), 0o666))
 
 	out, err := use(t, appData, root)
@@ -534,13 +612,13 @@ func TestRecoveryLogsCoverForwardCleanupAndNoAction(t *testing.T) {
 
 	// 前滚一份账本 + 清理无主暂存：各记一条 WARN，不算回滚。
 	root := t.TempDir()
-	for _, d := range []string{"notes", "covers", "media", ".staged", ".journal"} {
-		must(t, os.MkdirAll(filepath.Join(root, d), 0o755))
+	for _, d := range []string{"notes", library.StagedDir, library.JournalDir} {
+		must(t, os.MkdirAll(filepath.Join(root, filepath.FromSlash(d)), 0o755))
 	}
 	must(t, os.WriteFile(filepath.Join(root, "notes", "a.md"), []byte("A2"), 0o666))
 	j := `{"id":"fwd","effects":[{"kind":"put","target":"notes/a.md","new":"fwd-new-0","hadOld":false,"sum":"` + txn.Sum([]byte("A2")) + `"}]}`
-	must(t, os.WriteFile(filepath.Join(root, ".journal", "fwd.json"), []byte(j), 0o666))
-	must(t, os.WriteFile(filepath.Join(root, ".staged", "orphan-new-0"), []byte("half"), 0o666))
+	must(t, os.WriteFile(filepath.Join(root, filepath.FromSlash(library.JournalDir), "fwd.json"), []byte(j), 0o666))
+	must(t, os.WriteFile(filepath.Join(root, filepath.FromSlash(library.StagedDir), "orphan-new-0"), []byte("half"), 0o666))
 	out, err := use(t, t.TempDir(), root)
 	if err != nil || out.Recovery.RolledBack() {
 		t.Fatalf("Use() = %+v, %v, want forward without rollback", out, err)
@@ -575,7 +653,7 @@ func TestConfigReadFailureStopsUseBeforeTouchingRoot(t *testing.T) {
 	if string(after) != string(before) {
 		t.Errorf("config changed after read failure: %q", after)
 	}
-	for _, d := range []string{".staged", ".journal", "notes"} {
+	for _, d := range []string{library.AppDir} {
 		if _, err := os.Stat(filepath.Join(root, d)); !errors.Is(err, fs.ErrNotExist) {
 			t.Errorf("Use touched the root before config was safely loaded: %s exists", d)
 		}

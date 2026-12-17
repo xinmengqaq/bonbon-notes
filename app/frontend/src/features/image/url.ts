@@ -21,6 +21,9 @@ const ABSOLUTE = /^(?:[a-z][a-z0-9+.-]*:|\/\/|\/)/i;
 const WIN_PREFIX = "http://media.localhost/";
 const OTHER_PREFIX = "media://localhost/";
 
+/** 新布局把封面/插图收在 .bonbon-notes/，旧库的 covers/ 与 media/ 继续认。 */
+const MEDIA_DIRS = ["media/", "covers/", ".bonbon-notes/media/", ".bonbon-notes/covers/"];
+
 /**
  * 平台跟着运行时走；浏览器检查站点没有真运行时，按 Windows 走。
  * 不 import mygo-runtime 的 runtime()：mock 站点里会抛。
@@ -76,14 +79,14 @@ function decodeSegment(segment: string): string {
   }
 }
 
-/** 只看图片 URL：相对 media/ 与 covers/ 才转换，别的相对路径不猜。 */
+/** 只看图片 URL：相对 media/covers（含 .bonbon-notes 下的新目录）才转换，别的相对路径不猜。 */
 function displayedUrl(url: string, platform?: string): string {
   const slashed = url.replaceAll("\\", "/");
   let relative = slashed;
   while (relative.startsWith("./")) {
     relative = relative.slice(2);
   }
-  if (relative.startsWith("media/") || relative.startsWith("covers/")) {
+  if (MEDIA_DIRS.some((dir) => relative.startsWith(dir))) {
     return mediaUrl(relative, platform);
   }
   return url;

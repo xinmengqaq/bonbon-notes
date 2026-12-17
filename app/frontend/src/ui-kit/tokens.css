@@ -23,6 +23,26 @@
   --brand-solid: #2E2A28;
   --brand-soft: #EDE6DF;
 
+  /* 代码块 */
+  --code-bg: #F7F3EE;
+  --code-header-bg: #EFE8E1;
+  --code-border: #E6DDD4;
+  --code-divider: #E2D8CE;
+  --code-text: #2E2A28;
+  --code-muted: #746A62;
+  --code-control-hover-bg: #E5DCD3;
+  --code-control-hover-text: #1F1C1A;
+  --code-caret: #2E2A28;
+  --code-token-comment: #7D7269;
+  --code-token-punctuation: #6B625D;
+  --code-token-constant: #A83F5C;
+  --code-token-number: #8A6215;
+  --code-token-string: #2D6F68;
+  --code-token-operator: #3A5A8A;
+  --code-token-keyword: #7E3F6B;
+  --code-token-function: #2F5578;
+  --code-token-variable: #8A4B24;
+
   /* 半透明面板与背景 wash：压在整个窗口底下，不参与文字对比 */
   --surface-glass: rgba(255, 253, 251, 0.72);
   --wash-a: rgba(238, 228, 216, 0.9);
@@ -59,9 +79,10 @@
   --space-md: 16px;
   --space-lg: 24px;
 
-  /* 字体：跟系统走，不引远端字体 */
+  /* 字体：界面/标题跟系统走，代码用随包的 JetBrains Mono，不引远端字体 */
   --font-sans: system-ui, "Segoe UI", "Microsoft YaHei", sans-serif;
   --font-serif: "Songti SC", "STSong", "SimSun", serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "Cascadia Mono", Consolas, "Courier New", monospace;
 }
 
 *,

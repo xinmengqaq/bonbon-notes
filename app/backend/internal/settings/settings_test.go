@@ -12,22 +12,38 @@ import (
 func TestLoadMissingReturnsDefault(t *testing.T) {
 	appData := t.TempDir()
 	got, err := Load(appData)
-	if err != nil || got.Theme != ThemeDefault {
-		t.Fatalf("Load() = %+v, %v, want default theme", got, err)
+	if err != nil || got.Theme != ThemeDefault || got.CodeBlock != CodeBlockCompact {
+		t.Fatalf("Load() = %+v, %v, want default settings", got, err)
 	}
 	if _, err := os.Stat(Path(appData)); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("Load created a settings file: %v", err)
 	}
 }
 
-func TestSaveAndReloadKeepsTheme(t *testing.T) {
+func TestLoadLegacyThemeOnlyDefaultsCodeBlockCompact(t *testing.T) {
 	appData := t.TempDir()
-	if err := Save(appData, Settings{Theme: ThemeBlossom}); err != nil {
+	content := `{"theme":"blossom"}`
+	if err := os.WriteFile(Path(appData), []byte(content), 0o666); err != nil {
 		t.Fatal(err)
 	}
 	got, err := Load(appData)
-	if err != nil || got.Theme != ThemeBlossom {
-		t.Fatalf("Load() = %+v, %v, want blossom", got, err)
+	if err != nil || got.Theme != ThemeBlossom || got.CodeBlock != CodeBlockCompact {
+		t.Fatalf("Load() = %+v, %v, want blossom + compact", got, err)
+	}
+	after, err := os.ReadFile(Path(appData))
+	if err != nil || string(after) != content {
+		t.Errorf("Load changed the legacy file: %q, %v", after, err)
+	}
+}
+
+func TestSaveAndReloadKeepsThemeAndCodeBlock(t *testing.T) {
+	appData := t.TempDir()
+	if err := Save(appData, Settings{Theme: ThemeBlossom, CodeBlock: CodeBlockFull}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := Load(appData)
+	if err != nil || got.Theme != ThemeBlossom || got.CodeBlock != CodeBlockFull {
+		t.Fatalf("Load() = %+v, %v, want blossom + full", got, err)
 	}
 	if _, err := os.Stat(filepath.Join(appData, "settings.json")); err != nil {
 		t.Errorf("settings file is not in appData: %v", err)
@@ -47,9 +63,22 @@ func TestValidateRejectsUnknownThemes(t *testing.T) {
 	}
 }
 
+func TestValidateCodeBlockRejectsUnknownModes(t *testing.T) {
+	for _, mode := range []string{"", "preview", "Compact", "FULL", "compact "} {
+		if err := ValidateCodeBlock(mode); !errors.Is(err, ErrInvalidCodeBlock) {
+			t.Errorf("ValidateCodeBlock(%q) = %v, want ErrInvalidCodeBlock", mode, err)
+		}
+	}
+	for _, mode := range []string{CodeBlockCompact, CodeBlockFull} {
+		if err := ValidateCodeBlock(mode); err != nil {
+			t.Errorf("ValidateCodeBlock(%q) = %v, want nil", mode, err)
+		}
+	}
+}
+
 func TestLoadReadFailureReturnsErrorAndKeepsFile(t *testing.T) {
 	appData := t.TempDir()
-	content := `{"theme":"blossom"}`
+	content := `{"theme":"blossom","codeBlock":"full"}`
 	if err := os.WriteFile(Path(appData), []byte(content), 0o666); err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +91,7 @@ func TestLoadReadFailureReturnsErrorAndKeepsFile(t *testing.T) {
 	if !errors.Is(err, denied) {
 		t.Fatalf("Load() err = %v, want read error preserved", err)
 	}
-	if got.Theme != ThemeDefault {
+	if got.Theme != ThemeDefault || got.CodeBlock != CodeBlockCompact {
 		t.Errorf("Load() = %+v, want default settings with error", got)
 	}
 	after, err := os.ReadFile(Path(appData))
@@ -73,12 +102,14 @@ func TestLoadReadFailureReturnsErrorAndKeepsFile(t *testing.T) {
 
 func TestLoadCorruptOrUnknownFallsBackToDefault(t *testing.T) {
 	for name, content := range map[string]string{
-		"bad json":      `{"theme":`,
-		"wrong type":    `{"theme": 1}`,
-		"unknown theme": `{"theme":"midnight"}`,
-		"empty theme":   `{}`,
-		"not an object": `[]`,
-		"trailing text": `{"theme":"blossom"} x`,
+		"bad json":             `{"theme":`,
+		"wrong type":           `{"theme": 1}`,
+		"unknown theme":        `{"theme":"midnight"}`,
+		"empty theme":          `{}`,
+		"not an object":        `[]`,
+		"trailing text":        `{"theme":"blossom"} x`,
+		"unknown code block":   `{"theme":"blossom","codeBlock":"preview"}`,
+		"non-string codeblock": `{"theme":"blossom","codeBlock":1}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			appData := t.TempDir()
@@ -86,7 +117,7 @@ func TestLoadCorruptOrUnknownFallsBackToDefault(t *testing.T) {
 				t.Fatal(err)
 			}
 			got, err := Load(appData)
-			if err != nil || got.Theme != ThemeDefault {
+			if err != nil || got.Theme != ThemeDefault || got.CodeBlock != CodeBlockCompact {
 				t.Fatalf("Load() = %+v, %v, want default fallback", got, err)
 			}
 			after, err := os.ReadFile(Path(appData))
@@ -99,15 +130,33 @@ func TestLoadCorruptOrUnknownFallsBackToDefault(t *testing.T) {
 
 func TestSaveRejectsInvalidThemeAndKeepsFile(t *testing.T) {
 	appData := t.TempDir()
-	if err := Save(appData, Settings{Theme: ThemeBlossom}); err != nil {
+	if err := Save(appData, Settings{Theme: ThemeBlossom, CodeBlock: CodeBlockCompact}); err != nil {
 		t.Fatal(err)
 	}
 	before, err := os.ReadFile(Path(appData))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := Save(appData, Settings{Theme: "dark"}); !errors.Is(err, ErrInvalidTheme) {
+	if err := Save(appData, Settings{Theme: "dark", CodeBlock: CodeBlockCompact}); !errors.Is(err, ErrInvalidTheme) {
 		t.Fatalf("Save(invalid) = %v, want ErrInvalidTheme", err)
+	}
+	after, err := os.ReadFile(Path(appData))
+	if err != nil || !slices.Equal(after, before) {
+		t.Errorf("invalid save changed the file: %q, %v", after, err)
+	}
+}
+
+func TestSaveRejectsInvalidCodeBlockAndKeepsFile(t *testing.T) {
+	appData := t.TempDir()
+	if err := Save(appData, Settings{Theme: ThemeBlossom, CodeBlock: CodeBlockCompact}); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.ReadFile(Path(appData))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Save(appData, Settings{Theme: ThemeBlossom, CodeBlock: "preview"}); !errors.Is(err, ErrInvalidCodeBlock) {
+		t.Fatalf("Save(invalid) = %v, want ErrInvalidCodeBlock", err)
 	}
 	after, err := os.ReadFile(Path(appData))
 	if err != nil || !slices.Equal(after, before) {
@@ -117,7 +166,7 @@ func TestSaveRejectsInvalidThemeAndKeepsFile(t *testing.T) {
 
 func TestSaveFailureKeepsOldFile(t *testing.T) {
 	appData := t.TempDir()
-	if err := Save(appData, Settings{Theme: ThemeBlossom}); err != nil {
+	if err := Save(appData, Settings{Theme: ThemeBlossom, CodeBlock: CodeBlockFull}); err != nil {
 		t.Fatal(err)
 	}
 	before, err := os.ReadFile(Path(appData))
@@ -128,7 +177,7 @@ func TestSaveFailureKeepsOldFile(t *testing.T) {
 	t.Cleanup(func() { writeSettingsFile = oldWrite })
 	writeSettingsFile = func(string, []byte) error { return errors.New("disk full") }
 
-	if err := Save(appData, Settings{Theme: ThemeDefault}); err == nil {
+	if err := Save(appData, Settings{Theme: ThemeDefault, CodeBlock: CodeBlockCompact}); err == nil {
 		t.Fatal("Save() must report a write failure")
 	}
 	after, err := os.ReadFile(Path(appData))

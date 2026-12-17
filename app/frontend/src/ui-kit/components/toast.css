@@ -15,3 +15,8 @@
   pointer-events: none;
   transform: translateX(-50%);
 }
+
+.toast--danger {
+  border-color: color-mix(in srgb, var(--danger) 28%, var(--border-strong));
+  color: var(--danger);
+}

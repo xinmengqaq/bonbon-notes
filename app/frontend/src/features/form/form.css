@@ -10,13 +10,6 @@
   gap: 6px;
 }
 
-.form__error {
-  margin: 0;
-  color: var(--danger);
-  font-size: 12px;
-  line-height: 1.6;
-}
-
 .form__actions {
   display: flex;
   justify-content: flex-end;
@@ -24,14 +17,40 @@
   margin-top: 2px;
 }
 
-/* 封面：16:9 预览框，没图时只剩带描边的下陷面；按钮在框下，图本身不可点 */
+/* 封面：整块 16:9 框都是选图按钮；下方操作按钮独立，坏图占位逻辑保持原样。 */
 .form__cover {
   display: block;
+  width: 100%;
+  padding: 0;
+  appearance: none;
   aspect-ratio: 16 / 9;
   overflow: hidden;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm);
   background: var(--surface-sunken);
+  cursor: pointer;
+  transition: var(--motion-transition-control);
+}
+
+.form__cover:not(:disabled):hover {
+  border-color: var(--brand);
+  background: var(--surface);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand) 12%, transparent);
+}
+
+.form__cover:not(:disabled):active {
+  border-color: var(--brand-solid);
+  background: var(--brand-soft);
+}
+
+.form__cover:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+
+.form__cover:disabled {
+  cursor: not-allowed;
+  opacity: 0.65;
 }
 
 .form__cover-img {

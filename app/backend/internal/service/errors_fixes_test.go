@@ -45,8 +45,11 @@ func assertServiceIndexUnchanged(t *testing.T, s *Service, paths map[string][]st
 
 func occupyDirWithFile(t *testing.T, root, dir string) string {
 	t.Helper()
-	full := filepath.Join(root, dir)
+	full := filepath.Join(root, filepath.FromSlash(dir))
 	if err := os.RemoveAll(full); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	content := "占位文件：" + dir
@@ -66,33 +69,34 @@ func notePaths(t *testing.T, root string) []string {
 	return rels
 }
 
-func TestCreateFailsWithWriteFailedWhenNotesIsAFile(t *testing.T) {
+func TestCreateWritesTheRootEvenWhenLegacyNotesIsAFile(t *testing.T) {
 	root := t.TempDir()
 	s := startWith(t, root)
-	paths, seen := snapshotServiceIndex(s)
 	content := occupyDirWithFile(t, root, "notes")
 	title := "待办"
 
 	res := s.Create(MetaInput{Title: &title})
 
-	if res.OK || res.Code != int(errs.WriteFailed) || res.Op != "Create" {
-		t.Fatalf("Create() = %+v, want 2002 WriteFailed with op Create", res)
+	if !res.OK {
+		t.Fatalf("Create() = %+v, want success without touching notes/", res)
 	}
-	assertServiceIndexUnchanged(t, s, paths, seen)
+	if got := res.Data.(note.Note).Path; got != "待办.md" {
+		t.Errorf("path = %q, want root-level note", got)
+	}
 	if got := readFile(t, filepath.Join(root, "notes")); got != content {
-		t.Errorf("the file occupying notes/ was changed: %q", got)
+		t.Errorf("the legacy notes file was changed: %q", got)
 	}
-	if got := notePaths(t, root); len(got) != 0 {
-		t.Errorf("a failed create wrote note files: %v", got)
+	if got := notePaths(t, root); !slices.Equal(got, []string{"待办.md"}) {
+		t.Errorf("notes = %v, want [待办.md]", got)
 	}
-	assertDirsEmpty(t, root, ".staged", ".journal")
+	assertDirsEmpty(t, root, library.StagedDir, library.JournalDir)
 }
 
 func TestCreateWithCoverFailsWithWriteFailedWhenCoversIsAFile(t *testing.T) {
 	root := t.TempDir()
 	s := startWith(t, root)
 	paths, seen := snapshotServiceIndex(s)
-	content := occupyDirWithFile(t, root, "covers")
+	content := occupyDirWithFile(t, root, library.CoversDir)
 	title := "带封面"
 
 	res := s.Create(MetaInput{Title: &title, Cover: &CoverInput{Data: b64(coverPNG(t, 8, 8, true))}})
@@ -101,13 +105,13 @@ func TestCreateWithCoverFailsWithWriteFailedWhenCoversIsAFile(t *testing.T) {
 		t.Fatalf("Create() = %+v, want 2002 WriteFailed with op Create", res)
 	}
 	assertServiceIndexUnchanged(t, s, paths, seen)
-	if got := readFile(t, filepath.Join(root, "covers")); got != content {
+	if got := readFile(t, filepath.Join(root, filepath.FromSlash(library.CoversDir))); got != content {
 		t.Errorf("the file occupying covers/ was changed: %q", got)
 	}
 	if got := notePaths(t, root); len(got) != 0 {
 		t.Errorf("a failed create wrote note files: %v", got)
 	}
-	assertDirsEmpty(t, root, ".staged", ".journal")
+	assertDirsEmpty(t, root, library.StagedDir, library.JournalDir)
 }
 
 func TestUpdateMetaCoverFailsWithWriteFailedWhenCoversIsAFile(t *testing.T) {
@@ -115,7 +119,7 @@ func TestUpdateMetaCoverFailsWithWriteFailedWhenCoversIsAFile(t *testing.T) {
 	paths, seen := snapshotServiceIndex(s)
 	path := filepath.Join(root, "notes", "三月.md")
 	before := readFile(t, path)
-	content := occupyDirWithFile(t, root, "covers")
+	content := occupyDirWithFile(t, root, library.CoversDir)
 
 	res := s.UpdateMeta(MetaInput{ID: n.ID, Cover: &CoverInput{Data: b64(coverPNG(t, 8, 8, true))}})
 
@@ -126,10 +130,10 @@ func TestUpdateMetaCoverFailsWithWriteFailedWhenCoversIsAFile(t *testing.T) {
 	if readFile(t, path) != before {
 		t.Error("a failed cover update changed the note")
 	}
-	if got := readFile(t, filepath.Join(root, "covers")); got != content {
+	if got := readFile(t, filepath.Join(root, filepath.FromSlash(library.CoversDir))); got != content {
 		t.Errorf("the file occupying covers/ was changed: %q", got)
 	}
-	assertDirsEmpty(t, root, ".staged", ".journal")
+	assertDirsEmpty(t, root, library.StagedDir, library.JournalDir)
 }
 
 func TestDuplicateCoverFailsWithWriteFailedWhenCoversIsAFile(t *testing.T) {
@@ -144,7 +148,7 @@ func TestDuplicateCoverFailsWithWriteFailedWhenCoversIsAFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	content := occupyDirWithFile(t, root, "covers")
+	content := occupyDirWithFile(t, root, library.CoversDir)
 
 	res := s.Duplicate(src.ID)
 
@@ -158,13 +162,13 @@ func TestDuplicateCoverFailsWithWriteFailedWhenCoversIsAFile(t *testing.T) {
 	if after, _ := os.ReadFile(filepath.Join(root, "pics", "a.png")); !slices.Equal(after, coverBefore) {
 		t.Error("source external cover changed")
 	}
-	if got := readFile(t, filepath.Join(root, "covers")); got != content {
+	if got := readFile(t, filepath.Join(root, filepath.FromSlash(library.CoversDir))); got != content {
 		t.Errorf("the file occupying covers/ was changed: %q", got)
 	}
 	if got := notePaths(t, root); len(got) != 1 || got[0] != "notes/源.md" {
 		t.Errorf("notes after a failed duplicate = %v", got)
 	}
-	assertDirsEmpty(t, root, ".staged", ".journal")
+	assertDirsEmpty(t, root, library.StagedDir, library.JournalDir)
 }
 
 func TestSaveImageFailsWithWriteFailedWhenMediaIsAFile(t *testing.T) {
@@ -175,7 +179,7 @@ func TestSaveImageFailsWithWriteFailedWhenMediaIsAFile(t *testing.T) {
 	paths, seen := snapshotServiceIndex(s)
 	notePath := filepath.Join(root, filepath.FromSlash(n.Path))
 	before := readFile(t, notePath)
-	content := occupyDirWithFile(t, root, "media")
+	content := occupyDirWithFile(t, root, library.MediaDir)
 
 	res := s.SaveImage(ImageInput{ID: n.ID, Data: b64(coverPNG(t, 8, 8, true))})
 
@@ -183,7 +187,7 @@ func TestSaveImageFailsWithWriteFailedWhenMediaIsAFile(t *testing.T) {
 		t.Fatalf("SaveImage() = %+v, want 2002 WriteFailed with op SaveImage", res)
 	}
 	assertServiceIndexUnchanged(t, s, paths, seen)
-	if got := readFile(t, filepath.Join(root, "media")); got != content {
+	if got := readFile(t, filepath.Join(root, filepath.FromSlash(library.MediaDir))); got != content {
 		t.Errorf("the file occupying media/ was changed: %q", got)
 	}
 	if readFile(t, notePath) != before {

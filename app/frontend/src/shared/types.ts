@@ -23,9 +23,30 @@ export interface RootInfo {
   recovered?: boolean;
 }
 
-/** 对应用户级 settings.json；theme 只允许 default / blossom，缺失或损坏时后端给 default。 */
+/** 对应用户级 settings.json；theme 只允许 default / blossom，codeBlock 只允许 compact / full，缺失或损坏时后端给默认值。 */
 export interface Settings {
   theme: string;
+  codeBlock: string;
+}
+
+/** 对应 internal/update.PlatformInfo：当前系统名称、版本号与架构。 */
+export interface PlatformInfo {
+  os: string;
+  version: string;
+  arch: string;
+}
+
+/** 对应 internal/update.Result：下载完成的安装包路径与文件名。 */
+export interface UpdateDownloadResult {
+  path: string;
+  fileName: string;
+}
+
+/** 对应 service.UpdateProgress：下载进度事件；source 为 mirror / direct。 */
+export interface UpdateProgress {
+  received: number;
+  total?: number;
+  source: string;
 }
 
 /** 全库标签候选：篇数 + 第一次出现顺序由数据层统一派生，排序与固定归 S4。 */

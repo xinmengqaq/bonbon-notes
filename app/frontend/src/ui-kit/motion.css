@@ -1,0 +1,131 @@
+/*
+ * 全项目动效的 CSS 出口：时长、缓动、过渡预设、共享关键帧与减少动态开关。
+ * 与 motion.ts 的 MOTION 保持同一档位；功能模块只引用这里的变量与共享类，不自己定义时长/缓动/keyframes。
+ * 颜色不在这里定义；动效只管时间、空间与透明度。
+ */
+
+:root {
+  /* 时长档位（ms） */
+  --motion-duration-instant: 90ms;
+  --motion-duration-fast: 140ms;
+  --motion-duration-base: 200ms;
+  --motion-duration-slow: 280ms;
+  --motion-duration-dialog-out: 180ms;
+  --motion-duration-menu-in: 180ms;
+  --motion-duration-menu-out: 140ms;
+  --motion-duration-tooltip-in: 160ms;
+  --motion-duration-tooltip-out: 120ms;
+  --motion-duration-word-up: 280ms;
+  --motion-duration-word-down: 220ms;
+  --motion-duration-toast-out: 160ms;
+  --motion-duration-dot-out: 120ms;
+  --motion-duration-collapse: 220ms;
+  --motion-duration-spin: 420ms;
+  --motion-duration-pulse: 1400ms;
+  --motion-duration-loading: 1200ms;
+
+  /* 缓动档位 */
+  --motion-ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --motion-ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --motion-ease-in: cubic-bezier(0.4, 0, 1, 1);
+  --motion-ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);
+
+  /* 直接可用的过渡预设：只替换 hover/focus/选中/显隐的状态属性 */
+  --motion-transition-control:
+    background-color var(--motion-duration-fast) var(--motion-ease-standard),
+    border-color var(--motion-duration-fast) var(--motion-ease-standard),
+    color var(--motion-duration-fast) var(--motion-ease-standard),
+    box-shadow var(--motion-duration-fast) var(--motion-ease-standard),
+    opacity var(--motion-duration-fast) var(--motion-ease-standard);
+  --motion-transition-fade: opacity var(--motion-duration-fast) var(--motion-ease-standard);
+  --motion-transition-surface:
+    background-color var(--motion-duration-base) var(--motion-ease-standard),
+    border-color var(--motion-duration-base) var(--motion-ease-standard),
+    color var(--motion-duration-base) var(--motion-ease-standard),
+    box-shadow var(--motion-duration-base) var(--motion-ease-standard);
+
+  /* 持续状态反馈：只给加载/保存中等临时状态，已保存的静态状态不呼吸 */
+  --motion-pulse-soft: motion-pulse var(--motion-duration-pulse) var(--motion-ease-in-out) infinite;
+  --motion-pulse-dot: motion-dot-pulse var(--motion-duration-pulse) var(--motion-ease-in-out) infinite;
+  --motion-loading-bar: motion-indeterminate var(--motion-duration-loading) linear infinite;
+  --motion-progress-sheen: motion-progress-sheen var(--motion-duration-loading) linear infinite;
+}
+
+@keyframes motion-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.4;
+  }
+}
+
+@keyframes motion-dot-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.5;
+    transform: scale(0.82);
+  }
+}
+
+@keyframes motion-indeterminate {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(300%);
+  }
+}
+
+@keyframes motion-progress-sheen {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+/* 启动页的轻量加载条：功能样式只定尺寸/颜色，运动只引用这个共享类。 */
+.motion-indeterminate {
+  animation: var(--motion-loading-bar);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --motion-duration-instant: 0ms;
+    --motion-duration-fast: 0ms;
+    --motion-duration-base: 0ms;
+    --motion-duration-slow: 0ms;
+    --motion-duration-dialog-out: 0ms;
+    --motion-duration-menu-in: 0ms;
+    --motion-duration-menu-out: 0ms;
+    --motion-duration-tooltip-in: 0ms;
+    --motion-duration-tooltip-out: 0ms;
+    --motion-duration-word-up: 0ms;
+    --motion-duration-word-down: 0ms;
+    --motion-duration-toast-out: 0ms;
+    --motion-duration-dot-out: 0ms;
+    --motion-duration-collapse: 0ms;
+    --motion-duration-spin: 0ms;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  .motion-indeterminate {
+    animation: none !important;
+    transform: translateX(70%);
+  }
+}

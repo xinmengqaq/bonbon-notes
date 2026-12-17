@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"testing"
 	"time"
+
+	"tangzhi/internal/library"
 )
 
 func makeRoot(t *testing.T) string {
@@ -296,7 +298,7 @@ func TestCommitRemoveRejectsChangedTarget(t *testing.T) {
 
 func TestRecoverCleansWhatNoJournalOwns(t *testing.T) {
 	root := makeRoot(t)
-	for rel, body := range map[string]string{".staged/abc-new-0": "half", ".journal/abc.json.Xyz.tmp": "["} {
+	for rel, body := range map[string]string{StagedDir + "/abc-new-0": "half", JournalDir + "/abc.json.Xyz.tmp": "["} {
 		if err := os.WriteFile(filepath.Join(root, filepath.FromSlash(rel)), []byte(body), 0o666); err != nil {
 			t.Fatal(err)
 		}
@@ -856,5 +858,42 @@ func TestCommitRemoveRejectsTargetChangedDuringStaging(t *testing.T) {
 	}
 	if _, err := os.Stat(journalPath(root, tx.id)); err != nil {
 		t.Errorf("journal must stay for the uncertain state: %v", err)
+	}
+}
+
+// 升级后启动只把 0.1.0 的 .staged/.journal 当旧账本恢复，不碰新布局的目录。
+func TestRecoverLegacyReadsOnlyOldDirs(t *testing.T) {
+	root := t.TempDir()
+	for _, d := range []string{"notes", library.LegacyStagedDir, library.LegacyJournalDir} {
+		if err := os.MkdirAll(filepath.Join(root, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(root, library.LegacyStagedDir, "tx-old-0"), []byte("A"), 0o666); err != nil {
+		t.Fatal(err)
+	}
+	j := journal{ID: "tx", Effects: []effect{
+		{Kind: kindPut, Target: "notes/a.md", New: "tx-new-0", Old: "tx-old-0", HadOld: true,
+			Sum: Sum([]byte("A2")), OldSum: Sum([]byte("A"))},
+	}}
+	data, err := json.Marshal(j)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, library.LegacyJournalDir, "tx.json"), data, 0o666); err != nil {
+		t.Fatal(err)
+	}
+
+	rec, err := RecoverLegacy(root)
+	if err != nil || !rec.RolledBack() {
+		t.Fatalf("RecoverLegacy() = %+v, %v, want rollback", rec, err)
+	}
+	if got, _ := read(t, root, "notes/a.md"); got != "A" {
+		t.Errorf("a.md = %q, want A", got)
+	}
+	for _, d := range []string{library.LegacyStagedDir, library.LegacyJournalDir} {
+		if ents, _ := os.ReadDir(filepath.Join(root, d)); len(ents) != 0 {
+			t.Errorf("%s is not empty after legacy recovery: %v", d, ents)
+		}
 	}
 }

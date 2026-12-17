@@ -12,8 +12,10 @@ export interface NoteRow {
   tags: string[];
   /** 封面相对路径；没有封面时省略。 */
   cover?: string;
-  /** 标题 + 标签 + 正文，统一小写；搜索模块只对这个串做包含判断。 */
-  searchText: string;
+  /** 搜索用的小写字段：标题 / 标签（空格拼接）/ 正文；排序规则归搜索模块。 */
+  searchTitle: string;
+  searchTags: string;
+  searchBody: string;
 }
 
 export type LibraryView =
@@ -32,18 +34,56 @@ export function noteMenuAction(data: unknown): NoteMenuAction | null {
 export interface LibraryStore {
   get(): LibraryView;
   load(): Promise<void>;
+  /** 手动按最近更新重新排序；平时保存/自动保存不改变目录顺序。 */
+  refreshOrder(): void;
   subscribe(listener: () => void): () => void;
 }
 
 const EXCERPT_CHARS = 80;
 const MISSING_TITLE = "没有标题";
 
+/** 新改的在前；时间缺失或坏掉的排最后。 */
+function compareUpdated(a: Note, b: Note): number {
+  const left = timeOf(a.updated);
+  const right = timeOf(b.updated);
+  if (left === right) {
+    return 0;
+  }
+  return left < right ? 1 : -1;
+}
+
+/** 按更新时间倒序的路径序；时间相同保留传入顺序（刷新时保留当前顺序）。 */
+function sortPaths(notes: Note[], currentIndex?: Map<string, number>): string[] {
+  return notes
+    .map((note, index) => ({ note, index }))
+    .sort((a, b) => {
+      const time = compareUpdated(a.note, b.note);
+      if (time !== 0) {
+        return time;
+      }
+      if (currentIndex !== undefined) {
+        const left = currentIndex.get(a.note.path) ?? Number.MAX_SAFE_INTEGER;
+        const right = currentIndex.get(b.note.path) ?? Number.MAX_SAFE_INTEGER;
+        if (left !== right) {
+          return left - right;
+        }
+      }
+      return a.index - b.index;
+    })
+    .map(({ note }) => note.path);
+}
+
 /**
- * 目录状态。副本归 cache，这里只负责排序、算摘要、把载入结果翻成三种视图。
+ * 目录状态。副本归 cache，这里只负责稳定顺序、算摘要、把载入结果翻成三种视图。
+ * 首次载入按更新时间排；之后保存/自动保存只更新行内容不挪位置；
+ * 新建/复制的新行放最前可见，删除移除，只有 refreshOrder 才整体按最近更新重排。
  * 测试传假的 cache 和固定时钟，不用碰 React。
  */
 export function createLibraryStore(cache: NoteCache, now: () => Date = () => new Date()): LibraryStore {
   let view: LibraryView = { status: "loading" };
+  let order: string[] = [];
+  let idsByPath = new Map<string, string>();
+  let initialized = false;
   const listeners = new Set<() => void>();
 
   function set(next: LibraryView): void {
@@ -53,10 +93,65 @@ export function createLibraryStore(cache: NoteCache, now: () => Date = () => new
     }
   }
 
-  cache.subscribe(() => {
-    // 副本换了就按最新一份重画：初次载入、重试成功、以后的外部改动都走这里。
-    set({ status: "ready", rows: buildRows(cache.all(), now()) });
-  });
+  function syncFromCache(): void {
+    const notes = cache.all();
+    const byPath = new Map(notes.map((note) => [note.path, note] as const));
+    if (!initialized) {
+      order = sortPaths(notes);
+      initialized = true;
+    } else {
+      const known = new Set(order);
+      const removed = order.filter((path) => !byPath.has(path));
+      const fresh = notes.filter((note) => !known.has(note.path));
+      // 改名换路径但 id 没变：保留原来的行位置，不当作新行插到最前。
+      const freshById = new Map<string, Note[]>();
+      for (const note of fresh) {
+        const group = freshById.get(note.id);
+        if (group === undefined) {
+          freshById.set(note.id, [note]);
+        } else {
+          group.push(note);
+        }
+      }
+      const paired = new Map<string, string>();
+      const used = new Set<string>();
+      for (const oldPath of removed) {
+        const oldId = idsByPath.get(oldPath);
+        if (oldId === undefined) {
+          continue;
+        }
+        const candidate = freshById.get(oldId)?.find((note) => !used.has(note.path));
+        if (candidate !== undefined) {
+          paired.set(oldPath, candidate.path);
+          used.add(candidate.path);
+        }
+      }
+      const kept: string[] = [];
+      for (const path of order) {
+        if (byPath.has(path)) {
+          kept.push(path);
+        } else {
+          const next = paired.get(path);
+          if (next !== undefined) {
+            kept.push(next);
+          }
+        }
+      }
+      // 新建/复制/外部新增：放在最前（彼此按更新时间倒序），已有行相对顺序不变。
+      const added = fresh
+        .filter((note) => !used.has(note.path))
+        .sort(compareUpdated)
+        .map((note) => note.path);
+      order = [...added, ...kept];
+    }
+    idsByPath = new Map(notes.map((note) => [note.path, note.id] as const));
+    set({
+      status: "ready",
+      rows: order.map((path) => rowOf(byPath.get(path)!, now())),
+    });
+  }
+
+  cache.subscribe(syncFromCache);
 
   return {
     get() {
@@ -71,6 +166,21 @@ export function createLibraryStore(cache: NoteCache, now: () => Date = () => new
       }
     },
 
+    refreshOrder() {
+      if (view.status !== "ready") {
+        return;
+      }
+      const notes = cache.all();
+      const byPath = new Map(notes.map((note) => [note.path, note] as const));
+      const currentIndex = new Map(order.map((path, index) => [path, index] as const));
+      order = sortPaths(notes, currentIndex);
+      idsByPath = new Map(notes.map((note) => [note.path, note.id] as const));
+      set({
+        status: "ready",
+        rows: order.map((path) => rowOf(byPath.get(path)!, now())),
+      });
+    },
+
     subscribe(listener) {
       listeners.add(listener);
       return () => {
@@ -82,29 +192,24 @@ export function createLibraryStore(cache: NoteCache, now: () => Date = () => new
 
 /** 新改的在前；时间缺失或坏掉的排最后。 */
 export function buildRows(notes: Note[], now: Date): NoteRow[] {
-  return [...notes]
-    .sort((a, b) => {
-      const left = timeOf(a.updated);
-      const right = timeOf(b.updated);
-      if (left === right) {
-        return 0;
-      }
-      return left < right ? 1 : -1;
-    })
-    .map((note) => {
-      const title = note.title.trim() === "" ? MISSING_TITLE : note.title.trim();
-      return {
-        id: note.id,
-        path: note.path,
-        title,
-        day: formatDay(note.updated, now),
-        updated: note.updated,
-        excerpt: excerptOf(note.body),
-        tags: note.tags,
-        ...(note.cover === undefined || note.cover === "" ? {} : { cover: note.cover }),
-        searchText: `${title}\n${note.tags.join(" ")}\n${note.body}`.toLowerCase(),
-      };
-    });
+  return [...notes].sort(compareUpdated).map((note) => rowOf(note, now));
+}
+
+function rowOf(note: Note, now: Date): NoteRow {
+  const title = note.title.trim() === "" ? MISSING_TITLE : note.title.trim();
+  return {
+    id: note.id,
+    path: note.path,
+    title,
+    day: formatDay(note.updated, now),
+    updated: note.updated,
+    excerpt: excerptOf(note.body),
+    tags: note.tags,
+    ...(note.cover === undefined || note.cover === "" ? {} : { cover: note.cover }),
+    searchTitle: title.toLowerCase(),
+    searchTags: note.tags.join(" ").toLowerCase(),
+    searchBody: note.body.toLowerCase(),
+  };
 }
 
 function timeOf(iso: string): number {

@@ -1,6 +1,6 @@
 import { createElement } from "react";
 import type { AriaAttributes } from "react";
-import { BookOpen, CircleAlert, Cloud, Ellipsis, FileText, Leaf, Plus, Search, Settings, X } from "lucide-react";
+import { BookOpen, CircleAlert, Cloud, Ellipsis, FileText, Leaf, Pencil, Plus, RefreshCw, Save, Search, Settings, X } from "lucide-react";
 
 /*
  * 图标白名单：features/ 只认这里的名字，不直接 import lucide-react。
@@ -34,12 +34,16 @@ function GitHubMark({ size = 24, ...rest }: GlyphProps) {
 const GLYPHS = {
   close: X,
   cloud: Cloud,
+  edit: Pencil,
   github: GitHubMark,
   leaf: Leaf,
   library: BookOpen,
   more: Ellipsis,
   note: FileText,
   plus: Plus,
+  read: BookOpen,
+  refresh: RefreshCw,
+  save: Save,
   search: Search,
   settings: Settings,
   warning: CircleAlert,

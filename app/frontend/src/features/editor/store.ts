@@ -1,9 +1,13 @@
+import type { EditorMode } from "md-blockkit";
 import type { NoteCache } from "../../api/cache.ts";
 
 export interface EditorStore {
   /** 这一篇正在编辑的正文；没改过时取副本里的正文。 */
   bodyOf(id: string): string;
   setBody(id: string, body: string): void;
+  /** 当前会话是编辑还是阅读；只存内存，不持久化。 */
+  mode(): EditorMode;
+  setMode(mode: EditorMode): void;
   /** 这一篇有没有本地草稿：打开页签时据此决定要不要把磁盘正文换成显示格式。 */
   hasDraft(id: string): boolean;
   /** 删除成功后丢掉这篇的草稿；留着的话下次打开会拿删除前的正文。 */
@@ -20,6 +24,13 @@ export interface EditorStore {
 export function createEditorStore(cache: NoteCache): EditorStore {
   const drafts = new Map<string, string>();
   const listeners = new Set<() => void>();
+  let mode: EditorMode = "edit";
+
+  const notify = (): void => {
+    for (const listener of listeners) {
+      listener();
+    }
+  };
 
   return {
     bodyOf(id) {
@@ -36,16 +47,24 @@ export function createEditorStore(cache: NoteCache): EditorStore {
         return;
       }
       drafts.set(id, body);
-      for (const listener of listeners) {
-        listener();
+      notify();
+    },
+
+    mode() {
+      return mode;
+    },
+
+    setMode(next) {
+      if (next === mode) {
+        return;
       }
+      mode = next;
+      notify();
     },
 
     forget(id) {
       drafts.delete(id);
-      for (const listener of listeners) {
-        listener();
-      }
+      notify();
     },
 
     hasDraft(id) {
@@ -84,6 +103,33 @@ export function countChars(body: string): number {
     .replace(/[*_~`|]/g, "")
     .replace(/\s+/g, "");
   return Array.from(text).length;
+}
+
+export interface WordCountSample {
+  noteId: string;
+  count: number;
+}
+
+export type WordCountDirection = "none" | "up" | "down";
+
+/**
+ * 字数装饰动效的方向：首次载入、切换笔记、字数不变都不动；
+ * 同一篇里字数增加向上、减少向下。只决定动效方向，不参与字数计算。
+ */
+export function wordCountDirection(
+  previous: WordCountSample | null,
+  next: WordCountSample,
+): WordCountDirection {
+  if (previous === null || previous.noteId !== next.noteId) {
+    return "none";
+  }
+  if (next.count > previous.count) {
+    return "up";
+  }
+  if (next.count < previous.count) {
+    return "down";
+  }
+  return "none";
 }
 
 export interface NoteStamp {

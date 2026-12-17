@@ -1,15 +1,20 @@
 package service
 
 import (
+	"context"
 	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"tangzhi/internal/boot"
 	"tangzhi/internal/settings"
+	"tangzhi/internal/update"
 )
 
 func TestUnbindRootClearsStateKeepsPendingAndFiles(t *testing.T) {
@@ -146,20 +151,23 @@ func TestGetSettingsDefaultsAndUpdatePersists(t *testing.T) {
 		t.Fatalf("GetSettings() = %+v", res)
 	}
 	got, ok := res.Data.(settings.Settings)
-	if !ok || got.Theme != settings.ThemeDefault {
-		t.Fatalf("GetSettings data = %#v, want default theme", res.Data)
+	if !ok || got.Theme != settings.ThemeDefault || got.CodeBlock != settings.CodeBlockCompact {
+		t.Fatalf("GetSettings data = %#v, want default settings", res.Data)
 	}
 	if _, err := os.Stat(filepath.Join(appData, "settings.json")); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("GetSettings created a settings file: %v", err)
 	}
 
-	updated := s.UpdateSettings(SettingsInput{Theme: settings.ThemeBlossom})
+	updated := s.UpdateSettings(SettingsInput{
+		Theme:     settings.ThemeBlossom,
+		CodeBlock: settings.CodeBlockFull,
+	})
 	if !updated.OK || updated.Op != "" {
 		t.Fatalf("UpdateSettings() = %+v", updated)
 	}
 	next, ok := updated.Data.(settings.Settings)
-	if !ok || next.Theme != settings.ThemeBlossom {
-		t.Fatalf("UpdateSettings data = %#v, want blossom", updated.Data)
+	if !ok || next.Theme != settings.ThemeBlossom || next.CodeBlock != settings.CodeBlockFull {
+		t.Fatalf("UpdateSettings data = %#v, want blossom + full", updated.Data)
 	}
 	if _, err := os.Stat(filepath.Join(appData, "settings.json")); err != nil {
 		t.Errorf("settings file is not in appData: %v", err)
@@ -168,15 +176,20 @@ func TestGetSettingsDefaultsAndUpdatePersists(t *testing.T) {
 		t.Errorf("settings file was written into the workspace: %v", err)
 	}
 	reloaded := New(appData).GetSettings()
-	if !reloaded.OK || reloaded.Data.(settings.Settings).Theme != settings.ThemeBlossom {
-		t.Fatalf("GetSettings after reload = %+v, want blossom", reloaded)
+	if !reloaded.OK ||
+		reloaded.Data.(settings.Settings).Theme != settings.ThemeBlossom ||
+		reloaded.Data.(settings.Settings).CodeBlock != settings.CodeBlockFull {
+		t.Fatalf("GetSettings after reload = %+v, want blossom + full", reloaded)
 	}
 }
 
 func TestUpdateSettingsRejectsInvalidThemeKeepsFile(t *testing.T) {
 	appData := t.TempDir()
 	s := New(appData)
-	if res := s.UpdateSettings(SettingsInput{Theme: settings.ThemeBlossom}); !res.OK {
+	if res := s.UpdateSettings(SettingsInput{
+		Theme:     settings.ThemeBlossom,
+		CodeBlock: settings.CodeBlockFull,
+	}); !res.OK {
 		t.Fatalf("setup UpdateSettings() = %+v", res)
 	}
 	before, err := os.ReadFile(filepath.Join(appData, "settings.json"))
@@ -184,9 +197,15 @@ func TestUpdateSettingsRejectsInvalidThemeKeepsFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, theme := range []string{"", "midnight", "Default"} {
-		res := s.UpdateSettings(SettingsInput{Theme: theme})
+		res := s.UpdateSettings(SettingsInput{Theme: theme, CodeBlock: settings.CodeBlockCompact})
 		if res.OK || res.Code != 4004 || res.Op != "UpdateSettings" {
 			t.Errorf("UpdateSettings(%q) = %+v, want failure 4004 UpdateSettings", theme, res)
+		}
+	}
+	for _, mode := range []string{"", "preview", "Full"} {
+		res := s.UpdateSettings(SettingsInput{Theme: settings.ThemeBlossom, CodeBlock: mode})
+		if res.OK || res.Code != 4004 || res.Op != "UpdateSettings" {
+			t.Errorf("UpdateSettings(codeBlock=%q) = %+v, want failure 4004 UpdateSettings", mode, res)
 		}
 	}
 	after, err := os.ReadFile(filepath.Join(appData, "settings.json"))
@@ -194,8 +213,10 @@ func TestUpdateSettingsRejectsInvalidThemeKeepsFile(t *testing.T) {
 		t.Errorf("invalid update changed the file: %q, %v", after, err)
 	}
 	got := s.GetSettings()
-	if !got.OK || got.Data.(settings.Settings).Theme != settings.ThemeBlossom {
-		t.Errorf("GetSettings after rejected update = %+v, want blossom", got)
+	if !got.OK ||
+		got.Data.(settings.Settings).Theme != settings.ThemeBlossom ||
+		got.Data.(settings.Settings).CodeBlock != settings.CodeBlockFull {
+		t.Errorf("GetSettings after rejected update = %+v, want blossom + full", got)
 	}
 }
 
@@ -215,14 +236,17 @@ func TestCorruptSettingsFallsBackWithoutBlockingStartup(t *testing.T) {
 	if !res.OK {
 		t.Fatalf("GetSettings() = %+v, want default fallback", res)
 	}
-	if got, ok := res.Data.(settings.Settings); !ok || got.Theme != settings.ThemeDefault {
-		t.Errorf("GetSettings data = %#v, want default theme", res.Data)
+	if got, ok := res.Data.(settings.Settings); !ok ||
+		got.Theme != settings.ThemeDefault || got.CodeBlock != settings.CodeBlockCompact {
+		t.Errorf("GetSettings data = %#v, want default settings", res.Data)
 	}
 	unknown := `{"theme":"midnight"}`
 	if err := os.WriteFile(filepath.Join(appData, "settings.json"), []byte(unknown), 0o666); err != nil {
 		t.Fatal(err)
 	}
-	if res := s.GetSettings(); !res.OK || res.Data.(settings.Settings).Theme != settings.ThemeDefault {
+	if res := s.GetSettings(); !res.OK ||
+		res.Data.(settings.Settings).Theme != settings.ThemeDefault ||
+		res.Data.(settings.Settings).CodeBlock != settings.CodeBlockCompact {
 		t.Errorf("GetSettings with unknown theme = %+v, want default", res)
 	}
 }
@@ -307,5 +331,205 @@ func TestOpenExternalPropagatesOpenFailure(t *testing.T) {
 	_, err := s.openExternalLink("https://github.com/owner/repo")
 	if !errors.Is(err, sentinel) {
 		t.Errorf("error chain lost the underlying failure: %v", err)
+	}
+}
+
+func TestPlatformInfoDetectsWindowsVersionAndArch(t *testing.T) {
+	res := New(t.TempDir()).PlatformInfo()
+	if !res.OK || res.Op != "" {
+		t.Fatalf("PlatformInfo() = %+v, want ok", res)
+	}
+	info, ok := res.Data.(update.PlatformInfo)
+	if !ok || info.OS == "" || info.Arch != runtime.GOARCH {
+		t.Fatalf("PlatformInfo data = %#v, want OS and arch %s", res.Data, runtime.GOARCH)
+	}
+	if runtime.GOOS == "windows" {
+		if !strings.HasPrefix(info.OS, "Windows") || !strings.Contains(info.Version, ".") {
+			t.Errorf("PlatformInfo data = %+v, want Windows name and version", info)
+		}
+	}
+}
+
+const validUpdateURL = "https://github.com/owner/repo/releases/download/v0.2.0/tangzhi-setup-0.2.0-amd64.exe"
+
+func validUpdateInput() UpdateDownloadInput {
+	return UpdateDownloadInput{
+		URL:      validUpdateURL,
+		FileName: "tangzhi-setup-0.2.0-amd64.exe",
+		Size:     1234,
+	}
+}
+
+func TestDownloadUpdateRejectsDisallowedTargets(t *testing.T) {
+	oldDir, oldDownload := downloadsDir, downloadFile
+	t.Cleanup(func() { downloadsDir, downloadFile = oldDir, oldDownload })
+	downloadsDir = func() (string, error) { return t.TempDir(), nil }
+	calls := 0
+	downloadFile = func(context.Context, update.DownloadRequest) (update.Result, error) {
+		calls++
+		return update.Result{}, nil
+	}
+	s := New(t.TempDir())
+	good := validUpdateInput()
+
+	cases := []UpdateDownloadInput{
+		{URL: "", FileName: good.FileName},
+		{URL: "http://github.com/owner/repo/releases/download/v0.2.0/" + good.FileName, FileName: good.FileName},
+		{URL: "https://gitlab.com/owner/repo/releases/download/v0.2.0/" + good.FileName, FileName: good.FileName},
+		{URL: "https://user@github.com/owner/repo/releases/download/v0.2.0/" + good.FileName, FileName: good.FileName},
+		{URL: "https://github.com:443/owner/repo/releases/download/v0.2.0/" + good.FileName, FileName: good.FileName},
+		{URL: validUpdateURL + "?x=1", FileName: good.FileName},
+		{URL: validUpdateURL + "#frag", FileName: good.FileName},
+		{URL: "https://github.com/owner/repo/releases/tag/v0.2.0", FileName: good.FileName},
+		{URL: "https://github.com/owner/repo/releases/download/v0.2.0/other.exe", FileName: good.FileName},
+		{URL: validUpdateURL, FileName: "../" + good.FileName},
+		{URL: validUpdateURL, FileName: "evil.exe"},
+		{URL: validUpdateURL, FileName: "tangzhi-setup-0.2.0-amd64.exe", Size: -1},
+	}
+	for _, in := range cases {
+		res := s.DownloadUpdate(context.Background(), in)
+		if res.OK || res.Code != 5004 || res.Op != "DownloadUpdate" {
+			t.Errorf("DownloadUpdate(%+v) = %+v, want failure 5004", in, res)
+		}
+	}
+	if calls != 0 {
+		t.Errorf("downloadFile called %d times for rejected targets", calls)
+	}
+}
+
+func TestDownloadUpdateTriesMirrorFirstAndReportsProgress(t *testing.T) {
+	oldDir, oldDownload, oldEmit := downloadsDir, downloadFile, emitUpdateProgress
+	t.Cleanup(func() {
+		downloadsDir, downloadFile, emitUpdateProgress = oldDir, oldDownload, oldEmit
+	})
+	dir := t.TempDir()
+	downloadsDir = func() (string, error) { return dir, nil }
+	var progress []UpdateProgress
+	emitUpdateProgress = func(p UpdateProgress) { progress = append(progress, p) }
+	var got update.DownloadRequest
+	downloadFile = func(_ context.Context, req update.DownloadRequest) (update.Result, error) {
+		got = req
+		if req.OnProgress != nil {
+			req.OnProgress(update.Progress{Received: 3, Total: 10, Source: "mirror"})
+		}
+		return update.Result{Path: filepath.Join(req.Dir, req.FileName), FileName: req.FileName}, nil
+	}
+	s := New(t.TempDir())
+	in := validUpdateInput()
+
+	res := s.DownloadUpdate(context.Background(), in)
+	if !res.OK || res.Op != "" {
+		t.Fatalf("DownloadUpdate() = %+v, want ok", res)
+	}
+	data, ok := res.Data.(update.Result)
+	if !ok || data.FileName != in.FileName || data.Path != filepath.Join(dir, in.FileName) {
+		t.Fatalf("DownloadUpdate data = %#v", res.Data)
+	}
+	if got.DirectURL != in.URL || got.Dir != dir || got.FileName != in.FileName || got.ExpectedSize != in.Size {
+		t.Errorf("DownloadRequest = %+v, want direct %s in %s", got, in.URL, dir)
+	}
+	if !slices.Equal(got.MirrorPrefixes, update.MirrorPrefixes) || len(got.MirrorPrefixes) == 0 {
+		t.Errorf("mirror prefixes = %v, want %v", got.MirrorPrefixes, update.MirrorPrefixes)
+	}
+	wantProgress := []UpdateProgress{{Received: 3, Total: 10, Source: "mirror"}}
+	if !slices.Equal(progress, wantProgress) {
+		t.Errorf("progress = %+v, want %+v", progress, wantProgress)
+	}
+}
+
+func TestDownloadUpdateRejectsConcurrentDownload(t *testing.T) {
+	oldDir, oldDownload := downloadsDir, downloadFile
+	t.Cleanup(func() { downloadsDir, downloadFile = oldDir, oldDownload })
+	downloadsDir = func() (string, error) { return t.TempDir(), nil }
+	started := make(chan struct{})
+	release := make(chan struct{})
+	downloadFile = func(context.Context, update.DownloadRequest) (update.Result, error) {
+		close(started)
+		<-release
+		return update.Result{FileName: "installer.exe"}, nil
+	}
+	s := New(t.TempDir())
+	in := validUpdateInput()
+
+	firstDone := make(chan Result, 1)
+	go func() { firstDone <- s.DownloadUpdate(context.Background(), in) }()
+	select {
+	case <-started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("first download did not start")
+	}
+	second := s.DownloadUpdate(context.Background(), in)
+	if second.OK || second.Code != 5004 {
+		t.Errorf("second DownloadUpdate = %+v, want failure 5004", second)
+	}
+	close(release)
+	select {
+	case first := <-firstDone:
+		if !first.OK {
+			t.Errorf("first DownloadUpdate = %+v, want ok", first)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("first download did not finish")
+	}
+}
+
+func TestDownloadUpdateFailureMapsToCodeAndKeepsInstallerClosed(t *testing.T) {
+	oldDir, oldDownload := downloadsDir, downloadFile
+	t.Cleanup(func() { downloadsDir, downloadFile = oldDir, oldDownload })
+	downloadsDir = func() (string, error) { return t.TempDir(), nil }
+	sentinel := errors.New("network down")
+	downloadFile = func(context.Context, update.DownloadRequest) (update.Result, error) {
+		return update.Result{}, sentinel
+	}
+	s := New(t.TempDir())
+
+	res := s.DownloadUpdate(context.Background(), validUpdateInput())
+	if res.OK || res.Code != 5004 || res.Op != "DownloadUpdate" {
+		t.Fatalf("DownloadUpdate() = %+v, want failure 5004", res)
+	}
+	_, err := s.downloadUpdate(context.Background(), validUpdateInput())
+	if !errors.Is(err, sentinel) {
+		t.Errorf("error chain lost the underlying download failure: %v", err)
+	}
+	open := s.OpenUpdateInstaller()
+	if open.OK || open.Code != 5005 || open.Op != "OpenUpdateInstaller" {
+		t.Errorf("OpenUpdateInstaller() before download = %+v, want failure 5005", open)
+	}
+}
+
+func TestOpenUpdateInstallerOpensOnlyTheLastDownloadedPath(t *testing.T) {
+	oldDir, oldDownload, oldOpen := downloadsDir, downloadFile, openInstaller
+	t.Cleanup(func() {
+		downloadsDir, downloadFile, openInstaller = oldDir, oldDownload, oldOpen
+	})
+	downloadsDir = func() (string, error) { return t.TempDir(), nil }
+	downloaded := filepath.Join(t.TempDir(), "tangzhi-setup-0.2.0-amd64.exe")
+	downloadFile = func(context.Context, update.DownloadRequest) (update.Result, error) {
+		return update.Result{Path: downloaded, FileName: filepath.Base(downloaded)}, nil
+	}
+	var opened []string
+	openInstaller = func(path string) error {
+		opened = append(opened, path)
+		return nil
+	}
+	s := New(t.TempDir())
+
+	if res := s.OpenUpdateInstaller(); res.OK || res.Code != 5005 {
+		t.Fatalf("OpenUpdateInstaller() before download = %+v, want failure 5005", res)
+	}
+	if res := s.DownloadUpdate(context.Background(), validUpdateInput()); !res.OK {
+		t.Fatalf("setup DownloadUpdate() = %+v", res)
+	}
+	if res := s.OpenUpdateInstaller(); !res.OK || res.Op != "" {
+		t.Fatalf("OpenUpdateInstaller() = %+v, want ok", res)
+	}
+	if !slices.Equal(opened, []string{downloaded}) {
+		t.Errorf("openInstaller calls = %v, want [%s]", opened, downloaded)
+	}
+
+	openInstaller = func(string) error { return errors.New("no shell") }
+	res := s.OpenUpdateInstaller()
+	if res.OK || res.Code != 5005 || res.Op != "OpenUpdateInstaller" {
+		t.Errorf("OpenUpdateInstaller() failure = %+v, want failure 5005", res)
 	}
 }

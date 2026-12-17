@@ -121,3 +121,16 @@ func Sweep(dirs ...string) {
 		})
 	}
 }
+
+// SweepFlat 只清 dir 这一层的临时文件，不递归用户目录。
+func SweepFlat(dir string) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, ent := range entries {
+		if !ent.IsDir() && tmpName.MatchString(ent.Name()) {
+			os.Remove(filepath.Join(dir, ent.Name()))
+		}
+	}
+}

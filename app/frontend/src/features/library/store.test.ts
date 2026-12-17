@@ -66,15 +66,15 @@ test("标题为空时给一个替代标题，行不塌", () => {
   assert.equal(rows[0]?.title, "没有标题");
 });
 
-test("搜索文本含标题、全部标签和正文，统一小写", () => {
+test("搜索字段分开保存标题、标签和正文，统一小写", () => {
   const rows = buildRows(
     [note({ path: "初雪.md", title: "初雪", tags: ["日记", "家", "冬天"], body: "窗外落雪 FIRST Snow" })],
     NOW,
   );
 
-  assert.match(rows[0]?.searchText ?? "", /初雪/);
-  assert.match(rows[0]?.searchText ?? "", /日记 家 冬天/);
-  assert.match(rows[0]?.searchText ?? "", /窗外落雪 first snow/);
+  assert.match(rows[0]?.searchTitle ?? "", /初雪/);
+  assert.match(rows[0]?.searchTags ?? "", /日记 家 冬天/);
+  assert.match(rows[0]?.searchBody ?? "", /窗外落雪 first snow/);
   assert.deepEqual(rows[0]?.tags, ["日记", "家", "冬天"]);
 });
 
@@ -121,4 +121,76 @@ test("空库是 ready 加空行，不是失败", async () => {
   await store.load();
 
   assert.deepEqual(store.get(), { status: "ready", rows: [] });
+});
+
+function pathsOf(store: ReturnType<typeof createLibraryStore>): string[] {
+  const view = store.get();
+  return view.status === "ready" ? view.rows.map((row) => row.path) : [];
+}
+
+test("保存更新的时间变化不自动改目录顺序，refreshOrder 才按最近更新重排", async () => {
+  const first = note({
+    id: "a",
+    path: "a.md",
+    updated: new Date(2026, 11, 10, 9, 0, 0).toISOString(),
+  });
+  const second = note({
+    id: "b",
+    path: "b.md",
+    updated: new Date(2026, 11, 9, 9, 0, 0).toISOString(),
+  });
+  const cache = createCache(async () => ({ ok: true, data: [first, second] }));
+  const store = createLibraryStore(cache, () => NOW);
+  await store.load();
+  assert.deepEqual(pathsOf(store), ["a.md", "b.md"]);
+
+  cache.replace({ ...second, body: "刚保存", updated: new Date(2026, 11, 12, 9, 0, 0).toISOString() });
+  assert.deepEqual(pathsOf(store), ["a.md", "b.md"]);
+
+  store.refreshOrder();
+  assert.deepEqual(pathsOf(store), ["b.md", "a.md"]);
+});
+
+test("新建/复制的新行立即可见并放最前，删除移除，改名保留原位置", async () => {
+  const first = note({
+    id: "a",
+    path: "a.md",
+    updated: new Date(2026, 11, 10, 9, 0, 0).toISOString(),
+  });
+  const second = note({
+    id: "b",
+    path: "b.md",
+    updated: new Date(2026, 11, 9, 9, 0, 0).toISOString(),
+  });
+  const cache = createCache(async () => ({ ok: true, data: [first, second] }));
+  const store = createLibraryStore(cache, () => NOW);
+  await store.load();
+  assert.deepEqual(pathsOf(store), ["a.md", "b.md"]);
+
+  const copied = note({
+    id: "c",
+    path: "c.md",
+    updated: new Date(2026, 11, 8, 9, 0, 0).toISOString(),
+  });
+  cache.add(copied);
+  assert.deepEqual(pathsOf(store), ["c.md", "a.md", "b.md"]);
+
+  cache.removeById("b");
+  assert.deepEqual(pathsOf(store), ["c.md", "a.md"]);
+
+  cache.replace({ ...first, path: "a renamed.md", title: "a renamed" });
+  assert.deepEqual(pathsOf(store), ["c.md", "a renamed.md"]);
+});
+
+test("refreshOrder 时间相同时保留当前相对顺序", async () => {
+  const sameTime = new Date(2026, 11, 10, 9, 0, 0).toISOString();
+  const first = note({ id: "a", path: "a.md", updated: sameTime });
+  const second = note({ id: "b", path: "b.md", updated: sameTime });
+  const cache = createCache(async () => ({ ok: true, data: [first, second] }));
+  const store = createLibraryStore(cache, () => NOW);
+  await store.load();
+  assert.deepEqual(pathsOf(store), ["a.md", "b.md"]);
+
+  store.refreshOrder();
+  assert.deepEqual(pathsOf(store), ["a.md", "b.md"]);
 });

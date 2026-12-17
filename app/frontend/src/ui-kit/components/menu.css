@@ -8,6 +8,10 @@
   box-shadow: var(--shadow-lift);
 }
 
+.menu[data-state="closed"] {
+  pointer-events: none;
+}
+
 .menu:focus {
   outline: none;
 }
@@ -24,6 +28,7 @@
   outline: none;
   cursor: pointer;
   user-select: none;
+  transition: var(--motion-transition-control);
 }
 
 .menu__item[data-highlighted],

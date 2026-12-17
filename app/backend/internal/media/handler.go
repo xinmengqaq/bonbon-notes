@@ -7,9 +7,11 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+
+	"tangzhi/internal/library"
 )
 
-// Handler 只把库根下 covers/ 与 media/ 里的文件发给页面。
+// Handler 只把新布局 .bonbon-notes/covers|media/ 与旧布局 covers|media/ 里的文件发给页面。
 // root 每次请求现取：换库之后旧请求不能读到旧根。
 func Handler(root func() string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -47,16 +49,19 @@ func Handler(root func() string) http.Handler {
 	})
 }
 
-// mediaRel 把 URL 路径收成库内相对路径；只认第一段是 covers 或 media 的文件。
+// mediaRel 把 URL 路径收成库内相对路径；只认新旧封面/插图目录下的文件。
 func mediaRel(urlPath string) (string, bool) {
 	p := strings.ReplaceAll(urlPath, `\`, "/")
 	p = path.Clean("/" + p)
 	p = strings.TrimPrefix(p, "/")
-	first, rest, _ := strings.Cut(p, "/")
-	if (first != "covers" && first != "media") || rest == "" {
-		return "", false
+	allowed := false
+	for _, dir := range []string{library.CoversDir, library.MediaDir, library.LegacyCoversDir, library.LegacyMediaDir} {
+		if rest, ok := strings.CutPrefix(p, dir+"/"); ok && rest != "" {
+			allowed = true
+			break
+		}
 	}
-	if !filepath.IsLocal(filepath.FromSlash(p)) {
+	if !allowed || !filepath.IsLocal(filepath.FromSlash(p)) {
 		return "", false
 	}
 	return p, true

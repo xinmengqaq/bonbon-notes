@@ -46,6 +46,11 @@ type Service struct {
 	// settingsMu 只保护用户级设置文件的读写，不参与 saveMu 的保存/换根/轮询排序。
 	settingsMu sync.Mutex
 
+	// updateMu 保护最近一次下载成功的安装包路径与同一时间只下载一个的约束；不参与库读写。
+	updateMu          sync.Mutex
+	updateDownloading bool
+	lastUpdatePath    string
+
 	// saveMu 让保存排队（单用户、一次只有一篇在存）；同一篇的两次保存不会交叉，
 	// 后一次会读到前一次刚写的 mtime，被外部改动检查拦下。
 	// 外部改动轮询也拿这把锁：扫描与写操作不交叉，自己的写才能按 mtime+size 可靠忽略。
@@ -192,12 +197,12 @@ func (s *Service) List() Result {
 	return wrap("List", func() (any, error) { return s.list() })
 }
 
-// GetSettings 读用户级设置，缺失或损坏时返回默认主题。
+// GetSettings 读用户级设置，缺失或损坏时返回默认值。
 func (s *Service) GetSettings() Result {
 	return wrap("GetSettings", func() (any, error) { return s.getSettings() })
 }
 
-// UpdateSettings 校验主题并写入用户级设置文件，返回更新后的设置。
+// UpdateSettings 校验主题与代码块偏好并写入用户级设置文件，返回更新后的设置。
 func (s *Service) UpdateSettings(in SettingsInput) Result {
 	return wrap("UpdateSettings", func() (any, error) { return s.updateSettings(in) })
 }
@@ -240,4 +245,19 @@ func (s *Service) OpenNoteMenu(ctx context.Context, in NoteMenuInput) Result {
 // OpenExternal 只用系统浏览器打开 https://github.com/ 下的链接。
 func (s *Service) OpenExternal(url string) Result {
 	return wrap("OpenExternal", func() (any, error) { return s.openExternalLink(url) })
+}
+
+// PlatformInfo 检测当前 Windows 版本与架构，用来在关于页显示并匹配安装包。
+func (s *Service) PlatformInfo() Result {
+	return wrap("PlatformInfo", func() (any, error) { return s.platformInfo() })
+}
+
+// DownloadUpdate 先试镜像、再回退直链下载安装包，过程中通过 update:progress 事件报告进度。
+func (s *Service) DownloadUpdate(ctx context.Context, in UpdateDownloadInput) Result {
+	return wrap("DownloadUpdate", func() (any, error) { return s.downloadUpdate(ctx, in) })
+}
+
+// OpenUpdateInstaller 打开最近一次下载成功的安装包；不接收前端传路径，避免打开任意文件。
+func (s *Service) OpenUpdateInstaller() Result {
+	return wrap("OpenUpdateInstaller", func() (any, error) { return s.openUpdateInstaller() })
 }
