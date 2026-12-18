@@ -34,42 +34,42 @@ func TestOwnWritesDoNotEmitWatchEvents(t *testing.T) {
 	events := captureWatch(s)
 	n := findNote(t, listed(t, s), "notes/三月.md")
 
-	if res := s.SaveBody(SaveInput{ID: n.ID, Body: "\n第一版\n", BaseMTime: n.MTime}); !res.OK {
-		t.Fatalf("SaveBody() = %+v", res)
+	first := s.SaveBody(saveOf(s, n, "\n第一版\n"))
+	if !first.OK {
+		t.Fatalf("SaveBody() = %+v", first)
 	}
+	n = first.Data.(note.Note)
 	s.pollWatch()
 
 	tags := []string{"新标签"}
-	mustUpdateMeta(t, s, MetaInput{ID: n.ID, Tags: &tags})
+	n = mustUpdateMeta(t, s, MetaInput{ID: n.ID, Path: n.Path, BaseMTime: n.MTime, Gen: genOf(s), Tags: &tags})
 	s.pollWatch()
 
 	title := "四月"
-	mustUpdateMeta(t, s, MetaInput{ID: n.ID, Title: &title})
+	n = mustUpdateMeta(t, s, MetaInput{ID: n.ID, Path: n.Path, BaseMTime: n.MTime, Gen: genOf(s), Title: &title})
 	s.pollWatch()
 
-	mustUpdateMeta(t, s, MetaInput{ID: n.ID, Cover: &CoverInput{Data: b64(coverPNG(t, 4, 4, true))}})
+	n = mustUpdateMeta(t, s, MetaInput{ID: n.ID, Path: n.Path, BaseMTime: n.MTime, Gen: genOf(s), Cover: &CoverInput{Data: b64(coverPNG(t, 4, 4, true))}})
 	s.pollWatch()
 
 	createdTitle := "新篇"
 	mustCreate(t, s, MetaInput{Title: &createdTitle})
 	s.pollWatch()
 
-	dup := mustDuplicate(t, s, n.ID)
-	if res := s.SaveImage(ImageInput{ID: n.ID, Data: b64(coverPNG(t, 4, 4, true))}); !res.OK {
+	dup := mustDuplicate(t, s, n)
+	if res := s.SaveImage(imageOf(s, n, b64(coverPNG(t, 4, 4, true)))); !res.OK {
 		t.Fatalf("SaveImage() = %+v", res)
 	}
 	s.pollWatch()
 
-	stubTrash(t, func(p string) (string, error) {
-		return `C:\$Recycle.Bin\` + filepath.Base(p), os.Remove(p)
-	})
-	if res := s.Delete(dup.ID); !res.OK {
+	stubTrash(t, moveTrash(t))
+	if res := s.Delete(refOf(s, dup)); !res.OK {
 		t.Fatalf("Delete() = %+v", res)
 	}
 	s.pollWatch()
 
 	// 再存一次改名后的正文，确认保存成功返回的 mtime 仍是下一次保存的令牌。
-	if res := s.SaveBody(SaveInput{ID: n.ID, Body: "\n第二版\n", BaseMTime: mustFindMTime(t, s, n.ID)}); !res.OK {
+	if res := s.SaveBody(saveOf(s, n, "\n第二版\n")); !res.OK {
 		t.Fatalf("SaveBody() after rename = %+v", res)
 	}
 	s.pollWatch()
@@ -114,7 +114,7 @@ func TestExternalBodyChangeEmitsUpdatedOnce(t *testing.T) {
 	if len(*events) != 1 {
 		t.Fatalf("the same change was reported again: %+v", *events)
 	}
-	res := s.SaveBody(SaveInput{ID: old.ID, Body: "\n旧草稿\n", BaseMTime: old.MTime})
+	res := s.SaveBody(SaveInput{ID: old.ID, Path: old.Path, Body: "\n旧草稿\n", BaseMTime: old.MTime, Gen: genOf(s)})
 	if res.OK || res.Code != 2004 {
 		t.Fatalf("SaveBody() with stale mtime = %+v, want 2004", res)
 	}
@@ -174,7 +174,7 @@ func TestExternalAddIsAddedToTheIndex(t *testing.T) {
 		t.Fatalf("events = %+v, want one added", *events)
 	}
 	added := (*events)[0].Note
-	if res := s.SaveBody(SaveInput{ID: added.ID, Body: "\n存进新篇\n", BaseMTime: added.MTime}); !res.OK {
+	if res := s.SaveBody(saveOf(s, *added, "\n存进新篇\n")); !res.OK {
 		t.Errorf("SaveBody() on an externally added note = %+v", res)
 	}
 }
@@ -198,7 +198,7 @@ func TestExternalDeleteIsRemovedFromTheIndex(t *testing.T) {
 	if ev.Kind != "removed" || ev.ID != n.ID || ev.Path != "notes/三月.md" || ev.Note != nil {
 		t.Fatalf("event = %+v", ev)
 	}
-	if res := s.SaveBody(SaveInput{ID: n.ID, Body: "\n不该写回\n", BaseMTime: n.MTime}); res.OK || res.Code != 1001 {
+	if res := s.SaveBody(SaveInput{ID: n.ID, Path: n.Path, Body: "\n不该写回\n", BaseMTime: n.MTime, Gen: genOf(s)}); res.OK || res.Code != 1001 {
 		t.Fatalf("SaveBody() on an externally deleted note = %+v, want 1001", res)
 	}
 	if _, err := os.Stat(filepath.Join(root, "notes", "三月.md")); !os.IsNotExist(err) {
@@ -225,13 +225,17 @@ func TestExternalRenameSameIDIsOneUpdatedEvent(t *testing.T) {
 		t.Fatalf("events = %+v, want one update for the rename", *events)
 	}
 	ev := (*events)[0]
-	if ev.Kind != "updated" || ev.Note == nil || ev.Note.ID != "7f3a2c" || ev.Note.Path != "notes/四月.md" {
-		t.Fatalf("event = %+v", ev)
+	if ev.Kind != "updated" || ev.Gen != genOf(s) || ev.Note == nil || ev.Note.ID != "7f3a2c" ||
+		ev.Note.Path != "notes/四月.md" || ev.Path != "notes/四月.md" || ev.PreviousPath != "notes/三月.md" {
+		t.Fatalf("event = %+v, want updated with previousPath notes/三月.md", ev)
 	}
 	if _, seen := snapshotServiceIndex(s); len(seen) != 1 || seen["notes/四月.md"].ID != "7f3a2c" {
 		t.Errorf("seen after same-id rename = %v, want only the new path", seen)
 	}
-	if res := s.SaveBody(SaveInput{ID: ev.Note.ID, Body: "\n改名后保存\n", BaseMTime: ev.Note.MTime}); !res.OK {
+	if res := s.SaveBody(SaveInput{ID: ev.Note.ID, Path: "notes/三月.md", Body: "x", BaseMTime: ev.Note.MTime, Gen: genOf(s)}); res.OK || res.Code != 1001 {
+		t.Errorf("SaveBody(old path after rename) = %+v, want 1001", res)
+	}
+	if res := s.SaveBody(saveOf(s, *ev.Note, "\n改名后保存\n")); !res.OK {
 		t.Errorf("SaveBody() after external rename = %+v", res)
 	}
 	if got := findNote(t, listed(t, s), "notes/四月.md"); got.ID != "7f3a2c" {
@@ -282,7 +286,7 @@ func TestOwnNewNoteLifecycleHandlesImmediateExternalChanges(t *testing.T) {
 				var n note.Note
 				if op == "duplicate" {
 					src := findNote(t, listed(t, s), "notes/源.md")
-					n = mustDuplicate(t, s, src.ID)
+					n = mustDuplicate(t, s, src)
 				} else {
 					title := "新篇"
 					n = mustCreate(t, s, MetaInput{Title: &title})
@@ -312,7 +316,7 @@ func TestOwnNewNoteLifecycleHandlesImmediateExternalChanges(t *testing.T) {
 					if op == "duplicate" && (len(seen) != 1 || seen["notes/源.md"].ID != "src") {
 						t.Errorf("after immediate external delete of duplicate: seen=%v, want only source", seen)
 					}
-					if res := s.SaveBody(SaveInput{ID: n.ID, Body: "x", BaseMTime: n.MTime}); res.OK || res.Code != 1001 {
+					if res := s.SaveBody(saveOf(s, n, "x")); res.OK || res.Code != 1001 {
 						t.Errorf("SaveBody() after immediate delete = %+v, want 1001", res)
 					}
 				case "rename":
@@ -337,7 +341,7 @@ func TestOwnNewNoteLifecycleHandlesImmediateExternalChanges(t *testing.T) {
 					if op == "duplicate" && (len(seen) != 2 || seen["notes/源.md"].ID != "src") {
 						t.Errorf("seen after immediate rename of duplicate = %v, want source plus new path", seen)
 					}
-					if res := s.SaveBody(SaveInput{ID: n.ID, Body: "\n改名后保存\n", BaseMTime: (*events)[0].Note.MTime}); !res.OK {
+					if res := s.SaveBody(saveOf(s, *(*events)[0].Note, "\n改名后保存\n")); !res.OK {
 						t.Errorf("SaveBody() after immediate rename = %+v", res)
 					}
 				case "overwrite":
@@ -352,7 +356,7 @@ func TestOwnNewNoteLifecycleHandlesImmediateExternalChanges(t *testing.T) {
 					if !slices.Equal(paths[n.ID], []string{n.Path}) || !strings.Contains(seen[n.Path].Body, "外部紧接着覆盖") {
 						t.Errorf("after immediate overwrite: paths=%v seen=%v", paths, seen)
 					}
-					if res := s.SaveBody(SaveInput{ID: n.ID, Body: "x", BaseMTime: n.MTime}); res.OK || res.Code != 2004 {
+					if res := s.SaveBody(SaveInput{ID: n.ID, Path: n.Path, Body: "x", BaseMTime: n.MTime, Gen: genOf(s)}); res.OK || res.Code != 2004 {
 						t.Errorf("SaveBody() with stale mtime after overwrite = %+v, want 2004", res)
 					}
 				}

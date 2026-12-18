@@ -116,21 +116,27 @@
   bottom: calc(100% + 31px);
 }
 
+.paper .block-editor__document {
+  font-family: var(--note-font, inherit);
+}
+
 .paper .block-editor__paragraph {
-  font-family: var(--font-serif);
+  font-family: var(--note-font, var(--font-serif));
   font-size: 15px;
   line-height: 1.98;
   letter-spacing: 0.012em;
 }
 
 .paper .block-editor__heading {
-  font-family: var(--font-serif);
+  font-family: var(--note-font, var(--font-serif));
 }
 
-/* 代码块与正文行内代码用随包的 JetBrains Mono；中文缺字按系统回退。 */
+/* 代码块与行内代码共用代码字体，默认随包的 JetBrains Mono；中文缺字按系统回退。 */
 .paper .block-editor__code-input,
+.paper .block-editor__code-highlight,
+.paper .block-editor__code-textarea,
 .paper .block-editor__document code {
-  font-family: var(--font-mono);
+  font-family: var(--note-code-font, var(--font-mono));
 }
 
 /*
@@ -183,9 +189,9 @@
 .editor__words {
   display: inline-flex;
   align-items: baseline;
-  gap: 2px;
+  gap: 3px;
   color: var(--text-muted);
-  font-size: 10px;
+  font-size: 11px;
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.02em;
 }
@@ -193,11 +199,22 @@
 .editor__words-count {
   display: inline-block;
   font-variant-numeric: tabular-nums;
-  transform-origin: 50% 80%;
+  position: relative;
+  font-weight: 550;
 }
 
 .editor__words i {
-  color: var(--text-faint);
-  font-size: 8px;
+  color: var(--text-muted);
+  font-size: 10px;
   font-style: normal;
+}
+
+.editor__words-stroke {
+  position: absolute;
+  inset: auto 0 -2px;
+  height: 2px;
+  border-radius: var(--radius-full);
+  background: var(--brand);
+  opacity: 0;
+  pointer-events: none;
 }

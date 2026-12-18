@@ -50,7 +50,7 @@ func TestListRegistersUnreadablePathAndRetriesWithoutRestart(t *testing.T) {
 	if len(*events) != 1 {
 		t.Fatalf("the recovered note was broadcast again: %+v", *events)
 	}
-	if res := s.SaveBody(SaveInput{ID: "slow", Body: "\n存回去\n", BaseMTime: (*events)[0].Note.MTime}); !res.OK {
+	if res := s.SaveBody(saveOf(s, *(*events)[0].Note, "\n存回去\n")); !res.OK {
 		t.Errorf("SaveBody() after retry = %+v, want ok", res)
 	}
 }
@@ -87,7 +87,7 @@ func TestListRetrySurvivesStatFailureAndRecoversOnce(t *testing.T) {
 	if len(*events) != 1 {
 		t.Fatalf("recovered retry broadcast again: %+v", *events)
 	}
-	if res := s.SaveBody(SaveInput{ID: "slow", Body: "\n存回去\n", BaseMTime: (*events)[0].Note.MTime}); !res.OK {
+	if res := s.SaveBody(saveOf(s, *(*events)[0].Note, "\n存回去\n")); !res.OK {
 		t.Errorf("SaveBody() after recovered retry = %+v", res)
 	}
 }
@@ -228,7 +228,7 @@ func TestRenameTargetReadFailureDoesNotRemoveSource(t *testing.T) {
 	if paths := pathsSnapshot(s); !slices.Equal(paths["a"], []string{"notes/乙.md"}) {
 		t.Errorf("index after rename = %v, want notes/乙.md only", paths)
 	}
-	if res := s.SaveBody(SaveInput{ID: "a", Body: "\n改名后存\n", BaseMTime: (*events)[0].Note.MTime}); !res.OK {
+	if res := s.SaveBody(saveOf(s, *(*events)[0].Note, "\n改名后存\n")); !res.OK {
 		t.Errorf("SaveBody() after retried rename = %+v", res)
 	}
 	s.pollWatch()
@@ -266,7 +266,7 @@ func TestDeletedRetryPathBecomesRemoved(t *testing.T) {
 	if paths := pathsSnapshot(s); len(paths) != 0 {
 		t.Errorf("index still has deleted note: %v", paths)
 	}
-	if res := s.SaveBody(SaveInput{ID: "a", Body: "x", BaseMTime: 1}); res.OK || res.Code != 1001 {
+	if res := s.SaveBody(SaveInput{ID: "a", Path: "notes/甲.md", Body: "x", BaseMTime: 1, Gen: genOf(s)}); res.OK || res.Code != 1001 {
 		t.Errorf("SaveBody() after retry delete = %+v, want 1001", res)
 	}
 }
@@ -323,18 +323,23 @@ func TestExternalIdentityChangeAtSamePathInvalidatesOldID(t *testing.T) {
 	if len(seen) != 1 || seen["notes/a.md"].ID != "B" {
 		t.Errorf("seen = %v, want only B at a.md", seen)
 	}
-	if res := s.SaveBody(SaveInput{ID: "A", Body: "\n旧请求不该写\n", BaseMTime: old.MTime}); res.OK || res.Code != 1001 {
+	if res := s.SaveBody(SaveInput{ID: "A", Path: old.Path, Body: "\n旧请求不该写\n", BaseMTime: old.MTime, Gen: genOf(s)}); res.OK || res.Code != 1001 {
 		t.Errorf("SaveBody(old id) = %+v, want 1001", res)
 	}
 	if got := readFile(t, filepath.Join(root, "notes", "a.md")); !strings.Contains(got, "新身份") {
 		t.Errorf("external B file was changed: %q", got)
 	}
 	bNote := (*events)[1].Note
-	if res := s.SaveBody(SaveInput{ID: "B", Body: "\nB 保存\n", BaseMTime: bNote.MTime}); !res.OK {
-		t.Errorf("SaveBody(B) = %+v, want ok", res)
+	if bNote.Path != "notes/a.md" || (*events)[1].Path != "notes/a.md" || (*events)[1].Gen != genOf(s) {
+		t.Errorf("added event = %+v, want path and gen", (*events)[1])
+	}
+	saveRes := s.SaveBody(saveOf(s, *bNote, "\nB 保存\n"))
+	if !saveRes.OK {
+		t.Fatalf("SaveBody(B) = %+v, want ok", saveRes)
 	}
 	tags := []string{"更新后"}
-	updated := mustUpdateMeta(t, s, MetaInput{ID: "B", Tags: &tags})
+	bCurrent := saveRes.Data.(note.Note)
+	updated := mustUpdateMeta(t, s, MetaInput{ID: "B", Path: bCurrent.Path, BaseMTime: bCurrent.MTime, Gen: genOf(s), Tags: &tags})
 	if updated.ID != "B" || updated.Path != "notes/a.md" || !slices.Equal(updated.Tags, tags) {
 		t.Fatalf("UpdateMeta(B) = %+v, want tags updated at a.md", updated)
 	}
@@ -342,10 +347,8 @@ func TestExternalIdentityChangeAtSamePathInvalidatesOldID(t *testing.T) {
 	if !slices.Equal(paths["B"], []string{"notes/a.md"}) || !slices.Equal(seen["notes/a.md"].Tags, tags) {
 		t.Errorf("after UpdateMeta: paths=%v seen=%v", paths, seen)
 	}
-	stubTrash(t, func(p string) (string, error) {
-		return `C:\$Recycle.Bin\` + filepath.Base(p), os.Remove(p)
-	})
-	if res := s.Delete("B"); !res.OK {
+	stubTrash(t, moveTrash(t))
+	if res := s.Delete(refOf(s, updated)); !res.OK {
 		t.Fatalf("Delete(B) = %+v, want ok", res)
 	}
 	paths, seen = snapshotServiceIndex(s)
@@ -372,8 +375,8 @@ func TestExternalSwapIDsKeepsBothNotesResolvable(t *testing.T) {
 		t.Fatalf("events = %+v, want two updated events", *events)
 	}
 	for _, ev := range *events {
-		if ev.Kind != "updated" || ev.Note == nil {
-			t.Errorf("event = %+v, want updated", ev)
+		if ev.Kind != "updated" || ev.Note == nil || ev.Path != ev.Note.Path || ev.PreviousPath != "" || ev.Gen != genOf(s) {
+			t.Errorf("event = %+v, want updated at its final path without previousPath", ev)
 		}
 	}
 	paths, seen := snapshotServiceIndex(s)
@@ -387,17 +390,27 @@ func TestExternalSwapIDsKeepsBothNotesResolvable(t *testing.T) {
 	for _, ev := range *events {
 		byID[ev.Note.ID] = ev.Note
 	}
+	saved := map[string]note.Note{}
 	for _, id := range []string{"A", "B"} {
 		n := byID[id]
 		if n == nil {
 			t.Fatalf("missing updated event for %s", id)
 		}
-		if res := s.SaveBody(SaveInput{ID: id, Body: "\n" + id + " 保存\n", BaseMTime: n.MTime}); !res.OK {
+		res := s.SaveBody(saveOf(s, *n, "\n"+id+" 保存\n"))
+		if !res.OK {
 			t.Errorf("SaveBody(%s) = %+v, want ok", id, res)
+			continue
 		}
+		saved[id] = res.Data.(note.Note)
+	}
+	// 旧路径不再属于原 id：拿旧证据保存必须拒绝。
+	oldTarget := SaveInput{ID: "A", Path: "notes/a.md", Body: "x", BaseMTime: saved["B"].MTime, Gen: genOf(s)}
+	if res := s.SaveBody(oldTarget); res.OK || res.Code != 1001 {
+		t.Errorf("SaveBody(old swapped target) = %+v, want 1001", res)
 	}
 	tags := []string{"交换后"}
-	updated := mustUpdateMeta(t, s, MetaInput{ID: "A", Tags: &tags})
+	aNow := saved["A"]
+	updated := mustUpdateMeta(t, s, MetaInput{ID: "A", Path: aNow.Path, BaseMTime: aNow.MTime, Gen: genOf(s), Tags: &tags})
 	if updated.Path != "notes/b.md" || !slices.Equal(updated.Tags, tags) {
 		t.Fatalf("UpdateMeta(A) = %+v, want tags on b.md", updated)
 	}
@@ -412,9 +425,17 @@ func TestDuplicateSharedIDThenOneChangesToNewID(t *testing.T) {
 	writeNote(t, root, "notes/a.md", "---\nid: A\n---\nA 第一份\n")
 	writeNote(t, root, "notes/b.md", "---\nid: A\n---\nA 第二份\n")
 	s := startWith(t, root)
-	listed(t, s)
-	if res := s.SaveBody(SaveInput{ID: "A", Body: "x", BaseMTime: 1}); res.OK || res.Code != 2006 {
-		t.Fatalf("duplicate-id SaveBody = %+v, want 2006", res)
+	list := listed(t, s)
+	a := findNote(t, list, "notes/a.md")
+	bBefore := readFile(t, filepath.Join(root, "notes/b.md"))
+	if res := s.SaveBody(SaveInput{ID: "A", Path: "missing.md", Body: "x", BaseMTime: a.MTime, Gen: genOf(s)}); res.OK || res.Code != 1001 {
+		t.Fatalf("SaveBody(A) with a path not in the index = %+v, want 1001", res)
+	}
+	if res := s.SaveBody(saveOf(s, a, "x")); !res.OK {
+		t.Fatalf("SaveBody(A) with its explicit path = %+v, want ok", res)
+	}
+	if readFile(t, filepath.Join(root, "notes/b.md")) != bBefore {
+		t.Error("SaveBody(A) changed the other duplicate file")
 	}
 	events := captureWatch(s)
 	writeNote(t, root, "notes/b.md", "---\nid: B\n---\nB 独立了\n")
@@ -426,34 +447,42 @@ func TestDuplicateSharedIDThenOneChangesToNewID(t *testing.T) {
 	if len(seen) != 2 || seen["notes/a.md"].ID != "A" || seen["notes/b.md"].ID != "B" {
 		t.Fatalf("seen after resolving duplicate = %v", seen)
 	}
+	if len(*events) != 2 {
+		t.Fatalf("events = %+v, want removed A and added B at b.md", *events)
+	}
+	if (*events)[0].Kind != "removed" || (*events)[0].ID != "A" || (*events)[0].Path != "notes/b.md" {
+		t.Errorf("first event = %+v, want removed A at b.md", (*events)[0])
+	}
 	var bEvent *note.Note
 	for _, ev := range *events {
-		if ev.Note != nil && ev.Note.ID == "B" {
+		if ev.Kind == "added" && ev.Note != nil && ev.Note.ID == "B" && ev.Path == "notes/b.md" {
 			bEvent = ev.Note
 		}
 	}
 	if bEvent == nil {
-		t.Fatalf("events = %+v, want B added", *events)
+		t.Fatalf("events = %+v, want B added at b.md", *events)
 	}
-	a := findNote(t, listed(t, s), "notes/a.md")
-	if res := s.SaveBody(SaveInput{ID: "A", Body: "\nA 可写了\n", BaseMTime: a.MTime}); !res.OK {
-		t.Errorf("SaveBody(A) after resolving duplicate = %+v", res)
+	aNow := findNote(t, listed(t, s), "notes/a.md")
+	resA := s.SaveBody(saveOf(s, aNow, "\nA 可写了\n"))
+	if !resA.OK {
+		t.Errorf("SaveBody(A) after resolving duplicate = %+v", resA)
 	}
-	if res := s.SaveBody(SaveInput{ID: "B", Body: "\nB 可写了\n", BaseMTime: bEvent.MTime}); !res.OK {
-		t.Errorf("SaveBody(B) = %+v", res)
+	resB := s.SaveBody(saveOf(s, *bEvent, "\nB 可写了\n"))
+	if !resB.OK {
+		t.Errorf("SaveBody(B) = %+v", resB)
 	}
+	bCurrent := resB.Data.(note.Note)
 	tags := []string{"独立"}
-	if got := mustUpdateMeta(t, s, MetaInput{ID: "B", Tags: &tags}); got.Path != "notes/b.md" || !slices.Equal(got.Tags, tags) {
+	got := mustUpdateMeta(t, s, MetaInput{ID: "B", Path: bCurrent.Path, BaseMTime: bCurrent.MTime, Gen: genOf(s), Tags: &tags})
+	if got.Path != "notes/b.md" || !slices.Equal(got.Tags, tags) {
 		t.Errorf("UpdateMeta(B) = %+v", got)
 	}
 	paths, seen = snapshotServiceIndex(s)
 	if !slices.Equal(paths["B"], []string{"notes/b.md"}) || !slices.Equal(seen["notes/b.md"].Tags, tags) {
 		t.Errorf("after UpdateMeta(B): paths=%v seen=%v", paths, seen)
 	}
-	stubTrash(t, func(p string) (string, error) {
-		return `C:\$Recycle.Bin\` + filepath.Base(p), os.Remove(p)
-	})
-	if res := s.Delete("B"); !res.OK {
+	stubTrash(t, moveTrash(t))
+	if res := s.Delete(refOf(s, got)); !res.OK {
 		t.Fatalf("Delete(B) = %+v, want ok", res)
 	}
 	paths, seen = snapshotServiceIndex(s)
@@ -485,7 +514,7 @@ func TestIdentityChangeThenDeleteLeavesNoResidue(t *testing.T) {
 		t.Errorf("after delete: paths=%v seen=%v, want empty", paths, seen)
 	}
 	for _, id := range []string{"A", "B"} {
-		if res := s.SaveBody(SaveInput{ID: id, Body: "x", BaseMTime: 1}); res.OK || res.Code != 1001 {
+		if res := s.SaveBody(SaveInput{ID: id, Path: "notes/a.md", Body: "x", BaseMTime: 1, Gen: genOf(s)}); res.OK || res.Code != 1001 {
 			t.Errorf("SaveBody(%s) after delete = %+v, want 1001", id, res)
 		}
 	}
@@ -515,8 +544,12 @@ func TestDuplicateIDExternalCopyIsAddedPerPath(t *testing.T) {
 	if len(seen) != 2 || seen["notes/a.md"].ID != "A" || seen["notes/b.md"].ID != "A" {
 		t.Errorf("seen = %v, want both paths under A", seen)
 	}
-	if res := s.SaveBody(SaveInput{ID: "A", Body: "x", BaseMTime: 1}); res.OK || res.Code != 2006 {
-		t.Errorf("SaveBody(A) with duplicate paths = %+v, want 2006", res)
+	a := findNote(t, listed(t, s), "notes/a.md")
+	if res := s.SaveBody(saveOf(s, a, "x")); !res.OK {
+		t.Errorf("SaveBody(A) with its explicit path = %+v, want ok", res)
+	}
+	if res := s.SaveBody(SaveInput{ID: "A", Path: "missing.md", Body: "x", BaseMTime: a.MTime, Gen: genOf(s)}); res.OK || res.Code != 1001 {
+		t.Errorf("SaveBody(A) with a path not indexed = %+v, want 1001", res)
 	}
 	s.pollWatch()
 	if len(*events) != 1 {
@@ -552,7 +585,7 @@ func TestDuplicateIDPartialRemovalKeepsUpdatesAndAddsCopies(t *testing.T) {
 			writeNote(t, root, "notes/d.md", header+"新副本\n")
 			s.pollWatch()
 
-			want := map[string]string{"notes/d.md": "added"}
+			want := map[string]string{"notes/a.md": "removed", "notes/d.md": "added"}
 			for _, p := range tc.changed {
 				want[p] = "updated"
 			}
@@ -560,11 +593,25 @@ func TestDuplicateIDPartialRemovalKeepsUpdatesAndAddsCopies(t *testing.T) {
 			if len(paths) != 1 || !slices.Equal(paths["A"], []string{"notes/b.md", "notes/c.md", "notes/d.md"}) || len(seen) != 3 {
 				t.Fatalf("paths=%v seen=%v, want b, c and d", paths, seen)
 			}
+			if _, ok := seen["notes/a.md"]; ok {
+				t.Errorf("old path still indexed: %v", seen)
+			}
+			if len(*events) != len(want) {
+				t.Fatalf("events = %+v, want %v", *events, want)
+			}
 			for _, ev := range *events {
-				if ev.Note == nil || ev.Note.ID != "A" || want[ev.Note.Path] != ev.Kind || ev.Note.Body != seen[ev.Note.Path].Body {
-					t.Fatalf("unexpected %s event: %+v, remaining=%v", ev.Kind, ev.Note, want)
+				kind, ok := want[ev.Path]
+				if !ok || ev.Kind != kind || ev.Gen != genOf(s) {
+					t.Fatalf("unexpected event = %+v, want %v", ev, want)
 				}
-				delete(want, ev.Note.Path)
+				if kind == "removed" {
+					if ev.ID != "A" || ev.Note != nil || ev.PreviousPath != "" {
+						t.Fatalf("removed event = %+v, want only id and path without note or previousPath", ev)
+					}
+				} else if ev.Note == nil || ev.Note.ID != "A" || ev.Note.Path != ev.Path || ev.PreviousPath != "" || ev.Note.Body != seen[ev.Path].Body {
+					t.Fatalf("event = %+v, want %s at its own path without previousPath", ev, kind)
+				}
+				delete(want, ev.Path)
 			}
 			if len(want) != 0 {
 				t.Fatalf("missing events: %v", want)
@@ -575,6 +622,40 @@ func TestDuplicateIDPartialRemovalKeepsUpdatesAndAddsCopies(t *testing.T) {
 				t.Fatalf("events repeated: %+v", *events)
 			}
 		})
+	}
+}
+
+// 同一 id 多副本里删一条旧路径并新建一条同正文路径，不能按一对一改名猜测。
+func TestDuplicateIDPartialRemovalWithSameBodyNewCopyIsRemovedAndAdded(t *testing.T) {
+	root := t.TempDir()
+	const content = "---\nid: A\n---\n同一正文\n"
+	for _, p := range []string{"notes/a.md", "notes/b.md", "notes/c.md"} {
+		writeNote(t, root, p, content)
+	}
+	s := startWith(t, root)
+	listed(t, s)
+	events := captureWatch(s)
+
+	if err := os.Remove(filepath.Join(root, "notes", "a.md")); err != nil {
+		t.Fatal(err)
+	}
+	writeNote(t, root, "notes/d.md", content)
+	s.pollWatch()
+
+	if len(*events) != 2 {
+		t.Fatalf("events = %+v, want removed a and added d", *events)
+	}
+	removed, added := (*events)[0], (*events)[1]
+	if removed.Kind != "removed" || removed.ID != "A" || removed.Path != "notes/a.md" || removed.Note != nil {
+		t.Fatalf("first event = %+v, want removed notes/a.md", removed)
+	}
+	if added.Kind != "added" || added.Note == nil || added.Note.ID != "A" || added.Path != "notes/d.md" ||
+		added.Note.Path != "notes/d.md" || added.PreviousPath != "" || added.Note.Body != "同一正文\n" {
+		t.Fatalf("second event = %+v, want added notes/d.md without previousPath", added)
+	}
+	paths, seen := snapshotServiceIndex(s)
+	if !slices.Equal(paths["A"], []string{"notes/b.md", "notes/c.md", "notes/d.md"}) || len(seen) != 3 {
+		t.Errorf("paths=%v seen=%v, want only b, c, d for A", paths, seen)
 	}
 }
 
@@ -651,14 +732,22 @@ func TestSameIDRenameWithNewCopyReportsBothPaths(t *testing.T) {
 	}
 	writeNote(t, root, "notes/c.md", "---\nid: A\n---\n额外副本\n")
 	s.pollWatch()
-	if len(*events) != 2 {
-		t.Fatalf("events = %+v, want updated and added", *events)
+	if len(*events) != 3 {
+		t.Fatalf("events = %+v, want removed and two added", *events)
 	}
-	for i, want := range []struct{ kind, path string }{{"updated", "notes/b.md"}, {"added", "notes/c.md"}} {
-		ev := (*events)[i]
-		if ev.Kind != want.kind || ev.Note == nil || ev.Note.ID != "A" || ev.Note.Path != want.path {
-			t.Fatalf("event %d = %s %+v, want %s %s", i, ev.Kind, ev.Note, want.kind, want.path)
+	ev := (*events)[0]
+	if ev.Kind != "removed" || ev.ID != "A" || ev.Path != "notes/a.md" {
+		t.Fatalf("first event = %+v, want removed notes/a.md", ev)
+	}
+	for i, want := range []string{"notes/b.md", "notes/c.md"} {
+		e := (*events)[i+1]
+		if e.Kind != "added" || e.Note == nil || e.Note.ID != "A" || e.Note.Path != want || e.PreviousPath != "" {
+			t.Fatalf("event %d = %+v, want added %s", i+1, e, want)
 		}
+	}
+	paths, seen := snapshotServiceIndex(s)
+	if !slices.Equal(paths["A"], []string{"notes/b.md", "notes/c.md"}) || len(seen) != 2 {
+		t.Errorf("paths=%v seen=%v, want only b.md and c.md", paths, seen)
 	}
 }
 
@@ -681,13 +770,14 @@ func TestSameIDRenameWithDeferredRemovalIsUpdatedNotAdded(t *testing.T) {
 		return next(path)
 	})
 	s.pollWatch()
-	if len(*events) != 1 || (*events)[0].Kind != "updated" || (*events)[0].Note == nil || (*events)[0].Note.Path != "notes/b.md" {
-		t.Fatalf("events = %+v, want one updated for the renamed note, not an added copy", *events)
+	if len(*events) != 1 || (*events)[0].Kind != "updated" || (*events)[0].Note == nil || (*events)[0].Note.Path != "notes/b.md" || (*events)[0].PreviousPath != "notes/a.md" {
+		t.Fatalf("events = %+v, want one updated rename for the renamed note, not an added copy", *events)
 	}
 	failC = false
 	s.pollWatch()
-	if len(*events) != 2 || (*events)[1].Kind != "added" || (*events)[1].Note == nil || (*events)[1].Note.ID != "C" {
-		t.Fatalf("events after c was readable = %+v, want C added now", *events)
+	if len(*events) != 3 || (*events)[1].Kind != "removed" || (*events)[1].ID != "A" || (*events)[1].Path != "notes/a.md" ||
+		(*events)[2].Kind != "added" || (*events)[2].Note == nil || (*events)[2].Note.ID != "C" {
+		t.Fatalf("events after c was readable = %+v, want deferred source removed then C added", *events)
 	}
 	paths, seen := snapshotServiceIndex(s)
 	if !slices.Equal(paths["A"], []string{"notes/b.md"}) || !slices.Equal(paths["C"], []string{"notes/c.md"}) {
@@ -711,8 +801,12 @@ func TestSameIDRenameWithoutReportedRemovalIsUpdatedNotAdded(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.pollWatch()
-	if len(*events) != 1 || (*events)[0].Kind != "updated" || (*events)[0].Note == nil || (*events)[0].Note.Path != "notes/b.md" {
-		t.Fatalf("events = %+v, want one updated, not added", *events)
+	if len(*events) != 1 || (*events)[0].Kind != "updated" || (*events)[0].Note == nil || (*events)[0].Note.Path != "notes/b.md" || (*events)[0].PreviousPath != "notes/a.md" {
+		t.Fatalf("events = %+v, want one updated rename, not added", *events)
+	}
+	paths, seen := snapshotServiceIndex(s)
+	if !slices.Equal(paths["A"], []string{"notes/b.md"}) || len(seen) != 1 {
+		t.Errorf("paths=%v seen=%v, want only the new path", paths, seen)
 	}
 }
 

@@ -24,9 +24,6 @@ const MOTION = {
   /* 图标提示 */
   tooltipIn: 0.16,
   tooltipOut: 0.12,
-  /* 字数变化 */
-  wordUp: 0.28,
-  wordDown: 0.22,
   /* Toast */
   toastIn: 0.26,
   toastOut: 0.16,
@@ -69,8 +66,8 @@ const EXIT_MS = {
 export type MotionExitKind = keyof typeof EXIT_MS;
 export type RowPositions = Map<HTMLElement, number>;
 
-/** 连续打字/删除时字数动效的最小间隔（毫秒）；期间的多次变化合并成一次。 */
-export const WORD_COUNT_MERGE_MS = 160;
+/** 停笔后合并反馈，输入期间不反复触发动效。 */
+export const WORD_COUNT_MERGE_MS = 300;
 
 function allowed(): boolean {
   return (
@@ -510,49 +507,15 @@ export function animateTooltipOut(element: HTMLElement): void {
   });
 }
 
-/**
- * 字数增加：数字从下方轻托上来并放大落位，给一点“长出来”的方向感。
- * 只动 transform/opacity，不改变文字宽度与行高。
- */
-export function animateWordCountUp(element: HTMLElement): void {
-  if (!allowed()) {
-    return;
-  }
-  gsap.killTweensOf(element);
-  gsap.fromTo(
-    element,
-    { y: 5, scale: 0.86, opacity: 0.5 },
-    {
-      y: 0,
-      scale: 1,
-      opacity: 1,
-      duration: MOTION.wordUp,
-      ease: "back.out(2.2)",
-      overwrite: true,
-      clearProps: "opacity,transform",
-    },
-  );
-}
-
-/** 字数减少：数字略放大后从上方落回原位，方向与增加相反、时长更短更轻。 */
-export function animateWordCountDown(element: HTMLElement): void {
-  if (!allowed()) {
-    return;
-  }
-  gsap.killTweensOf(element);
-  gsap.fromTo(
-    element,
-    { y: -4, scale: 1.08, opacity: 0.55 },
-    {
-      y: 0,
-      scale: 1,
-      opacity: 1,
-      duration: MOTION.wordDown,
-      ease: "power2.out",
-      overwrite: true,
-      clearProps: "opacity,transform",
-    },
-  );
+/** 字数增加向右划，减少向左划，数字本身不参与动画。 */
+export function animateWordCount(line: HTMLElement, direction: "up" | "down"): Animation | undefined {
+  if (!allowed()) return;
+  line.style.transformOrigin = direction === "up" ? "left" : "right";
+  return line.animate([
+    { transform: "scaleX(0)", opacity: 0 },
+    { transform: "scaleX(1)", opacity: 0.75, offset: 0.45 },
+    { transform: "scaleX(1)", opacity: 0 },
+  ], { duration: 460, easing: "ease-out" });
 }
 
 /** Toast 只在其出现时播入场；同文案合并/计时重置与队列切换不重播。 */
@@ -822,4 +785,22 @@ export function spinOnce(element: HTMLElement): void {
       clearProps: "transform",
     },
   );
+}
+
+/** 远距离直接定位，避免快速掠过多屏正文。 */
+export function chapterScroll(distance: number, height: number): ScrollBehavior {
+  return allowed() && Math.abs(distance) < 2 * height ? "smooth" : "instant";
+}
+
+/** 用外框标记落点，不覆盖标题文字或写入可编辑区域。 */
+export function markChapter(node: HTMLElement): Animation | undefined {
+  if (!allowed()) return;
+  if (node.tagName === "H1") {
+    return node.animate([{ outline: "3px solid var(--brand)" }, { outline: "3px solid transparent" }], { duration: 800 });
+  }
+  return node.animate([
+    { boxShadow: "inset 0 0 var(--brand-soft)" },
+    { boxShadow: `inset ${node.offsetWidth}px 0 var(--brand-soft)`, offset: 0.35 },
+    { boxShadow: `inset ${node.offsetWidth}px 0 transparent` },
+  ], { duration: 800, easing: "ease-out" });
 }

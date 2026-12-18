@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { imageUrls, mediaUrl, toDiskBody, toDisplayBody } from "./url.ts";
+import { bodyReferencesImage, imageUrls, mediaUrl, toDiskBody, toDisplayBody } from "./url.ts";
 
 test("协议地址按平台拼，Windows 用 http://media.localhost/", () => {
   assert.equal(
@@ -198,4 +198,18 @@ test("扫描器只交出 URL 本身", () => {
       ["covers/b.png", "covers/b.png"],
     ],
   );
+});
+
+test("bodyReferencesImage 只认真实图片 URL：代码块、行内代码、普通文本与注释不算", () => {
+  const url = "blob:http://localhost/preview";
+  const text = [
+    `普通文本 ${url}`,
+    `\`\`\`md\n![图](${url})\n\`\`\``,
+    `行内 \`![图](${url})\` 文本`,
+    `<!-- ![图](${url}) -->`,
+  ].join("\n\n");
+  assert.equal(bodyReferencesImage(text, url), false);
+  assert.equal(bodyReferencesImage(`![图](${url})`, url), true);
+  assert.equal(bodyReferencesImage(`<img alt="图" src="${url}">`, url), true);
+  assert.equal(bodyReferencesImage(`![图](${url}-other)`, url), false);
 });

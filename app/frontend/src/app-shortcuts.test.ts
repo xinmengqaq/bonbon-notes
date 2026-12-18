@@ -137,7 +137,21 @@ test("事件目标在编辑器内时交给编辑器，不拦截也不保存", ()
 });
 
 test("有保存失败或没有当前篇时仍拦默认保存页但不触发保存", () => {
-  const failed = harness({ failure: { id: "n1", title: "一", message: "保存失败" } });
+  const failed = harness({
+    failure: {
+      key: "一.md|n1",
+      id: "n1",
+      path: "一.md",
+      title: "一",
+      message: "保存失败",
+      code: 2002,
+      kind: "io",
+      disk: null,
+      acknowledged: false,
+      pendingAction: null,
+      actionError: null,
+    },
+  });
   const failedEvent = keyEvent({ ctrlKey: true });
   failed.emit(failedEvent);
   assert.equal(failedEvent.prevented, true);

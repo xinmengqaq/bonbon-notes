@@ -25,10 +25,13 @@ func lockConfigFile(t *testing.T, appData string) func() {
 	return lockFileExclusive(t, filepath.Join(appData, "config.json"))
 }
 
-func makeConfigSaveFail(t *testing.T, appData string) {
+func makeConfigSaveFail(t *testing.T, appData string) func() {
 	t.Helper()
 	if err := os.Chmod(appData, 0o555); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = os.Chmod(appData, 0o755) })
+	var once sync.Once
+	restore := func() { once.Do(func() { _ = os.Chmod(appData, 0o755) }) }
+	t.Cleanup(restore)
+	return restore
 }

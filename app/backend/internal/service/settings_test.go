@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -56,7 +57,7 @@ func TestUnbindRootClearsStateKeepsPendingAndFiles(t *testing.T) {
 	if notes := listed(t, s); len(notes) != 0 {
 		t.Errorf("List after unbind = %v, want empty", notes)
 	}
-	save := s.SaveBody(SaveInput{ID: "a", Body: "\n改\n", BaseMTime: 1})
+	save := s.SaveBody(SaveInput{ID: "a", Path: "notes/甲.md", Body: "\n改\n", BaseMTime: 1, Gen: genOf(s)})
 	if save.OK || save.Code != 1001 {
 		t.Errorf("SaveBody after unbind = %+v, want 1001 no root", save)
 	}
@@ -350,13 +351,17 @@ func TestPlatformInfoDetectsWindowsVersionAndArch(t *testing.T) {
 	}
 }
 
-const validUpdateURL = "https://github.com/owner/repo/releases/download/v0.2.0/tangzhi-setup-0.2.0-amd64.exe"
+var (
+	validInstallerName = fmt.Sprintf("tangzhi-setup-0.2.0-%s.exe", runtime.GOARCH)
+	validUpdateURL     = "https://github.com/xinmengqaq/bonbon-notes/releases/download/v0.2.0/" + validInstallerName
+)
 
 func validUpdateInput() UpdateDownloadInput {
 	return UpdateDownloadInput{
 		URL:      validUpdateURL,
-		FileName: "tangzhi-setup-0.2.0-amd64.exe",
+		FileName: validInstallerName,
 		Size:     1234,
+		Version:  "0.2.0",
 	}
 }
 
@@ -374,17 +379,20 @@ func TestDownloadUpdateRejectsDisallowedTargets(t *testing.T) {
 
 	cases := []UpdateDownloadInput{
 		{URL: "", FileName: good.FileName},
-		{URL: "http://github.com/owner/repo/releases/download/v0.2.0/" + good.FileName, FileName: good.FileName},
-		{URL: "https://gitlab.com/owner/repo/releases/download/v0.2.0/" + good.FileName, FileName: good.FileName},
-		{URL: "https://user@github.com/owner/repo/releases/download/v0.2.0/" + good.FileName, FileName: good.FileName},
-		{URL: "https://github.com:443/owner/repo/releases/download/v0.2.0/" + good.FileName, FileName: good.FileName},
+		{URL: "http://github.com/xinmengqaq/bonbon-notes/releases/download/v0.2.0/" + good.FileName, FileName: good.FileName},
+		{URL: "https://gitlab.com/xinmengqaq/bonbon-notes/releases/download/v0.2.0/" + good.FileName, FileName: good.FileName},
+		{URL: "https://user@github.com/xinmengqaq/bonbon-notes/releases/download/v0.2.0/" + good.FileName, FileName: good.FileName},
+		{URL: "https://github.com:443/xinmengqaq/bonbon-notes/releases/download/v0.2.0/" + good.FileName, FileName: good.FileName},
 		{URL: validUpdateURL + "?x=1", FileName: good.FileName},
 		{URL: validUpdateURL + "#frag", FileName: good.FileName},
-		{URL: "https://github.com/owner/repo/releases/tag/v0.2.0", FileName: good.FileName},
-		{URL: "https://github.com/owner/repo/releases/download/v0.2.0/other.exe", FileName: good.FileName},
+		{URL: "https://github.com/xinmengqaq/bonbon-notes/releases/tag/v0.2.0", FileName: good.FileName},
+		{URL: "https://github.com/xinmengqaq/bonbon-notes/releases/download/v0.2.0/other.exe", FileName: good.FileName},
 		{URL: validUpdateURL, FileName: "../" + good.FileName},
 		{URL: validUpdateURL, FileName: "evil.exe"},
-		{URL: validUpdateURL, FileName: "tangzhi-setup-0.2.0-amd64.exe", Size: -1},
+		{URL: validUpdateURL, FileName: good.FileName, Size: -1},
+		{URL: validUpdateURL, FileName: good.FileName, Version: "0.3.0"},
+		{URL: validUpdateURL, FileName: good.FileName, SHA256: "sha256:not-hex"},
+		{URL: "https://github.com/owner/repo/releases/download/v0.2.0/" + good.FileName, FileName: good.FileName},
 	}
 	for _, in := range cases {
 		res := s.DownloadUpdate(context.Background(), in)
@@ -425,7 +433,8 @@ func TestDownloadUpdateTriesMirrorFirstAndReportsProgress(t *testing.T) {
 	if !ok || data.FileName != in.FileName || data.Path != filepath.Join(dir, in.FileName) {
 		t.Fatalf("DownloadUpdate data = %#v", res.Data)
 	}
-	if got.DirectURL != in.URL || got.Dir != dir || got.FileName != in.FileName || got.ExpectedSize != in.Size {
+	if got.DirectURL != in.URL || got.Dir != dir || got.FileName != in.FileName || got.ExpectedSize != in.Size ||
+		got.ExpectedVersion != in.Version || got.ExpectedSHA256 != in.SHA256 {
 		t.Errorf("DownloadRequest = %+v, want direct %s in %s", got, in.URL, dir)
 	}
 	if !slices.Equal(got.MirrorPrefixes, update.MirrorPrefixes) || len(got.MirrorPrefixes) == 0 {
@@ -502,33 +511,38 @@ func TestOpenUpdateInstallerOpensOnlyTheLastDownloadedPath(t *testing.T) {
 	t.Cleanup(func() {
 		downloadsDir, downloadFile, openInstaller = oldDir, oldDownload, oldOpen
 	})
-	downloadsDir = func() (string, error) { return t.TempDir(), nil }
-	downloaded := filepath.Join(t.TempDir(), "tangzhi-setup-0.2.0-amd64.exe")
-	downloadFile = func(context.Context, update.DownloadRequest) (update.Result, error) {
-		return update.Result{Path: downloaded, FileName: filepath.Base(downloaded)}, nil
-	}
+	dir := t.TempDir()
+	downloadsDir = func() (string, error) { return dir, nil }
+	payload := "installer-payload"
+	in := updateInputForPayload(payload)
 	var opened []string
 	openInstaller = func(path string) error {
 		opened = append(opened, path)
 		return nil
 	}
 	s := New(t.TempDir())
+	downloadFile = localUpdateDownloader(t, payload)
 
 	if res := s.OpenUpdateInstaller(); res.OK || res.Code != 5005 {
 		t.Fatalf("OpenUpdateInstaller() before download = %+v, want failure 5005", res)
 	}
-	if res := s.DownloadUpdate(context.Background(), validUpdateInput()); !res.OK {
+	res := s.DownloadUpdate(context.Background(), in)
+	if !res.OK {
 		t.Fatalf("setup DownloadUpdate() = %+v", res)
+	}
+	data, ok := res.Data.(update.Result)
+	if !ok {
+		t.Fatalf("DownloadUpdate data = %#v", res.Data)
 	}
 	if res := s.OpenUpdateInstaller(); !res.OK || res.Op != "" {
 		t.Fatalf("OpenUpdateInstaller() = %+v, want ok", res)
 	}
-	if !slices.Equal(opened, []string{downloaded}) {
-		t.Errorf("openInstaller calls = %v, want [%s]", opened, downloaded)
+	if !slices.Equal(opened, []string{data.Path}) {
+		t.Errorf("openInstaller calls = %v, want [%s]", opened, data.Path)
 	}
 
 	openInstaller = func(string) error { return errors.New("no shell") }
-	res := s.OpenUpdateInstaller()
+	res = s.OpenUpdateInstaller()
 	if res.OK || res.Code != 5005 || res.Op != "OpenUpdateInstaller" {
 		t.Errorf("OpenUpdateInstaller() failure = %+v, want failure 5005", res)
 	}

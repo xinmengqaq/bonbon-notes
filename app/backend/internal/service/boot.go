@@ -12,6 +12,7 @@ import (
 
 type Root struct {
 	Path      string `json:"path"`
+	Gen       uint64 `json:"gen"`
 	Recovered bool   `json:"recovered,omitzero"` // 这次启用真正回滚过事务；成功返回里的轻提示信号
 }
 
@@ -46,8 +47,8 @@ func (s *Service) pickRoot(ctx context.Context) (any, error) {
 		// 选库失败不动当前库根、索引、自写记录与监听状态。
 		return nil, err
 	}
-	s.setRoot(paths[0])
-	return Root{Path: paths[0], Recovered: out.Recovery.RolledBack()}, nil
+	gen := s.setRoot(paths[0])
+	return Root{Path: paths[0], Gen: gen, Recovered: out.Recovery.RolledBack()}, nil
 }
 
 // unbindRoot 只解除当前工作区绑定：配置落盘成功后才清当前根、索引与监听基线。

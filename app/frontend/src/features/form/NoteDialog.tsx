@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import type { Note } from "../../shared/types.ts";
+import type { Note, NoteTarget } from "../../shared/types.ts";
 import { Button, Dialog, Field, InlineNotice, TagInput } from "../../ui-kit/index.ts";
 import type { FormStore } from "./store.ts";
 import "./form.css";
@@ -7,6 +7,8 @@ import "./form.css";
 export interface NoteDialogClosed {
   mode: "create" | "edit";
   noteId: string;
+  /** 编辑目标路径：同 id 多份时回焦到具体那一行，不按 id 猜。 */
+  notePath: string;
   /** 打开弹窗那一刻的焦点元素；关闭后由根层决定回到它还是回退到所在行。 */
   trigger: HTMLElement | null;
 }
@@ -19,6 +21,8 @@ export interface NoteDialogProps {
   tagCandidates?: string[];
   /** 新建成功后才调用：打开新页签并切过去；编辑成功不调用。 */
   onCreated?: (note: Note) => void;
+  /** 编辑成功且路径可能变化时调用：根层按捕获的旧目标迁移页签、草稿与自动保存目标。 */
+  onEdited?: (note: Note, previousTarget: NoteTarget) => void;
   /** 弹窗关闭（取消/Esc/保存/新建成功）后交回焦点归属信息；由根层编排回焦。 */
   onClosed?: (closed: NoteDialogClosed) => void;
 }
@@ -29,6 +33,7 @@ export function NoteDialog({
   coverUrl,
   tagCandidates = [],
   onCreated,
+  onEdited,
   onClosed,
 }: NoteDialogProps) {
   const state = useSyncExternalStore(store.subscribe, store.get, store.get);
@@ -36,7 +41,12 @@ export function NoteDialog({
   const [failedPreview, setFailedPreview] = useState<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const wasOpen = useRef(false);
-  const opened = useRef<NoteDialogClosed>({ mode: "create", noteId: "", trigger: null });
+  const opened = useRef<NoteDialogClosed>({
+    mode: "create",
+    noteId: "",
+    notePath: "",
+    trigger: null,
+  });
   const creating = state.mode === "create";
   const preview =
     state.coverPreview ??
@@ -52,14 +62,15 @@ export function NoteDialog({
       const active = document.activeElement;
       opened.current = {
         mode: state.mode,
-        noteId: state.id,
+        noteId: state.target?.id ?? "",
+        notePath: state.target?.path ?? "",
         trigger: active instanceof HTMLElement && active !== document.body ? active : null,
       };
     } else if (!state.open && wasOpen.current) {
       onClosed?.(opened.current);
     }
     wasOpen.current = state.open;
-  }, [state.open, state.mode, state.id, onClosed]);
+  }, [state.open, state.mode, state.target, onClosed]);
 
   const errorNotice = (animate: boolean) =>
     state.error === null ? null : (
@@ -70,8 +81,13 @@ export function NoteDialog({
 
   async function submit(): Promise<void> {
     const result = await store.submit();
-    if (result !== null && result.created) {
+    if (result === null) {
+      return;
+    }
+    if (result.created) {
       onCreated?.(result.note);
+    } else if (result.previousTarget !== null) {
+      onEdited?.(result.note, result.previousTarget);
     }
   }
 

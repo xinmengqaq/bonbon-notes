@@ -21,12 +21,15 @@ import (
 const defaultWatchInterval = time.Second
 
 // WatchEvent 是推给页面的外部改动；Kind 为 added / updated / removed。
-// removed 只带 ID 与 Path；added / updated 带整篇 Note。
+// removed 只带 ID 与 Path；added / updated 带整篇 Note 与新 Path。
+// PreviousPath 只在同一身份一对一改名时为旧路径；Gen 是生成这条变化时的库代际。
 type WatchEvent struct {
-	Kind string     `json:"kind"`
-	Note *note.Note `json:"note,omitempty"`
-	ID   string     `json:"id,omitempty"`
-	Path string     `json:"path,omitempty"`
+	Kind         string     `json:"kind"`
+	Gen          uint64     `json:"gen"`
+	Note         *note.Note `json:"note,omitempty"`
+	ID           string     `json:"id,omitempty"`
+	Path         string     `json:"path,omitempty"`
+	PreviousPath string     `json:"previousPath,omitempty"`
 }
 
 var watchEvent = mygo.NewEvent[WatchEvent]("watch:change")
@@ -81,16 +84,19 @@ func (s *Service) startWatch() {
 
 // pollWatch 扫一次库，把外部变化同步进索引并按需广播。
 // 拿 saveMu 和写操作排队：扫描期间不会夹进我们自己的写，自己的写才能按戳可靠忽略。
+// 在持锁期间取当前根与代际并生成本轮事件，解锁后再广播，不能持锁等页面回调。
 func (s *Service) pollWatch() {
 	s.saveMu.Lock()
 	s.mu.Lock()
 	root := s.root
+	gen := s.rootGen
 	s.mu.Unlock()
 	if root == nil {
 		s.saveMu.Unlock()
 		return
 	}
-	changes, err := s.watcher.Poll(*root)
+	rootPath := *root
+	changes, err := s.watcher.Poll(rootPath)
 	if err != nil {
 		s.saveMu.Unlock()
 		// 库根被拔掉或暂时读不了时该错误每秒都会回来：只在进入失败时记一次，恢复后再失败再记。
@@ -104,13 +110,19 @@ func (s *Service) pollWatch() {
 		return
 	}
 	s.mu.Lock()
+	if s.root == nil || *s.root != rootPath || s.rootGen != gen {
+		// 扫描期间根/代际已变，这份结果不属于当前会话。
+		s.mu.Unlock()
+		s.saveMu.Unlock()
+		return
+	}
 	s.watchDown = false
 	s.mu.Unlock()
 	if len(changes) == 0 {
 		s.saveMu.Unlock()
 		return
 	}
-	events := s.applyChanges(*root, changes)
+	events := s.applyChanges(rootPath, gen, changes)
 	s.saveMu.Unlock()
 
 	for _, ev := range events {
@@ -157,7 +169,7 @@ type externalRead struct {
 
 // applyChanges 先读成功所有能读的 upsert 再按整轮磁盘状态统一计算身份、路径与事件。
 // 调用方持着 saveMu；读失败路径保留旧基线等下一轮重读，且本轮不处理任何删除，避免把改名源提前删掉。
-func (s *Service) applyChanges(root string, changes []watch.Change) []WatchEvent {
+func (s *Service) applyChanges(root string, gen uint64, changes []watch.Change) []WatchEvent {
 	log := logx.For(logx.Store)
 	removedSizes := map[string]int64{}
 	upsertChanges := make([]watch.Change, 0, len(changes))
@@ -170,6 +182,8 @@ func (s *Service) applyChanges(root string, changes []watch.Change) []WatchEvent
 	}
 
 	read := make([]externalRead, 0, len(upsertChanges))
+	readPaths := make(map[string]bool, len(upsertChanges))
+	readSizes := make(map[string]int, len(upsertChanges))
 	upsertFailed := false
 	for _, c := range upsertChanges {
 		n, size, ok := readExternalNote(root, c.Path)
@@ -182,6 +196,8 @@ func (s *Service) applyChanges(root string, changes []watch.Change) []WatchEvent
 			s.watcher.Confirm(root, c.Path)
 		}
 		read = append(read, externalRead{change: c, note: n, size: size})
+		readPaths[c.Path] = true
+		readSizes[c.Path] = size
 	}
 
 	// 有 upsert 读不了时整轮删除都留到下一轮：可能是导入改名的新目标暂时读不了。
@@ -194,6 +210,7 @@ func (s *Service) applyChanges(root string, changes []watch.Change) []WatchEvent
 		}
 	}
 
+	var pruned []string
 	s.mu.Lock()
 	oldPaths := s.paths
 	oldSeen := s.seen
@@ -241,60 +258,230 @@ func (s *Service) applyChanges(root string, changes []watch.Change) []WatchEvent
 			newPaths[n.ID] = next
 		}
 	}
+	// 基线漏报删除时（例如改名源已不在磁盘）仍以磁盘为准清掉旧路径，事件按改名配对。
+	if processRemovals {
+		for _, r := range read {
+			p, n := r.change.Path, r.note
+			for _, oldPath := range oldPaths[n.ID] {
+				if oldPath == p {
+					continue
+				}
+				cur, ok := newSeen[oldPath]
+				if !ok || cur.ID != n.ID {
+					continue
+				}
+				if _, pending := removedSizes[oldPath]; pending {
+					continue
+				}
+				if !diskAbsent(root, oldPath) {
+					continue
+				}
+				removePath(oldPath)
+				pruned = append(pruned, oldPath)
+			}
+		}
+	}
 
-	events := buildWatchEvents(root, oldPaths, oldSeen, newPaths, newSeen, removedSizes)
+	events := buildWatchEvents(gen, root, oldPaths, oldSeen, newPaths, newSeen, removedSizes, readPaths)
 	for _, ev := range events {
 		if ev.Kind == "removed" {
 			log.Warn("ExternalChange", zap.String("id", ev.ID), zap.String("path", ev.Path), zap.Int64("size", removedSizes[ev.Path]))
 			continue
 		}
-		log.Warn("ExternalChange", zap.String("id", ev.Note.ID), zap.String("path", ev.Note.Path), zap.Int("size", noteSize(read, ev.Note.Path)))
+		log.Warn("ExternalChange", zap.String("id", ev.Note.ID), zap.String("path", ev.Note.Path), zap.Int("size", readSizes[ev.Note.Path]))
 	}
 	s.paths, s.seen = newPaths, newSeen
 	s.mu.Unlock()
+	if s.watcher != nil {
+		for _, p := range pruned {
+			s.watcher.Confirm(root, p)
+		}
+	}
 	return events
 }
 
-// 同 ID 可能有多份文件。只有全部旧路径都离开原位，才把第一个新路径当作改名。
-func buildWatchEvents(root string, oldPaths map[string][]string, oldSeen map[string]note.Note, newPaths map[string][]string, newSeen map[string]note.Note, removedSizes map[string]int64) []WatchEvent {
-	var events, added []WatchEvent
-	for _, id := range sortedIDs(oldPaths) {
-		if len(newPaths[id]) > 0 {
-			continue
-		}
-		for _, p := range sortedClone(oldPaths[id]) {
-			events = append(events, WatchEvent{Kind: "removed", ID: id, Path: p})
-		}
+// buildWatchEvents 按整轮旧/新路径集合计算事件：
+// 同路径同 id 内容变了发 updated；占位不变的路径不报；
+// 同一 id 一对一改名（旧路径最终消失、恰好一个新路径）合并成 updated + previousPath；
+// 其余消失路径按路径 removed、新路径独立 added，哪怕同 id 还有别的路径保留。
+func buildWatchEvents(gen uint64, root string, oldPaths map[string][]string, oldSeen map[string]note.Note, newPaths map[string][]string, newSeen map[string]note.Note, removedSizes map[string]int64, readPaths map[string]bool) []WatchEvent {
+	var removed, updated, added []WatchEvent
+	idSet := map[string]bool{}
+	for id := range oldPaths {
+		idSet[id] = true
 	}
-
-	for _, id := range sortedIDs(newPaths) {
-		firstNew := true
-		for _, p := range sortedClone(newPaths[id]) {
-			n := newSeen[p]
-			if prev, ok := oldSeen[p]; ok && prev.ID == id {
-				if !sameNoteContent(prev, n) {
-					events = append(events, WatchEvent{Kind: "updated", Note: &n})
-				}
-				continue
-			}
-			if firstNew && identityMoved(root, id, oldPaths[id], newSeen, removedSizes) {
-				events = append(events, WatchEvent{Kind: "updated", Note: &n})
-			} else {
-				added = append(added, WatchEvent{Kind: "added", Note: &n})
-			}
-			firstNew = false
-		}
+	for id := range newPaths {
+		idSet[id] = true
 	}
-	return append(events, added...)
-}
-
-func sortedIDs(paths map[string][]string) []string {
-	ids := make([]string, 0, len(paths))
-	for id := range paths {
+	ids := make([]string, 0, len(idSet))
+	for id := range idSet {
 		ids = append(ids, id)
 	}
 	sort.Strings(ids)
-	return ids
+
+	for _, id := range ids {
+		oldSet := sortedClone(oldPaths[id])
+		actualNew := sortedClone(newPaths[id])
+		effectiveNew := effectiveNewPaths(root, actualNew, oldSeen, readPaths, removedSizes)
+		effectiveSet := make(map[string]bool, len(effectiveNew))
+		for _, p := range effectiveNew {
+			effectiveSet[p] = true
+		}
+		oldSetLookup := make(map[string]bool, len(oldSet))
+		for _, p := range oldSet {
+			oldSetLookup[p] = true
+		}
+
+		var oldOnly, newOnly []string
+		for _, p := range oldSet {
+			if !effectiveSet[p] {
+				oldOnly = append(oldOnly, p)
+				continue
+			}
+			oldN, okOld := oldSeen[p]
+			newN, okNew := newSeen[p]
+			if okOld && okNew && oldN.ID == id && newN.ID == id && !sameNoteContent(oldN, newN) {
+				updated = append(updated, noteEvent("updated", gen, p, newN, ""))
+			}
+		}
+		for _, p := range effectiveNew {
+			if !oldSetLookup[p] {
+				newOnly = append(newOnly, p)
+			}
+		}
+
+		if len(oldSet) == 0 {
+			for _, p := range effectiveNew {
+				added = append(added, noteEvent("added", gen, p, newSeen[p], ""))
+			}
+			continue
+		}
+		if len(oldOnly) == 0 && len(newOnly) == 0 {
+			continue
+		}
+		if len(newOnly) == 0 {
+			for _, p := range oldOnly {
+				if slices.Contains(actualNew, p) {
+					continue // 删除推迟：源路径本轮仍保留在索引里
+				}
+				removed = append(removed, WatchEvent{Kind: "removed", Gen: gen, ID: id, Path: p})
+			}
+			continue
+		}
+		if len(oldOnly) == 0 {
+			for _, p := range newOnly {
+				added = append(added, noteEvent("added", gen, p, newSeen[p], ""))
+			}
+			continue
+		}
+		// 同路径互换 id（或循环轮换）：旧路径仍在，只是换了身份；按最终身份路径各发 updated。
+		if oldPathsNowOwnedByOthers(oldOnly, id, newSeen) && newPathsWereOwnedByOthers(newOnly, id, oldSeen) {
+			for _, p := range newOnly {
+				updated = append(updated, noteEvent("updated", gen, p, newSeen[p], ""))
+			}
+			continue
+		}
+		// 同一 id 一对一改名：改名前后该 id 的有效路径集合都只含这一对，旧路径最终消失且无其它在册路径。
+		if len(oldSet) == 1 && len(effectiveNew) == 1 && len(oldOnly) == 1 && len(newOnly) == 1 && pathGoneEvidence(root, oldOnly[0], newSeen, removedSizes) {
+			updated = append(updated, noteEvent("updated", gen, newOnly[0], newSeen[newOnly[0]], oldOnly[0]))
+			continue
+		}
+		for _, p := range oldOnly {
+			if slices.Contains(actualNew, p) {
+				continue
+			}
+			removed = append(removed, WatchEvent{Kind: "removed", Gen: gen, ID: id, Path: p})
+		}
+		for _, p := range newOnly {
+			added = append(added, noteEvent("added", gen, p, newSeen[p], ""))
+		}
+	}
+	sortEventsByPath(removed)
+	sortEventsByPath(updated)
+	sortEventsByPath(added)
+	out := make([]WatchEvent, 0, len(removed)+len(updated)+len(added))
+	out = append(out, removed...)
+	out = append(out, updated...)
+	out = append(out, added...)
+	return out
+}
+
+// effectiveNewPaths 是分类事件时该 id 实际仍在的路径：
+// 待删除或已从磁盘消失但本轮因删除推迟仍留在索引里的旧路径不参与改名配对。
+func effectiveNewPaths(root string, actualNew []string, oldSeen map[string]note.Note, readPaths map[string]bool, removedSizes map[string]int64) []string {
+	out := make([]string, 0, len(actualNew))
+	for _, p := range actualNew {
+		if _, pending := removedSizes[p]; pending {
+			continue
+		}
+		if _, wasOld := oldSeen[p]; wasOld && !readPaths[p] && diskAbsent(root, p) {
+			continue
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
+func noteEvent(kind string, gen uint64, p string, n note.Note, previousPath string) WatchEvent {
+	return WatchEvent{Kind: kind, Gen: gen, Note: &n, Path: p, PreviousPath: previousPath}
+}
+
+func diskAbsent(root, rel string) bool {
+	_, err := os.Stat(filepath.Join(root, filepath.FromSlash(rel)))
+	return errors.Is(err, fs.ErrNotExist)
+}
+
+// pathGoneEvidence 判断旧路径最终是否消失：索引里没有了、已确认待删除，或磁盘明确不存在。
+// 权限或读取错误不算确定消失。
+func pathGoneEvidence(root, rel string, newSeen map[string]note.Note, removedSizes map[string]int64) bool {
+	if _, ok := newSeen[rel]; !ok {
+		return true
+	}
+	if _, pending := removedSizes[rel]; pending {
+		return true
+	}
+	return diskAbsent(root, rel)
+}
+
+func oldPathsNowOwnedByOthers(paths []string, id string, seen map[string]note.Note) bool {
+	if len(paths) == 0 {
+		return false
+	}
+	for _, p := range paths {
+		n, ok := seen[p]
+		if !ok || n.ID == id {
+			return false
+		}
+	}
+	return true
+}
+
+func newPathsWereOwnedByOthers(paths []string, id string, seen map[string]note.Note) bool {
+	if len(paths) == 0 {
+		return false
+	}
+	for _, p := range paths {
+		n, ok := seen[p]
+		if !ok || n.ID == id {
+			return false
+		}
+	}
+	return true
+}
+
+func sortEventsByPath(events []WatchEvent) {
+	sort.Slice(events, func(i, j int) bool {
+		if events[i].Path != events[j].Path {
+			return events[i].Path < events[j].Path
+		}
+		if events[i].ID != events[j].ID {
+			return events[i].ID < events[j].ID
+		}
+		if events[i].Note != nil && events[j].Note != nil {
+			return events[i].Note.ID < events[j].Note.ID
+		}
+		return false
+	})
 }
 
 func sortedClone(paths []string) []string {
@@ -303,51 +490,18 @@ func sortedClone(paths []string) []string {
 	return out
 }
 
-// 删除可能因扫描不完整而推迟。只有明确不存在的路径才能当作已移走，权限错误不算。
-func identityMoved(root, id string, oldPaths []string, newSeen map[string]note.Note, removedSizes map[string]int64) bool {
-	for _, p := range oldPaths {
-		if n, ok := newSeen[p]; !ok || n.ID != id {
-			continue
-		}
-		if _, pending := removedSizes[p]; pending {
-			continue
-		}
-		if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(p))); !errors.Is(err, fs.ErrNotExist) {
-			return false
-		}
-	}
-	return len(oldPaths) > 0
-}
-
-func noteSize(read []externalRead, path string) int {
-	for _, r := range read {
-		if r.change.Path == path {
-			return r.size
-		}
-	}
-	return 0
-}
-
-// readExternalNote 和 List 一样先 stat 再读：拿到的 mtime 不会比正文新。
+// readExternalNote 与 List 共用可信快照读取：身份、版本与正文来自同一份文件。
 func readExternalNote(root, rel string) (note.Note, int, bool) {
 	log := logx.For(logx.Store)
 	full := filepath.Join(root, filepath.FromSlash(rel))
-	info, err := os.Stat(full)
+	snap, err := snapshotFile(full)
 	if err != nil {
 		if !errors.Is(err, fs.ErrNotExist) {
 			log.Warn("ReadNote", zap.String("path", rel), logx.SysCode(err))
 		}
 		return note.Note{}, 0, false
 	}
-	if info.IsDir() {
-		return note.Note{}, 0, false
-	}
-	data, err := readFileHook(full)
-	if err != nil {
-		log.Warn("ReadNote", zap.String("path", rel), logx.SysCode(err))
-		return note.Note{}, 0, false
-	}
-	return note.Parse(rel, data, info.ModTime()), len(data), true
+	return note.Parse(rel, snap.data, snap.info.ModTime()), len(snap.data), true
 }
 
 // sameNoteContent 比对页面看得见的内容，忽略 mtime 与 updated：

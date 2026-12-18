@@ -1,27 +1,37 @@
 import type { EditorMode } from "md-blockkit";
 import type { NoteCache } from "../../api/cache.ts";
+import { noteKey } from "../../shared/target.ts";
+import type { NoteRef } from "../../shared/types.ts";
 
 export interface EditorStore {
-  /** 这一篇正在编辑的正文；没改过时取副本里的正文。 */
-  bodyOf(id: string): string;
-  setBody(id: string, body: string): void;
+  /** 这一目标正在编辑的正文；没改过时取指定路径副本里的正文。 */
+  bodyOf(ref: NoteRef): string;
+  setBody(ref: NoteRef, body: string): void;
   /** 当前会话是编辑还是阅读；只存内存，不持久化。 */
   mode(): EditorMode;
   setMode(mode: EditorMode): void;
-  /** 这一篇有没有本地草稿：打开页签时据此决定要不要把磁盘正文换成显示格式。 */
-  hasDraft(id: string): boolean;
-  /** 删除成功后丢掉这篇的草稿；留着的话下次打开会拿删除前的正文。 */
-  forget(id: string): void;
+  /** 这一目标有没有本地草稿：打开页签时据此决定要不要把磁盘正文换成显示格式。 */
+  hasDraft(ref: NoteRef): boolean;
+  /** 删除成功后丢掉指定目标的草稿；同 id 的其他路径不动。 */
+  forget(ref: NoteRef): void;
+  /** 同一身份显式改名：把草稿移到新路径键，正文保留。 */
+  rename(previous: NoteRef, next: NoteRef): void;
   /** 任一页签的未保存正文是否还引用这个地址；切换页签时预览地址不能提前回收。 */
   usesImage(url: string): boolean;
   subscribe(listener: () => void): () => void;
 }
 
+/** 判断正文是否真的引用了某个图片地址；生产由根层注入 imageUrls 解析器，避免字符串误判。 */
+export type ImageReferenceMatcher = (body: string, url: string) => boolean;
+
 /**
- * 正在编辑的正文，每篇一份、按 id 存。
+ * 正在编辑的正文，每篇一份、按目标身份（path + id）存。
  * 关闭页签不删草稿：autosave 还要用它把没保存的正文落盘。
  */
-export function createEditorStore(cache: NoteCache): EditorStore {
+export function createEditorStore(
+  cache: NoteCache,
+  referencesImage: ImageReferenceMatcher = () => false,
+): EditorStore {
   const drafts = new Map<string, string>();
   const listeners = new Set<() => void>();
   let mode: EditorMode = "edit";
@@ -33,20 +43,21 @@ export function createEditorStore(cache: NoteCache): EditorStore {
   };
 
   return {
-    bodyOf(id) {
-      const draft = drafts.get(id);
+    bodyOf(ref) {
+      const draft = drafts.get(noteKey(ref));
       if (draft !== undefined) {
         return draft;
       }
-      return cache.getById(id)?.body ?? "";
+      return cache.getTarget(ref)?.body ?? "";
     },
 
-    setBody(id, body) {
-      const current = drafts.get(id) ?? cache.getById(id)?.body ?? "";
+    setBody(ref, body) {
+      const key = noteKey(ref);
+      const current = drafts.get(key) ?? cache.getTarget(ref)?.body ?? "";
       if (current === body) {
         return;
       }
-      drafts.set(id, body);
+      drafts.set(key, body);
       notify();
     },
 
@@ -62,18 +73,30 @@ export function createEditorStore(cache: NoteCache): EditorStore {
       notify();
     },
 
-    forget(id) {
-      drafts.delete(id);
+    forget(ref) {
+      drafts.delete(noteKey(ref));
       notify();
     },
 
-    hasDraft(id) {
-      return drafts.has(id);
+    hasDraft(ref) {
+      return drafts.has(noteKey(ref));
+    },
+
+    rename(previous, next) {
+      const oldKey = noteKey(previous);
+      const newKey = noteKey(next);
+      if (oldKey === newKey || !drafts.has(oldKey)) {
+        return;
+      }
+      const body = drafts.get(oldKey)!;
+      drafts.delete(oldKey);
+      drafts.set(newKey, body);
+      notify();
     },
 
     usesImage(url) {
       for (const body of drafts.values()) {
-        if (body.includes(url)) {
+        if (referencesImage(body, url)) {
           return true;
         }
       }

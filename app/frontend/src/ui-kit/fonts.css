@@ -9,3 +9,16 @@
   font-weight: 100 800;
   src: url("./assets/fonts/jetbrains-mono-latin-wght-normal.woff2") format("woff2");
 }
+
+/* 预览与笔记共用字体栈；跟随主题时由原排版指定正文字体。 */
+:root:not([data-body-font]), :root[data-body-font="system"], [data-font-preview="system"] { --note-font: system-ui, sans-serif; }
+:root[data-body-font="yahei"], [data-font-preview="yahei"] { --note-font: "Microsoft YaHei", var(--font-sans); }
+:root[data-body-font="song"], [data-font-preview="song"] { --note-font: "SimSun", var(--font-serif); }
+:root[data-body-font="kai"], [data-font-preview="kai"] { --note-font: "KaiTi", "STKaiti", var(--font-serif); }
+:root[data-code-font="consolas"], [data-font-preview="consolas"] { --note-code-font: Consolas, var(--font-mono); }
+:root[data-code-font="courier"], [data-font-preview="courier"] { --note-code-font: "Courier New", var(--font-mono); }
+[data-font-preview="jetbrains"] { --note-code-font: var(--font-mono); }
+[data-font-preview]:not([data-font-preview="theme"]) { font-family: var(--note-font, var(--font-sans)); }
+[data-font-preview]:is([data-font-preview="consolas"], [data-font-preview="courier"], [data-font-preview="jetbrains"]) {
+  font-family: var(--note-code-font);
+}

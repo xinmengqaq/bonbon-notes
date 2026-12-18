@@ -1,6 +1,6 @@
 import { createElement } from "react";
 import type { AriaAttributes } from "react";
-import { BookOpen, CircleAlert, Cloud, Ellipsis, FileText, Leaf, Pencil, Plus, RefreshCw, Save, Search, Settings, X } from "lucide-react";
+import { ChevronRight, ChevronsDownUp, ChevronsUpDown, ListTree, BookOpen, CircleAlert, Cloud, Ellipsis, FileText, Leaf, Pencil, Plus, RefreshCw, Save, Search, Settings, X } from "lucide-react";
 
 /*
  * 图标白名单：features/ 只认这里的名字，不直接 import lucide-react。
@@ -32,6 +32,10 @@ function GitHubMark({ size = 24, ...rest }: GlyphProps) {
 }
 
 const GLYPHS = {
+  outline: ListTree,
+  chevron: ChevronRight,
+  collapse: ChevronsDownUp,
+  expand: ChevronsUpDown,
   close: X,
   cloud: Cloud,
   edit: Pencil,

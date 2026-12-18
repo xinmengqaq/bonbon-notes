@@ -1,0 +1,105 @@
+.outline {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.outline__header {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 18px 14px 12px 20px;
+  font-size: 17px;
+}
+
+.outline__header strong { margin-right: auto; }
+.outline__header .icon-btn { width: 28px; height: 28px; }
+.outline__list { overflow-y: auto; overscroll-behavior: contain; padding: 0 10px 20px; }
+.outline__list p { color: var(--text-muted); text-align: center; }
+
+/* 用树中的实际深度排版，跳级标题也紧跟父项，独立篇名不占一级缩进。 */
+.outline__row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  border-radius: var(--radius-sm);
+  --branch: var(--border-strong);
+  --marker: var(--text-muted);
+  --current: var(--brand-solid);
+}
+
+.outline__row + .outline__row[data-depth="0"] { margin-top: 10px; }
+.outline__row[data-depth="1"] { margin-left: 22px; }
+.outline__row[data-depth="2"] { margin-left: 44px; }
+.outline__row[data-depth="3"] { margin-left: 66px; }
+.outline__row:not([data-depth="0"])::before {
+  position: absolute;
+  left: -9px;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--branch);
+  content: "";
+  pointer-events: none;
+}
+
+.outline__row:is([data-depth="2"], [data-depth="3"])::before { box-shadow: -22px 0 var(--branch); }
+.outline__row[data-depth="3"]::before { box-shadow: -22px 0 var(--branch), -44px 0 var(--branch); }
+.outline__row:has([aria-current]) { background: var(--brand-soft); box-shadow: inset 3px 0 var(--current); }
+.outline__row[data-cover="true"] {
+  padding-block: 3px 8px;
+  border-bottom: 1px solid var(--border-strong);
+  border-radius: 0;
+}
+
+.outline__fold.icon-btn, .outline__leaf { flex: 0 0 26px; height: 26px; }
+.outline__fold.icon-btn { color: var(--marker); }
+.outline__leaf { display: grid; place-items: center; }
+.outline__leaf::before { content: ""; width: 4px; height: 4px; border-radius: 50%; background: var(--marker); }
+.outline__fold[aria-expanded="true"] svg { transform: rotate(90deg); }
+.outline__jump.btn {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  min-width: 0;
+  flex: 1;
+  padding: 3px 6px;
+  color: color-mix(in srgb, var(--text) 68%, var(--text-muted));
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 400;
+}
+.outline__jump span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.outline__row[data-depth="2"] .btn, .outline__row[data-depth="3"] .btn {
+  font-size: 12px;
+  color: color-mix(in srgb, var(--text) 35%, var(--text-muted));
+}
+.outline__row[data-depth="0"] .btn {
+  padding-block: 6px;
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 700;
+}
+.outline__row[data-cover="true"] .btn { font-size: 17px; line-height: 24px; }
+.outline__row .outline__jump[aria-current] { color: var(--current); font-weight: 700; }
+
+[data-theme="blossom"] .outline__row {
+  --branch: color-mix(in srgb, var(--brand) 42%, transparent);
+  --marker: var(--brand-solid);
+  --current: var(--berry);
+}
+[data-theme="blossom"] .outline__row[data-cover="true"] .btn { color: var(--berry); }
+[data-theme="blossom"] .outline__row[data-depth="1"] { --marker: color-mix(in srgb, var(--grape) 65%, var(--surface)); }
+[data-theme="blossom"] .outline__row[data-depth="0"] .outline__leaf::before {
+  width: 10px;
+  height: 10px;
+  clip-path: var(--sparkle);
+}
+[data-theme="blossom"] .outline__jump[aria-current]::after {
+  content: "";
+  flex: 0 0 14px;
+  height: 14px;
+  margin-left: auto;
+  color: var(--sakura);
+  background: var(--petals);
+}

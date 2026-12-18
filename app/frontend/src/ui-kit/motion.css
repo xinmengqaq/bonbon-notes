@@ -15,8 +15,6 @@
   --motion-duration-menu-out: 140ms;
   --motion-duration-tooltip-in: 160ms;
   --motion-duration-tooltip-out: 120ms;
-  --motion-duration-word-up: 280ms;
-  --motion-duration-word-down: 220ms;
   --motion-duration-toast-out: 160ms;
   --motion-duration-dot-out: 120ms;
   --motion-duration-collapse: 220ms;
@@ -107,8 +105,6 @@
     --motion-duration-menu-out: 0ms;
     --motion-duration-tooltip-in: 0ms;
     --motion-duration-tooltip-out: 0ms;
-    --motion-duration-word-up: 0ms;
-    --motion-duration-word-down: 0ms;
     --motion-duration-toast-out: 0ms;
     --motion-duration-dot-out: 0ms;
     --motion-duration-collapse: 0ms;
@@ -128,4 +124,32 @@
     animation: none !important;
     transform: translateX(70%);
   }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :root[data-theme="blossom"] .paper__block-editor .block-editor__code-copy[data-copy-status="copied"] svg {
+    animation: candy-pop var(--motion-duration-slow) var(--motion-ease-out);
+  }
+  :root[data-theme="blossom"] .paper__block-editor .block-editor__list--task-list input:focus:checked::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    left: 12px;
+    width: 12px;
+    height: 12px;
+    background: var(--peach);
+    clip-path: var(--sparkle);
+    pointer-events: none;
+    animation: candy-star var(--motion-duration-spin) var(--motion-ease-out) both;
+  }
+}
+
+@keyframes candy-pop {
+  0% { transform: scale(.65); }
+  55% { transform: scale(1.17); }
+}
+
+@keyframes candy-star {
+  from { transform: translateY(5px) scale(.4); }
+  to { transform: translateY(-10px) scale(1.3); opacity: 0; }
 }

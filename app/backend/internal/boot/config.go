@@ -19,10 +19,16 @@ type Config struct {
 	Pending []string `json:"pending,omitempty"`
 }
 
-var ErrCorrupted = errors.New("boot: config.json is corrupted")
+var (
+	ErrCorrupted    = errors.New("boot: config.json is corrupted")
+	ErrBackupFailed = errors.New("boot: cannot back up the corrupted config")
+)
 
 // writeConfig 测试可注入保存失败，验证旧配置与待恢复入口不被破坏。
 var writeConfig = atomic.Write
+
+// backupConfig 测试可注入备份落位失败；正常构建用无覆盖移动保留原始字节。
+var backupConfig = atomic.PlaceNew
 
 // readConfig 测试可注入配置读取失败；读不了时不能当成新配置覆盖旧入口。
 var readConfig = os.ReadFile
@@ -53,7 +59,30 @@ func parseConfig(data []byte) (Config, error) {
 	return cfg, nil
 }
 
-// Load 遇到坏内容会改名成 config.json.bak 留着，按「还没选过」继续起。
+// backupCorruptConfig 把坏配置无覆盖地改名到第一个空闲的 .bak 名称，旧备份保持原样。
+func backupCorruptConfig(appData string) error {
+	src := configPath(appData)
+	base := src + ".bak"
+	var lastErr error
+	for i := 0; i < 100; i++ {
+		dst := base
+		if i > 0 {
+			dst = fmt.Sprintf("%s.%d", base, i)
+		}
+		err := backupConfig(src, dst)
+		if err == nil {
+			return nil
+		}
+		if errors.Is(err, fs.ErrExist) {
+			lastErr = err
+			continue
+		}
+		return fmt.Errorf("%w: rename config.json to backup: %w", ErrBackupFailed, err)
+	}
+	return fmt.Errorf("%w: no unused backup name: %w", ErrBackupFailed, lastErr)
+}
+
+// Load 遇到坏内容先无覆盖地备份原始字节，成功后才按「还没选过」继续起；备份失败返回 ErrBackupFailed。
 func Load(appData string) (Config, error) {
 	data, err := readConfig(configPath(appData))
 	if errors.Is(err, fs.ErrNotExist) {
@@ -64,8 +93,10 @@ func Load(appData string) (Config, error) {
 	}
 	cfg, bad := parseConfig(data)
 	if bad != nil {
-		os.Rename(configPath(appData), configPath(appData)+".bak")
-		return Config{}, ErrCorrupted
+		if err := backupCorruptConfig(appData); err != nil {
+			return Config{}, err
+		}
+		return Config{}, fmt.Errorf("%w: %w", ErrCorrupted, bad)
 	}
 	return cfg, nil
 }
@@ -129,6 +160,9 @@ func readForUnbind(appData string) (Config, bool, error) {
 
 func loadForChange(appData string) (Config, error) {
 	cfg, err := Load(appData)
+	if errors.Is(err, ErrBackupFailed) {
+		return Config{}, err
+	}
 	if errors.Is(err, ErrCorrupted) {
 		return Config{}, nil
 	}

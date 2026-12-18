@@ -34,11 +34,14 @@ func lockConfigFile(t *testing.T, appData string) func() {
 }
 
 // makeConfigSaveFail 把 config.json 设为只读：Load 仍可读，atomic.Write 替换目标时失败。
-func makeConfigSaveFail(t *testing.T, appData string) {
+func makeConfigSaveFail(t *testing.T, appData string) func() {
 	t.Helper()
 	path := filepath.Join(appData, "config.json")
 	if err := os.Chmod(path, 0o444); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = os.Chmod(path, 0o666) })
+	var once sync.Once
+	restore := func() { once.Do(func() { _ = os.Chmod(path, 0o666) }) }
+	t.Cleanup(restore)
+	return restore
 }

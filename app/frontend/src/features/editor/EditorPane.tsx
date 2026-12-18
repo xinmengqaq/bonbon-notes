@@ -1,26 +1,29 @@
-import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react";
+import { useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import { DocumentEditor } from "md-blockkit";
 import type { ImageDraft } from "md-blockkit";
-import type { Note } from "../../shared/types.ts";
+import { noteKey, targetOfNote } from "../../shared/target.ts";
+import type { Note, NoteRef, NoteTarget } from "../../shared/types.ts";
 import {
+  blossomSwatches,
   WORD_COUNT_MERGE_MS,
   Icon,
   IconButton,
-  animateWordCountDown,
-  animateWordCountUp,
-  cancelMotion,
+  animateWordCount,
 } from "../../ui-kit/index.ts";
 import type { EditorStore, WordCountSample } from "./store.ts";
 import { countChars, formatStamp, wordCountDirection } from "./store.ts";
+import type { createViewport } from "./viewport.ts";
 import "./editor.css";
 
 export interface EditorPaneProps {
+  viewport: ReturnType<typeof createViewport>;
+  blossom: boolean;
   /** 正在编辑的正文，归 editor/store.ts。 */
   store: EditorStore;
   /** 当前页签对应的那篇笔记；切页签时只换这篇。 */
   note: Note;
-  /** 正文变了：先写进 editor，再交给 app 通知 autosave。 */
-  onEdit: (id: string, body: string) => void;
+  /** 正文变了：带上当前目标快照，先写进 editor，再交给 app 通知 autosave。 */
+  onEdit: (target: NoteTarget, body: string) => void;
   /** 编辑器里的 Ctrl+S / Cmd+S；发不发请求由 autosave 决定。 */
   onSaveShortcut: () => void;
   /** 刚插入、还在上传的插图；原样交给 md-blockkit 做重新裁剪。 */
@@ -33,6 +36,8 @@ export interface EditorPaneProps {
 
 /** 纸面与正文。整页只有一个 DocumentEditor 实例，切页签只换 value。 */
 export function EditorPane({
+  viewport,
+  blossom,
   store,
   note,
   onEdit,
@@ -41,16 +46,20 @@ export function EditorPane({
   onImageDraftCreate,
   onImageDraftRelease,
 }: EditorPaneProps) {
+  const ref: NoteRef = { id: note.id, path: note.path };
   const body = useSyncExternalStore(
     store.subscribe,
-    () => store.bodyOf(note.id),
-    () => store.bodyOf(note.id),
+    () => store.bodyOf(ref),
+    () => store.bodyOf(ref),
   );
   const mode = useSyncExternalStore(store.subscribe, store.mode, store.mode);
+  const scrollArea = useRef<HTMLDivElement>(null);
+  const key = noteKey(ref);
+  useLayoutEffect(() => viewport.attach(scrollArea.current!, key), [viewport, key]);
   const stamp = formatStamp(note.updated);
 
   return (
-    <div className="editor">
+    <div className="editor" ref={scrollArea}>
       <article className="paper" id="editor-panel" role="tabpanel" aria-label={note.title}>
         <i className="paper__tape" aria-hidden="true" />
         <header className="paper__head">
@@ -69,9 +78,10 @@ export function EditorPane({
           <DocumentEditor
             className="paper__block-editor"
             value={body}
-            onChange={(next) => onEdit(note.id, next)}
+            onChange={(next) => onEdit(targetOfNote(note), next)}
             placeholder="写点什么…"
             mode={mode}
+            colorSwatches={blossom ? blossomSwatches : undefined}
             minHeight={420}
             onSaveShortcut={onSaveShortcut}
             imageDrafts={imageDrafts}
@@ -108,73 +118,41 @@ export function ReadingToggle({ store }: { store: EditorStore }) {
  * 同一篇里增加/减少时给数字一个方向不同的轻量动效；首次载入与切篇不播，
  * 连续输入按 WORD_COUNT_MERGE_MS 合并，只动 transform/opacity 不挤布局。
  */
-export function WordCount({ store, noteId }: { store: EditorStore; noteId: string }) {
+export function WordCount({ store, note }: { store: EditorStore; note: NoteRef | null }) {
+  const noteId = note === null ? "" : noteKey(note);
   const body = useSyncExternalStore(
     store.subscribe,
-    () => store.bodyOf(noteId),
-    () => store.bodyOf(noteId),
+    () => (note === null ? "" : store.bodyOf(note)),
+    () => (note === null ? "" : store.bodyOf(note)),
   );
   const count = countChars(body);
-  const countRef = useRef<HTMLSpanElement | null>(null);
+  const stroke = useRef<HTMLSpanElement>(null);
   const shown = useRef<WordCountSample | null>(null);
-  const target = useRef<WordCountSample>({ noteId, count });
-  const timer = useRef<number | null>(null);
 
   useLayoutEffect(() => {
-    target.current = { noteId, count };
-    const node = countRef.current;
-    const last = shown.current;
-    if (last === null || last.noteId !== noteId) {
-      if (timer.current !== null) {
-        window.clearTimeout(timer.current);
-        timer.current = null;
-      }
-      shown.current = { noteId, count };
-      if (node !== null) {
-        cancelMotion(node);
-      }
+    const next = { noteId, count };
+    const direction = wordCountDirection(shown.current, next);
+    const line = stroke.current;
+    if (!line || direction === "none") {
+      shown.current = next;
       return;
     }
-    if (last.count === count) {
-      return;
-    }
-    const play = () => {
-      timer.current = null;
-      const from = shown.current;
-      const to = target.current;
-      if (from === null || from.noteId !== to.noteId) {
-        return;
-      }
-      shown.current = { noteId: to.noteId, count: to.count };
-      const direction = wordCountDirection(from, to);
-      const element = countRef.current;
-      if (element === null || direction === "none") {
-        return;
-      }
-      if (direction === "up") {
-        animateWordCountUp(element);
-      } else {
-        animateWordCountDown(element);
-      }
+    let animation: Animation | undefined;
+    const timer = window.setTimeout(() => {
+      shown.current = next;
+      animation = animateWordCount(line, direction);
+    }, WORD_COUNT_MERGE_MS);
+    return () => {
+      window.clearTimeout(timer);
+      animation?.cancel();
     };
-    if (timer.current === null) {
-      timer.current = window.setTimeout(play, WORD_COUNT_MERGE_MS);
-    }
   }, [noteId, count]);
-
-  useEffect(
-    () => () => {
-      if (timer.current !== null) {
-        window.clearTimeout(timer.current);
-      }
-    },
-    [],
-  );
 
   return (
     <span className="editor__words" title="字数" aria-label={`${count} 字`}>
-      <span className="editor__words-count" ref={countRef} aria-hidden="true">
+      <span className="editor__words-count" aria-hidden="true">
         {count}
+        <span className="editor__words-stroke" ref={stroke} />
       </span>
       <i aria-hidden="true">字</i>
     </span>

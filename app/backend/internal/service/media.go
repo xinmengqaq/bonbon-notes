@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 
 	"go.uber.org/zap"
@@ -19,10 +20,13 @@ type CoverInput struct {
 	Data string `json:"data"`
 }
 
-// ImageInput 是 SaveImage 的入参；Data 的写法与封面相同。
+// ImageInput 是 SaveImage 的入参；Data 的写法与封面相同，Path/BaseMTime/Gen 是目标证据。
 type ImageInput struct {
-	ID   string `json:"id"`
-	Data string `json:"data"`
+	ID        string `json:"id"`
+	Data      string `json:"data"`
+	Path      string `json:"path"`
+	BaseMTime int64  `json:"baseMtime"`
+	Gen       uint64 `json:"gen"`
 }
 
 // MediaHandler 是页面取封面与插图的协议处理器。
@@ -42,7 +46,7 @@ func MediaHandler(s *Service) http.Handler {
 func (s *Service) saveImage(in ImageInput) (any, error) {
 	tok := s.captureRoot()
 	syncPoint("SaveImage:captured")
-	if _, err := s.precheckImageTarget(tok, in.ID); err != nil {
+	if err := s.precheckImageTarget(tok, in); err != nil {
 		return nil, err
 	}
 	data, err := decodeImage(in.Data)
@@ -53,15 +57,22 @@ func (s *Service) saveImage(in ImageInput) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	// 缩放完再拿写锁核对发起时的根与索引：期间换库或删了这篇都不能写。
+	// 缩放完再拿写锁核对目标：期间换库、删了这篇或文件被换都不能写。
 	s.saveMu.Lock()
 	defer s.saveMu.Unlock()
-	root, _, err := s.resolveNoteForToken(tok, in.ID)
+	root, rel, err := s.resolveNoteTarget(tok, in.Gen, in.ID, in.Path)
 	if errors.Is(err, errNoRoot) {
 		return nil, errNoteNotFound
 	}
 	if err != nil {
 		return nil, err
+	}
+	loaded, err := loadNote(root, rel, in.ID)
+	if err != nil {
+		return nil, err
+	}
+	if loaded.info.ModTime().UnixMilli() != in.BaseMTime {
+		return nil, errExternallyChanged
 	}
 	if err := media.Write(root, f); err != nil {
 		return nil, writeError(err)
@@ -70,25 +81,23 @@ func (s *Service) saveImage(in ImageInput) (any, error) {
 	return f.Rel, nil
 }
 
-// precheckImageTarget 在解码前按请求发起时的根核对 id 存在且唯一。
-func (s *Service) precheckImageTarget(tok rootToken, id string) (string, error) {
+// precheckImageTarget 在解码前按请求证据核对根代际、目标路径与基线字段。
+func (s *Service) precheckImageTarget(tok rootToken, in ImageInput) error {
+	if err := requireBaseMTime(in.BaseMTime); err != nil {
+		return err
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	curHas := s.root != nil
-	if curHas != tok.has || s.rootGen != tok.gen || (tok.has && *s.root != tok.root) {
-		return "", errStaleRoot
-	}
 	if s.root == nil {
-		return "", errNoteNotFound
+		return errNoteNotFound
 	}
-	rels := s.paths[id]
-	if len(rels) == 0 {
-		return "", errNoteNotFound
+	if !tok.has || tok.root != *s.root || s.rootGen != tok.gen || in.Gen == 0 || in.Gen != tok.gen {
+		return errStaleRoot
 	}
-	if len(rels) > 1 {
-		return "", errAmbiguousID
+	if in.ID == "" || in.Path == "" || !slices.Contains(s.paths[in.ID], in.Path) {
+		return errNoteNotFound
 	}
-	return rels[0], nil
+	return nil
 }
 
 // coverBytes 解码封面参数；nil 和空串都表示这次没有新图。

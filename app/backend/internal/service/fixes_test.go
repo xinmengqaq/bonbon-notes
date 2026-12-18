@@ -66,7 +66,7 @@ func TestSaveBodyWaitingForRootSwitchRejectsTheOldLibraryRequest(t *testing.T) {
 	noteB := findNote(t, listed(t, s), "notes/三月.md")
 
 	res := whileCaptured(t, s, "SaveBody:captured", func() Result {
-		return s.SaveBody(SaveInput{ID: n.ID, Body: "\n旧库请求\n", BaseMTime: n.MTime})
+		return s.SaveBody(saveOf(s, n, "\n旧库请求\n"))
 	}, func() {
 		s.setRoot(rootB)
 		// 新库索引里也有同一个 id 的另一篇。
@@ -98,7 +98,7 @@ func TestUpdateMetaWaitingForRootSwitchRejectsTheOldLibraryRequest(t *testing.T)
 	title := "四月"
 
 	res := whileCaptured(t, s, "UpdateMeta:captured", func() Result {
-		return s.UpdateMeta(MetaInput{ID: n.ID, Title: &title})
+		return s.UpdateMeta(MetaInput{ID: n.ID, Path: n.Path, BaseMTime: n.MTime, Gen: genOf(s), Title: &title})
 	}, func() {
 		s.setRoot(rootB)
 		noteB := noteFromTest(t, rootB, "notes/同ID.md", n.ID)
@@ -154,7 +154,7 @@ func TestSaveBodyWaitingForExternalRenameOrDeleteDoesNotRecreateOldPath(t *testi
 			old := filepath.Join(root, "notes", "三月.md")
 			before := readFile(t, old)
 			res := whileCaptured(t, s, "SaveBody:captured", func() Result {
-				return s.SaveBody(SaveInput{ID: n.ID, Body: "\n不该写\n", BaseMTime: n.MTime})
+				return s.SaveBody(saveOf(s, n, "\n不该写\n"))
 			}, func() {
 				if err := during(root, old); err != nil {
 					t.Fatal(err)
@@ -185,7 +185,7 @@ func TestUpdateMetaWaitingForExternalRenameOrDeleteDoesNotWriteStalePath(t *test
 			old := filepath.Join(root, "notes", "三月.md")
 			title := "四月"
 			res := whileCaptured(t, s, "UpdateMeta:captured", func() Result {
-				return s.UpdateMeta(MetaInput{ID: n.ID, Title: &title})
+				return s.UpdateMeta(MetaInput{ID: n.ID, Path: n.Path, BaseMTime: n.MTime, Gen: genOf(s), Title: &title})
 			}, func() {
 				if err := during(root, old); err != nil {
 					t.Fatal(err)
@@ -214,12 +214,12 @@ func TestOpenNoteMenuDoesNotHoldTheWriteLockAndRechecksPath(t *testing.T) {
 		var saveRes Result
 		popupNoteMenu = func(menu *mygo.Menu, _ context.Context, _, _ int) {
 			// 菜单等待用户期间不能持着 saveMu，否则保存会被卡住。
-			saveRes = s.SaveBody(SaveInput{ID: n.ID, Body: "\n菜单期间保存\n", BaseMTime: mustFindMTime(t, s, n.ID)})
+			saveRes = s.SaveBody(SaveInput{ID: n.ID, Path: n.Path, Body: "\n菜单期间保存\n", BaseMTime: mustFindMTime(t, s, n.ID), Gen: genOf(s)})
 			menu.Items()[0].Click(menu.Items()[0], nil)
 		}
 		showInFolder = func(string) {}
 		_ = root
-		res := s.OpenNoteMenu(context.Background(), NoteMenuInput{ID: n.ID})
+		res := s.OpenNoteMenu(context.Background(), NoteMenuInput{ID: n.ID, Path: n.Path, Gen: genOf(s)})
 		if !res.OK || res.Data != "edit" {
 			t.Fatalf("OpenNoteMenu() = %+v, want edit", res)
 		}
@@ -228,7 +228,7 @@ func TestOpenNoteMenuDoesNotHoldTheWriteLockAndRechecksPath(t *testing.T) {
 		}
 	})
 
-	t.Run("root switch during menu re-resolves show-in-folder", func(t *testing.T) {
+	t.Run("root switch during menu invalidates the old target", func(t *testing.T) {
 		rootA := t.TempDir()
 		writeNote(t, rootA, "notes/三月.md", fullNote)
 		s := startWith(t, rootA)
@@ -251,13 +251,12 @@ func TestOpenNoteMenuDoesNotHoldTheWriteLockAndRechecksPath(t *testing.T) {
 			items := menu.Items()
 			items[3].Click(items[3], nil)
 		}
-		res := s.OpenNoteMenu(context.Background(), NoteMenuInput{ID: n.ID})
+		res := s.OpenNoteMenu(context.Background(), NoteMenuInput{ID: n.ID, Path: n.Path, Gen: genOf(s)})
 		if !res.OK || res.Data != "" {
 			t.Fatalf("OpenNoteMenu() = %+v, want ok with no page action", res)
 		}
-		want := filepath.Join(rootB, "notes", "新库.md")
-		if shown != want {
-			t.Errorf("showInFolder got %q, want the re-resolved new path %q", shown, want)
+		if shown != "" {
+			t.Errorf("showInFolder got %q, want no action for an old-library menu", shown)
 		}
 	})
 }
@@ -348,7 +347,7 @@ func TestDuplicateRetriesAfterExternalNameAndKeepsSourceCover(t *testing.T) {
 			writeNote(t, root, "notes/三月 (2).md", "外部副本\n")
 		}
 	}
-	dup := mustDuplicate(t, s, src.ID)
+	dup := mustDuplicate(t, s, src)
 	if dup.Path != "notes/三月 (3).md" {
 		t.Fatalf("Duplicate() path = %q, want notes/三月 (3).md", dup.Path)
 	}
@@ -393,7 +392,7 @@ func TestDuplicateRechecksSourceBeforeRetry(t *testing.T) {
 			writeNote(t, root, "notes/三月.md", "---\nid: 7f3a2c\n---\n被外部改了\n")
 		}
 	}
-	res := s.Duplicate(src.ID)
+	res := s.Duplicate(refOf(s, src))
 	if res.OK || res.Code != 2004 {
 		t.Fatalf("Duplicate() = %+v, want 2004 after the source changed before retry", res)
 	}
@@ -422,7 +421,7 @@ func TestUpdateMetaRetriesRenameAndKeepsSourceOnExternalCollision(t *testing.T) 
 		}
 	}
 	title := "四月"
-	got := mustUpdateMeta(t, s, MetaInput{ID: n.ID, Title: &title})
+	got := mustUpdateMeta(t, s, MetaInput{ID: n.ID, Path: n.Path, BaseMTime: n.MTime, Gen: genOf(s), Title: &title})
 	if got.Path != "notes/四月 (2).md" {
 		t.Fatalf("UpdateMeta() path = %q, want notes/四月 (2).md", got.Path)
 	}
@@ -442,7 +441,7 @@ func TestUpdateMetaRetriesRenameAndKeepsSourceOnExternalCollision(t *testing.T) 
 		t.Errorf("index = %v", paths)
 	}
 	// 之后还能继续保存到新路径。
-	saved := s.SaveBody(SaveInput{ID: n.ID, Body: "\n改名后保存\n", BaseMTime: got.MTime})
+	saved := s.SaveBody(SaveInput{ID: n.ID, Path: got.Path, Body: "\n改名后保存\n", BaseMTime: got.MTime, Gen: genOf(s)})
 	if !saved.OK {
 		t.Fatalf("SaveBody() after retried rename = %+v", saved)
 	}
@@ -462,7 +461,7 @@ func TestUpdateMetaRetriesRenameWithCoverChangeWithoutLosingOldCover(t *testing.
 		}
 	}
 	title := "四月"
-	got := mustUpdateMeta(t, s, MetaInput{ID: n.ID, Title: &title, Cover: &CoverInput{Data: b64(coverPNG(t, 8, 8, true))}})
+	got := mustUpdateMeta(t, s, MetaInput{ID: n.ID, Path: n.Path, BaseMTime: n.MTime, Gen: genOf(s), Title: &title, Cover: &CoverInput{Data: b64(coverPNG(t, 8, 8, true))}})
 	if got.Path != "notes/四月 (2).md" || got.Cover == "" || got.Cover == "covers/7f3a2c.webp" {
 		t.Fatalf("got = %+v, want renamed path with a fresh cover", got)
 	}
@@ -491,7 +490,7 @@ func TestUpdateMetaRechecksSourceBeforeRetry(t *testing.T) {
 		}
 	}
 	title := "四月"
-	res := s.UpdateMeta(MetaInput{ID: n.ID, Title: &title})
+	res := s.UpdateMeta(MetaInput{ID: n.ID, Path: n.Path, BaseMTime: n.MTime, Gen: genOf(s), Title: &title})
 	if res.OK || res.Code != 2004 {
 		t.Fatalf("UpdateMeta() = %+v, want 2004 when the source changed before retry", res)
 	}
@@ -543,7 +542,7 @@ func TestUpdateMetaRetryPreservesSourceMissingAndReadFailure(t *testing.T) {
 				tc.breakSrc(t, filepath.Join(root, "notes", "三月.md"))
 			}
 			title := "四月"
-			res := s.UpdateMeta(MetaInput{ID: n.ID, Title: &title})
+			res := s.UpdateMeta(MetaInput{ID: n.ID, Path: n.Path, BaseMTime: n.MTime, Gen: genOf(s), Title: &title})
 			if res.OK || res.Code != tc.wantCode || res.Op != "UpdateMeta" {
 				t.Fatalf("UpdateMeta() = %+v, want %d from UpdateMeta", res, tc.wantCode)
 			}
@@ -597,7 +596,7 @@ func TestDuplicateRetryPreservesSourceMissingAndReadFailure(t *testing.T) {
 				writeNote(t, root, "notes/三月 (2).md", "外部同名\n")
 				tc.breakSrc(t, filepath.Join(root, "notes", "三月.md"))
 			}
-			res := s.Duplicate(src.ID)
+			res := s.Duplicate(refOf(s, src))
 			if res.OK || res.Code != tc.wantCode || res.Op != "Duplicate" {
 				t.Fatalf("Duplicate() = %+v, want %d from Duplicate", res, tc.wantCode)
 			}

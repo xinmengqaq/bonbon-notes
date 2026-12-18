@@ -8,6 +8,9 @@ import "./tokens.css";
 import "./motion.css";
 import "./themes/blossom.css";
 import "./themes/editor-map.css";
+import "./themes/blossom-editor.css";
+
+export { blossomSwatches } from "./themes/blossom.ts";
 
 export { BrandMark } from "./components/BrandMark.tsx";
 export type { BrandMarkProps } from "./components/BrandMark.tsx";
@@ -28,6 +31,7 @@ export { InlineNotice } from "./components/InlineNotice.tsx";
 export type { InlineNoticeProps, InlineNoticeTone } from "./components/InlineNotice.tsx";
 export { Menu } from "./components/Menu.tsx";
 export type { MenuItem, MenuProps } from "./components/Menu.tsx";
+export { Select } from "./components/Select.tsx";
 export { Tag } from "./components/Tag.tsx";
 export type { TagProps } from "./components/Tag.tsx";
 export { TagInput } from "./components/TagInput.tsx";
@@ -41,6 +45,8 @@ export type { TooltipProps, TooltipSide } from "./components/Tooltip.tsx";
 export { Icon } from "./icons.ts";
 export type { IconName } from "./icons.ts";
 export {
+  chapterScroll,
+  markChapter,
   animateBootCard,
   animateDialogIn,
   animateDialogOut,
@@ -61,8 +67,7 @@ export {
   animateToastOut,
   animateTooltipIn,
   animateTooltipOut,
-  animateWordCountDown,
-  animateWordCountUp,
+  animateWordCount,
   cancelMotion,
   captureRowPositions,
   motionExitMs,

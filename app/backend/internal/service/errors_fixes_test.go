@@ -75,7 +75,7 @@ func TestCreateWritesTheRootEvenWhenLegacyNotesIsAFile(t *testing.T) {
 	content := occupyDirWithFile(t, root, "notes")
 	title := "待办"
 
-	res := s.Create(MetaInput{Title: &title})
+	res := s.Create(withGen(s, MetaInput{Title: &title}))
 
 	if !res.OK {
 		t.Fatalf("Create() = %+v, want success without touching notes/", res)
@@ -99,7 +99,7 @@ func TestCreateWithCoverFailsWithWriteFailedWhenCoversIsAFile(t *testing.T) {
 	content := occupyDirWithFile(t, root, library.CoversDir)
 	title := "带封面"
 
-	res := s.Create(MetaInput{Title: &title, Cover: &CoverInput{Data: b64(coverPNG(t, 8, 8, true))}})
+	res := s.Create(withGen(s, MetaInput{Title: &title, Cover: &CoverInput{Data: b64(coverPNG(t, 8, 8, true))}}))
 
 	if res.OK || res.Code != int(errs.WriteFailed) || res.Op != "Create" {
 		t.Fatalf("Create() = %+v, want 2002 WriteFailed with op Create", res)
@@ -121,7 +121,7 @@ func TestUpdateMetaCoverFailsWithWriteFailedWhenCoversIsAFile(t *testing.T) {
 	before := readFile(t, path)
 	content := occupyDirWithFile(t, root, library.CoversDir)
 
-	res := s.UpdateMeta(MetaInput{ID: n.ID, Cover: &CoverInput{Data: b64(coverPNG(t, 8, 8, true))}})
+	res := s.UpdateMeta(MetaInput{ID: n.ID, Path: n.Path, BaseMTime: n.MTime, Gen: genOf(s), Cover: &CoverInput{Data: b64(coverPNG(t, 8, 8, true))}})
 
 	if res.OK || res.Code != int(errs.WriteFailed) || res.Op != "UpdateMeta" {
 		t.Fatalf("UpdateMeta() = %+v, want 2002 WriteFailed with op UpdateMeta", res)
@@ -150,7 +150,7 @@ func TestDuplicateCoverFailsWithWriteFailedWhenCoversIsAFile(t *testing.T) {
 	}
 	content := occupyDirWithFile(t, root, library.CoversDir)
 
-	res := s.Duplicate(src.ID)
+	res := s.Duplicate(refOf(s, src))
 
 	if res.OK || res.Code != int(errs.WriteFailed) || res.Op != "Duplicate" {
 		t.Fatalf("Duplicate() = %+v, want 2002 WriteFailed with op Duplicate", res)
@@ -181,7 +181,7 @@ func TestSaveImageFailsWithWriteFailedWhenMediaIsAFile(t *testing.T) {
 	before := readFile(t, notePath)
 	content := occupyDirWithFile(t, root, library.MediaDir)
 
-	res := s.SaveImage(ImageInput{ID: n.ID, Data: b64(coverPNG(t, 8, 8, true))})
+	res := s.SaveImage(imageOf(s, n, b64(coverPNG(t, 8, 8, true))))
 
 	if res.OK || res.Code != int(errs.WriteFailed) || res.Op != "SaveImage" {
 		t.Fatalf("SaveImage() = %+v, want 2002 WriteFailed with op SaveImage", res)
@@ -205,7 +205,7 @@ func TestSaveBodyReadFailureStaysReadFailed(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	res := s.SaveBody(SaveInput{ID: n.ID, Body: "\n不该写\n", BaseMTime: n.MTime})
+	res := s.SaveBody(saveOf(s, n, "\n不该写\n"))
 
 	if res.OK || res.Code != int(errs.ReadFailed) || res.Op != "SaveBody" {
 		t.Fatalf("SaveBody() = %+v, want 2003 ReadFailed", res)

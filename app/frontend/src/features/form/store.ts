@@ -1,34 +1,37 @@
 import type { Outcome } from "../../shared/call.ts";
 import { messageOf } from "../../shared/errors.ts";
-import type { Note } from "../../shared/types.ts";
+import type { Note, NoteTarget } from "../../shared/types.ts";
 
-/** 新建一篇；标题、标签与封面一次发给 Create，id 由后端生成。 */
+/** 新建一篇；标题、标签与封面一次发给 Create，id 与库代际由 api 生成。 */
 export type CreateNote = (input: {
   title: string;
   tags: string[];
   cover?: { data: string };
 }) => Promise<Outcome<Note>>;
 
-/** 表单提交的标题、标签与封面一次发给 UpdateMeta；后端负责规整与校验。 */
-export type SaveMeta = (input: {
-  id: string;
+/** 表单提交的标题、标签与封面一次发给 UpdateMeta；目标证据来自打开表单时捕获的快照。 */
+export type SaveMeta = (target: NoteTarget, input: {
   title: string;
   tags: string[];
   cover?: { data: string };
 }) => Promise<Outcome<Note>>;
 
-/** 提交成功后返回这篇笔记；created 告诉调用方要不要打开新页签。 */
+/** 把捕获的目标快照换成同一会话最新的本地成功写入版本；没有记录时原样返回。 */
+export type ResolveTarget = (target: NoteTarget) => NoteTarget;
+
+/** 提交成功后返回这篇笔记；created 告诉调用方要不要打开新页签，previousTarget 供根层迁移目标。 */
 export interface SubmitResult {
   note: Note;
   created: boolean;
+  previousTarget: NoteTarget | null;
 }
 
 export interface FormState {
   open: boolean;
   /** 新建还是编辑；决定提交走 Create 还是 UpdateMeta，也决定弹窗标题。 */
   mode: "create" | "edit";
-  /** 正在编辑的笔记 id；新建与关闭时为空串。 */
-  id: string;
+  /** 正在编辑的目标证据；新建与关闭时为 null。 */
+  target: NoteTarget | null;
   title: string;
   tags: string[];
   /** 标签输入框里还没变成气泡的那段文字。 */
@@ -47,8 +50,8 @@ export interface FormState {
 
 export interface FormStore {
   get(): FormState;
-  /** 用当前副本预填；提交中不接受新的打开请求。 */
-  open(note: Note): void;
+  /** 用当前副本预填并捕获打开时的目标快照；提交中不接受新的打开请求。 */
+  open(note: Note, target: NoteTarget): void;
   /** 打开空白表单新建一篇；提交中不接受。 */
   openCreate(): void;
   setTitle(title: string): void;
@@ -69,7 +72,7 @@ export interface FormStore {
 const CLOSED: FormState = {
   open: false,
   mode: "edit",
-  id: "",
+  target: null,
   title: "",
   tags: [],
   tagDraft: "",
@@ -119,6 +122,7 @@ export function createFormStore(
   create: CreateNote,
   saveMeta: SaveMeta,
   readImage: (file: File) => Promise<string> = readImageAsDataUrl,
+  resolveTarget: ResolveTarget = (target) => target,
 ): FormStore {
   let state: FormState = CLOSED;
   /** 读图是异步的：弹窗关了或重新打开后，迟到的结果不能落进另一篇的表单。 */
@@ -141,7 +145,7 @@ export function createFormStore(
       return state;
     },
 
-    open(note) {
+    open(note, target) {
       if (state.pending) {
         return;
       }
@@ -151,7 +155,7 @@ export function createFormStore(
       set({
         open: true,
         mode: "edit",
-        id: note.id,
+        target: { ...target },
         title: note.title,
         tags: [...note.tags],
         tagDraft: "",
@@ -174,7 +178,7 @@ export function createFormStore(
       set({
         open: true,
         mode: "create",
-        id: "",
+        target: null,
         title: "",
         tags: [],
         tagDraft: "",
@@ -307,12 +311,20 @@ export function createFormStore(
       const withCover = <T extends { title: string; tags: string[] }>(input: T) =>
         coverData === null ? input : { ...input, cover: { data: coverData } };
 
+      const target = state.target;
+      if (mode === "edit" && target === null) {
+        set({ ...state, pending: false, error: messageOf(undefined), errorField: null });
+        return null;
+      }
+
+      // 刚读完图再解析：这期间本地自动保存/元数据更新成功后的版本也要带上。
+      const previousTarget = mode === "edit" && target !== null ? resolveTarget(target) : null;
       let outcome: Outcome<Note>;
       try {
         outcome =
           mode === "create"
             ? await create(withCover({ title: state.title, tags }))
-            : await saveMeta(withCover({ id: state.id, title: state.title, tags }));
+            : await saveMeta(previousTarget!, withCover({ title: state.title, tags }));
       } catch {
         outcome = { ok: false, code: 0, message: messageOf(undefined) };
       }
@@ -322,7 +334,11 @@ export function createFormStore(
       }
       if (outcome.ok) {
         set(CLOSED);
-        return { note: outcome.data, created: mode === "create" };
+        return {
+          note: outcome.data,
+          created: mode === "create",
+          previousTarget: mode === "edit" ? previousTarget : null,
+        };
       }
       set({ ...state, pending: false, error: outcome.message, errorField: fieldOf(outcome.code) });
       return null;

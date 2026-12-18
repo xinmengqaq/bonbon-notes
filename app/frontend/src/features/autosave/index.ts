@@ -7,4 +7,14 @@ export type { SaveButtonState } from "./saveButton.ts";
 export { installCloseAsk } from "./closeAsk.ts";
 export { installFlush } from "./flush.ts";
 export { createAutosaveStore } from "./store.ts";
-export type { AutosaveDeps, AutosaveStore, CloseChoice, SaveFailure, Timers } from "./store.ts";
+export type {
+  AutosaveDeps,
+  AutosaveStore,
+  BlockedFailure,
+  CloseChoice,
+  SaveFailure,
+  SaveFailureAction,
+  SaveFailureKind,
+  TargetSaveResult,
+  Timers,
+} from "./store.ts";

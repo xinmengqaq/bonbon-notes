@@ -15,6 +15,8 @@ import {
 } from "../../ui-kit/index.ts";
 import type { RowPositions } from "../../ui-kit/index.ts";
 import type { LibraryView, NoteRow } from "./store.ts";
+import { noteKey } from "../../shared/target.ts";
+import type { NoteTarget } from "../../shared/types.ts";
 import "./library.css";
 
 /** 目录菜单里的一个动作：id 交给 app 的动作表，目录不判断业务。 */
@@ -40,11 +42,11 @@ export interface LibraryProps {
   search: ReactNode;
   /** 标签气泡，由 tag-filter 模块画。 */
   tags: ReactNode;
-  /** 当前页签对应的笔记 id；选中态比的是 id。 */
-  activeId: string | null;
+  /** 当前页签对应的目标身份键；同 id 两份文件按路径区分选中态。 */
+  activeKey: string | null;
   /** 封面相对路径换页面能加载的地址；由 app 传。 */
   coverUrl: (cover: string) => string;
-  onOpen: (id: string) => void;
+  onOpen: (target: NoteTarget) => void;
   /** 新建一篇；目录还在载入或载入失败时按钮不可用。 */
   onCreate: () => void;
   /** 手动按最近更新重新排序；不自动随保存重排。 */
@@ -53,11 +55,15 @@ export interface LibraryProps {
   emptyRecovery?: LibraryEmptyAction;
   /** 笔记动作（编辑 / 复制一份 / 删除），由 app 从动作表传入。 */
   noteActions: readonly NoteActionItem[];
-  /** 菜单选中动作：只回传动作 id 与笔记 id，确认与弹窗归 app。 */
-  onAction: (actionId: string, noteId: string) => void;
-  /** 行右键：后端弹原生菜单，结果交回 app 走同一个动作表。 */
-  onNoteMenu: (id: string, x: number, y: number) => void;
+  /** 菜单选中动作：回传动作 id 与点击行的目标快照，确认与弹窗归 app。 */
+  onAction: (actionId: string, target: NoteTarget) => void;
+  /** 行右键：捕获行的目标快照后弹原生菜单，结果交回 app 走同一个动作表。 */
+  onNoteMenu: (target: NoteTarget, x: number, y: number) => void;
   onRetry: () => void;
+}
+
+function rowTarget(row: NoteRow): NoteTarget {
+  return { id: row.id, path: row.path, baseMtime: row.mtime };
 }
 
 /** 目录：列出整库的笔记，点一行打开页签；筛选与动作分发都是 app 组合出来的。 */
@@ -67,7 +73,7 @@ export function Library({
   rows,
   search,
   tags,
-  activeId,
+  activeKey,
   coverUrl,
   onOpen,
   onCreate,
@@ -80,7 +86,7 @@ export function Library({
 }: LibraryProps) {
   const body = useRef<HTMLDivElement>(null);
   const sortIcon = useRef<HTMLSpanElement>(null);
-  const knownIds = useRef(new Set<string>());
+  const knownKeys = useRef(new Set<string>());
   const readyEntered = useRef(false);
   const pendingReorder = useRef<RowPositions | null>(null);
   const ready = view.status === "ready";
@@ -88,26 +94,26 @@ export function Library({
   useLayoutEffect(() => {
     if (!ready) {
       readyEntered.current = false;
-      knownIds.current = new Set();
+      knownKeys.current = new Set();
       pendingReorder.current = null;
       return;
     }
-    const currentAll = new Set(allRows.map((row) => row.id));
+    const currentAll = new Set(allRows.map((row) => row.path));
     if (!readyEntered.current) {
       readyEntered.current = true;
-      knownIds.current = currentAll;
+      knownKeys.current = currentAll;
       if (body.current !== null) {
         staggerRows(body.current);
       }
     } else {
-      const fresh = new Set([...currentAll].filter((id) => !knownIds.current.has(id)));
-      knownIds.current = currentAll;
+      const fresh = new Set([...currentAll].filter((path) => !knownKeys.current.has(path)));
+      knownKeys.current = currentAll;
       if (fresh.size > 0 && body.current !== null) {
         const entering = [
           ...body.current.querySelectorAll<HTMLElement>(".note-row"),
         ].filter(
           (element) =>
-            element.dataset.noteId !== undefined && fresh.has(element.dataset.noteId),
+            element.dataset.noteKey !== undefined && fresh.has(element.dataset.noteKey),
         );
         animateRowsEnter(entering);
       }
@@ -207,7 +213,7 @@ export function Library({
               <Note
                 key={row.path}
                 row={row}
-                active={row.id === activeId}
+                active={noteKey(row) === activeKey}
                 coverUrl={coverUrl}
                 onOpen={onOpen}
                 actions={noteActions}
@@ -234,34 +240,35 @@ function Note({
   row: NoteRow;
   active: boolean;
   coverUrl: (cover: string) => string;
-  onOpen: (id: string) => void;
+  onOpen: (target: NoteTarget) => void;
   actions: readonly NoteActionItem[];
-  onAction: (actionId: string, noteId: string) => void;
-  onNoteMenu: (id: string, x: number, y: number) => void;
+  onAction: (actionId: string, target: NoteTarget) => void;
+  onNoteMenu: (target: NoteTarget, x: number, y: number) => void;
 }) {
   /** 加载失败的封面地址；换新封面后地址变了就重新尝试。 */
   const [failedCover, setFailedCover] = useState<string | null>(null);
   const cover = row.cover === undefined || row.cover === "" ? null : coverUrl(row.cover);
+  const target = rowTarget(row);
 
   return (
     <div
       className="note-row"
       data-row
-      data-note-id={row.id}
+      data-note-key={row.path}
       onContextMenu={(event) => {
         // 右键交给 mygo 的原生菜单；默认的 WebView 菜单是英文的，也不带笔记动作。
         event.preventDefault();
         const rect = event.currentTarget.getBoundingClientRect();
         const x = Math.round(event.clientX === 0 ? rect.left + 24 : event.clientX);
         const y = Math.round(event.clientY === 0 ? rect.top + rect.height / 2 : event.clientY);
-        onNoteMenu(row.id, x, y);
+        onNoteMenu(target, x, y);
       }}
     >
       <button
         type="button"
         className={active ? "note note--on" : "note"}
         aria-current={active ? "page" : undefined}
-        onClick={() => onOpen(row.id)}
+        onClick={() => onOpen(target)}
       >
         <span className="note__cover" aria-hidden="true">
           {cover === null ? null : (
@@ -305,7 +312,7 @@ function Note({
         label="笔记更多"
         items={actions.map((action) => ({
           label: action.label,
-          onSelect: () => onAction(action.id, row.id),
+          onSelect: () => onAction(action.id, target),
         }))}
       />
     </div>

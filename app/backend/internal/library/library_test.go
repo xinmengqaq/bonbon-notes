@@ -48,6 +48,35 @@ func TestScanFindsEveryMarkdownFileButOurs(t *testing.T) {
 	}
 }
 
+func TestScanExcludesOnlyRootLevelAppDirectories(t *testing.T) {
+	root := t.TempDir()
+	for _, rel := range []string{
+		"media/旧附件.md",
+		".bonbon-notes/media/内部.md",
+		"archive/media/笔记.md",
+		"notes/covers/说明.md",
+		"archive/.bonbon-notes/内部.md",
+		"notes/.staged/草稿.md",
+	} {
+		write(t, root, rel)
+	}
+	got, err := Scan(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"archive/.bonbon-notes/内部.md",
+		"archive/media/笔记.md",
+		"notes/.staged/草稿.md",
+		"notes/covers/说明.md",
+	}
+	sort.Strings(got)
+	sort.Strings(want)
+	if !slices.Equal(got, want) {
+		t.Errorf("Scan() = %v, want %v", got, want)
+	}
+}
+
 func TestScanReportsAnUnavailableRoot(t *testing.T) {
 	if _, err := Scan(filepath.Join(t.TempDir(), "没插上的盘")); !errors.Is(err, ErrUnavailable) {
 		t.Errorf("Scan(missing root) err = %v, want ErrUnavailable", err)

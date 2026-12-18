@@ -57,9 +57,9 @@ func TestResultShapesOnTheWire(t *testing.T) {
 		want string
 	}{
 		{"cancelled pick", ok(nil), `{"ok":true}`},
-		{"picked root", ok(Root{Path: root}), `{"ok":true,"data":{"path":"D:\\笔记"}}`},
-		{"no root yet", ok(BootState{}), `{"ok":true,"data":{"root":null}}`},
-		{"with root", ok(BootState{Root: &root}), `{"ok":true,"data":{"root":"D:\\笔记"}}`},
+		{"picked root", ok(Root{Path: root, Gen: 7}), `{"ok":true,"data":{"path":"D:\\笔记","gen":7}}`},
+		{"no root yet", ok(BootState{}), `{"ok":true,"data":{"root":null,"gen":0,"pendingKnown":false}}`},
+		{"with root", ok(BootState{Root: &root, Gen: 5}), `{"ok":true,"data":{"root":"D:\\笔记","gen":5,"pendingKnown":false}}`},
 		{"failure", fail(errs.RootNotWritable, "PickRoot", ""), `{"ok":false,"code":4003,"op":"PickRoot"}`},
 		{"empty list", ok([]string{}), `{"ok":true,"data":[]}`},
 	} {
@@ -117,11 +117,15 @@ func TestStartWithoutRootReportsNoRoot(t *testing.T) {
 
 	res := s.BootState()
 	state, isState := res.Data.(BootState)
-	if !res.OK || !isState || state.Root != nil {
-		t.Fatalf("BootState() = %+v, want ok with root null", res)
+	if !res.OK || !isState || state.Root != nil || state.Gen == 0 {
+		t.Fatalf("BootState() = %+v, want ok with root null and current gen", res)
 	}
 	if _, err := os.Stat(filepath.Join(s.appData, "config.json")); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("starting must not write a config before a root is picked: %v", err)
+	}
+	list := s.List()
+	if data, ok := list.Data.(ListData); !list.OK || !ok || data.Gen != state.Gen || len(data.Notes) != 0 {
+		t.Errorf("List() without root = %+v, want empty notes at gen %d", list, state.Gen)
 	}
 }
 

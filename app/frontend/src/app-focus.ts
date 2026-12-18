@@ -7,6 +7,7 @@
 export interface DialogFocusTarget {
   mode: "create" | "edit";
   noteId: string;
+  notePath: string;
   trigger: HTMLElement | null;
 }
 
@@ -17,9 +18,12 @@ export function restoreDialogFocus(closed: DialogFocusTarget): void {
     return;
   }
   if (closed.mode === "edit" && closed.noteId !== "") {
-    const row = document.querySelector<HTMLElement>(
-      `.note-row[data-note-id="${CSS.escape(closed.noteId)}"] .note`,
-    );
+    const row =
+      closed.notePath !== ""
+        ? document.querySelector<HTMLElement>(
+            `.note-row[data-note-key="${CSS.escape(closed.notePath)}"] .note`,
+          )
+        : null;
     if (row !== null) {
       row.focus({ preventScroll: true });
       return;

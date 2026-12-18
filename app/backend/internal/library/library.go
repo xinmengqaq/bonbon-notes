@@ -13,7 +13,7 @@ import (
 // ErrUnavailable 表示库根不在或不是文件夹；不要当成空库，否则用户会以为笔记丢了。
 var ErrUnavailable = errors.New("library: the root is unavailable")
 
-// ours 是应用自己的目录，Scan 扫描时整棵跳过；旧布局目录继续跳过，旧库里的附件不列成笔记。
+// ours 是应用占用名的集合；只有库根的直接子目录才算应用目录，嵌套同名目录归用户。
 var ours = map[string]bool{
 	AppDir:           true,
 	LegacyCoversDir:  true,
@@ -32,9 +32,14 @@ func Scan(root string) ([]string, error) {
 		if err != nil {
 			return err
 		}
+		rel, err := filepath.Rel(root, p)
+		if err != nil {
+			return err
+		}
+		relSlash := filepath.ToSlash(rel)
 		if d.IsDir() {
-			name := d.Name()
-			if p != root && ours[name] {
+			// 只认库根下的应用目录与旧布局；archive/media、notes/covers 这类嵌套目录照常扫描。
+			if p != root && !strings.Contains(relSlash, "/") && ours[d.Name()] {
 				return filepath.SkipDir
 			}
 			return nil
@@ -42,11 +47,7 @@ func Scan(root string) ([]string, error) {
 		if !strings.EqualFold(filepath.Ext(p), ".md") {
 			return nil
 		}
-		rel, err := filepath.Rel(root, p)
-		if err != nil {
-			return err
-		}
-		rels = append(rels, filepath.ToSlash(rel))
+		rels = append(rels, relSlash)
 		return nil
 	})
 	if err != nil {

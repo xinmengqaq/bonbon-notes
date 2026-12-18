@@ -9,21 +9,34 @@ export interface CoverInput {
   data: string;
 }
 
-/** ImageInput 是 SaveImage 的入参；Data 的写法与封面相同。 */
+export interface Fonts {
+  body: string;
+  code: string;
+}
+
+/** ImageInput 是 SaveImage 的入参；Data 的写法与封面相同，Path/BaseMTime/Gen 是目标证据。 */
 export interface ImageInput {
   id: string;
   data: string;
+  path: string;
+  baseMtime: number;
+  gen: number;
 }
 
 /**
- * MetaInput 是 UpdateMeta 的入参；字段为 nil 表示这次不改它，Tags 传空数组表示清空，
- * Cover 传 {data:""} 表示去掉封面。
+ * MetaInput 是 UpdateMeta / Create 的入参；字段为 nil 表示这次不改它，Tags 传空数组表示清空，
+ * Cover 传 {data:""} 表示去掉封面；Body 只在 Create 时用于一次写入正文。
+ * UpdateMeta 要求 Path/BaseMTime/Gen 目标证据且拒绝 Body；Create 只要求 Gen。
  */
 export interface MetaInput {
   id: string;
   title?: string;
   tags?: string[];
   cover?: CoverInput;
+  body?: string;
+  path: string;
+  baseMtime: number;
+  gen: number;
 }
 
 export interface Note {
@@ -38,11 +51,24 @@ export interface Note {
   mtime: number;
 }
 
-/** NoteMenuInput 是 OpenNoteMenu 的入参；X/Y 是页面坐标（CSS 像素），菜单开在右键处。 */
+/**
+ * NoteMenuInput 是 OpenNoteMenu 的入参；X/Y 是页面坐标（CSS 像素），菜单开在右键处。
+ * Path/ID/Gen 是打开菜单时选中的目标证据，菜单期间换库或换身份不能让旧菜单落到同 ID 的另一份文件上。
+ */
 export interface NoteMenuInput {
   id: string;
+  path: string;
+  gen: number;
   x: number;
   y: number;
+}
+
+/** NoteRefInput 是 Duplicate / Delete 的入参：同一 id 有多份时必须靠 Path 选中那一份。 */
+export interface NoteRefInput {
+  id: string;
+  path: string;
+  baseMtime: number;
+  gen: number;
 }
 
 /**
@@ -58,11 +84,13 @@ export interface Result {
   detail?: string;
 }
 
-/** SaveInput 是 SaveBody 的入参；BaseMTime 是页面手里那版文件的 mtime（Unix 毫秒）。 */
+/** SaveInput 是 SaveBody 的入参；Path/BaseMTime/Gen 是页面发起保存时手里那篇的目标证据。 */
 export interface SaveInput {
   id: string;
+  path: string;
   body: string;
   baseMtime: number;
+  gen: number;
 }
 
 /** SettingsInput 是 UpdateSettings 的入参：主题与代码块偏好。 */
@@ -71,11 +99,16 @@ export interface SettingsInput {
   codeBlock: string;
 }
 
-/** UpdateDownloadInput 是 DownloadUpdate 的入参；URL/FileName 来自 GitHub Release 资产列表，Size 用来校验完整性。 */
+/**
+ * UpdateDownloadInput 是 DownloadUpdate 的入参；URL/FileName 来自 GitHub Release 资产列表，Size 用来校验完整性。
+ * Version 是官方 release 版本（可空），SHA256 是官方资产摘要（可空）；后端仍独立查询官方元数据核对。
+ */
 export interface UpdateDownloadInput {
   url: string;
   fileName: string;
   size: number;
+  version: string;
+  sha256: string;
 }
 
 /** UpdateProgress 是下载中推给页面的进度；Source 为 mirror / direct。 */
@@ -87,13 +120,16 @@ export interface UpdateProgress {
 
 /**
  * WatchEvent 是推给页面的外部改动；Kind 为 added / updated / removed。
- * removed 只带 ID 与 Path；added / updated 带整篇 Note。
+ * removed 只带 ID 与 Path；added / updated 带整篇 Note 与新 Path。
+ * PreviousPath 只在同一身份一对一改名时为旧路径；Gen 是生成这条变化时的库代际。
  */
 export interface WatchEvent {
   kind: string;
+  gen: number;
   note?: Note;
   id?: string;
   path?: string;
+  previousPath?: string;
 }
 
 // ---- Services ----
@@ -103,11 +139,16 @@ export const Service = {
   /** Create 带封面时写封面 + 写 md 一次事务；没有封面仍是单文件原子写。 */
   create: bind<[MetaInput], Result>("Service.Create", (in_: MetaInput) => [in_]),
   /** Delete 走系统回收站；md 与自己的封面各走一次，失败时按设计回滚。 */
-  delete: bind<[string], Result>("Service.Delete", (id: string) => [id]),
-  /** DownloadUpdate 先试镜像、再回退直链下载安装包，过程中通过 update:progress 事件报告进度。 */
+  delete: bind<[NoteRefInput], Result>("Service.Delete", (in_: NoteRefInput) => [in_]),
+  /**
+   * DownloadUpdate 先核对官方发布信息，再试镜像、回退直链下载安装包，过程中通过 update:progress 报告进度；
+   * 主动取消返回无数据的成功结果。
+   */
   downloadUpdate: bind<[UpdateDownloadInput], Result>("Service.DownloadUpdate", (in_: UpdateDownloadInput) => [in_]),
   /** Duplicate 复制正文、标签与独立的封面副本，写到源笔记所在的目录。 */
-  duplicate: bind<[string], Result>("Service.Duplicate", (id: string) => [id]),
+  duplicate: bind<[NoteRefInput], Result>("Service.Duplicate", (in_: NoteRefInput) => [in_]),
+  /** GetFonts 读取独立于主题的字体偏好。 */
+  getFonts: bind<[], Result>("Service.GetFonts", () => []),
   /** GetSettings 读用户级设置，缺失或损坏时返回默认值。 */
   getSettings: bind<[], Result>("Service.GetSettings", () => []),
   list: bind<[], Result>("Service.List", () => []),
@@ -129,6 +170,8 @@ export const Service = {
   saveImage: bind<[ImageInput], Result>("Service.SaveImage", (in_: ImageInput) => [in_]),
   /** UnbindRoot 解除当前工作区绑定，不删除文件，也不丢待恢复列表。 */
   unbindRoot: bind<[], Result>("Service.UnbindRoot", () => []),
+  /** UpdateFonts 仅在上次确认的偏好仍有效时更新。 */
+  updateFonts: bind<[Fonts, Fonts], Result>("Service.UpdateFonts", (previous: Fonts, next: Fonts) => [previous, next]),
   /** UpdateMeta 改元数据：改标题、换封面走事务，只改标签是单文件原子写。 */
   updateMeta: bind<[MetaInput], Result>("Service.UpdateMeta", (in_: MetaInput) => [in_]),
   /** UpdateSettings 校验主题与代码块偏好并写入用户级设置文件，返回更新后的设置。 */

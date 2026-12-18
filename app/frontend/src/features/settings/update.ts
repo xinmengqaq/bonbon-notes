@@ -8,7 +8,7 @@
 
 import type { PlatformInfo } from "../../shared/types.ts";
 
-export const APP_VERSION = "0.1.1";
+export const APP_VERSION = "0.1.2";
 
 export const GITHUB_REPO_URL = "https://github.com/xinmengqaq/bonbon-notes";
 
@@ -21,6 +21,8 @@ export interface InstallerDownload {
   name: string;
   url: string;
   size: number;
+  /** 官方资产摘要，规范成 sha256:<64 位小写 hex>；缺失或非法时为空串，不因此丢弃安装包。 */
+  sha256: string;
 }
 
 export type UpdateCheckResult =
@@ -50,13 +52,17 @@ export interface CheckUpdateOptions {
 interface ParsedVersion {
   core: [number, number, number];
   prerelease: string[];
+  build: string[];
 }
 
-/** 解析语义化版本 X.Y.Z[-pre][+build]；允许前缀 v/V；非法返回 null。 */
+/** 解析语义化版本 X.Y.Z[-pre][+build]；允许前缀 v/V，数字段不许前导零，非法返回 null。 */
 export function parseVersion(raw: string): ParsedVersion | null {
   const trimmed = raw.trim();
   const body = /^[vV]/.test(trimmed) ? trimmed.slice(1) : trimmed;
-  const match = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/.exec(body);
+  const match =
+    /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/.exec(
+      body,
+    );
   if (match === null) {
     return null;
   }
@@ -67,21 +73,25 @@ export function parseVersion(raw: string): ParsedVersion | null {
     return null;
   }
   const prerelease = match[4] === undefined ? [] : match[4].split(".");
-  if (prerelease.some((part) => part === "")) {
-    return null;
-  }
-  return { core: [major, minor, patch], prerelease };
+  const build = match[5] === undefined ? [] : match[5].split(".");
+  return { core: [major, minor, patch], prerelease, build };
 }
 
-/** 规范成可显示/比较的 X.Y.Z[-pre]；非法返回 null。 */
+/** 规范成可显示/比较的 X.Y.Z[-pre][+build]；保留合法 build，非法返回 null。 */
 export function normalizeVersion(raw: string): string | null {
   const parsed = parseVersion(raw);
   if (parsed === null) {
     return null;
   }
   const [major, minor, patch] = parsed.core;
-  const base = `${major}.${minor}.${patch}`;
-  return parsed.prerelease.length === 0 ? base : `${base}-${parsed.prerelease.join(".")}`;
+  let normalized = `${major}.${minor}.${patch}`;
+  if (parsed.prerelease.length > 0) {
+    normalized += `-${parsed.prerelease.join(".")}`;
+  }
+  if (parsed.build.length > 0) {
+    normalized += `+${parsed.build.join(".")}`;
+  }
+  return normalized;
 }
 
 function comparePrerelease(left: string[], right: string[]): number {
@@ -199,6 +209,19 @@ function isReleaseAssetUrl(raw: string, fileName: string): boolean {
   return segments[2] === "releases" && segments[3] === "download" && segments[5] === fileName;
 }
 
+/** 资产 digest 只接受 sha256:<64hex> 或 64 位 hex；合法时规范化，其余一律为空串。 */
+function normalizeDigest(raw: unknown): string {
+  if (typeof raw !== "string") {
+    return "";
+  }
+  const trimmed = raw.trim();
+  const hex = trimmed.startsWith("sha256:") ? trimmed.slice("sha256:".length) : trimmed;
+  if (!/^[0-9a-fA-F]{64}$/.test(hex)) {
+    return "";
+  }
+  return `sha256:${hex.toLowerCase()}`;
+}
+
 function installerFromRelease(
   data: unknown,
   version: string,
@@ -216,7 +239,12 @@ function installerFromRelease(
     if (raw === null || typeof raw !== "object") {
       continue;
     }
-    const asset = raw as { name?: unknown; browser_download_url?: unknown; size?: unknown };
+    const asset = raw as {
+      name?: unknown;
+      browser_download_url?: unknown;
+      size?: unknown;
+      digest?: unknown;
+    };
     if (asset.name !== expected) {
       continue;
     }
@@ -231,7 +259,7 @@ function installerFromRelease(
       typeof asset.size === "number" && Number.isFinite(asset.size) && asset.size >= 0
         ? asset.size
         : 0;
-    return { name: expected, url, size };
+    return { name: expected, url, size, sha256: normalizeDigest(asset.digest) };
   }
   return null;
 }

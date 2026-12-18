@@ -6,7 +6,7 @@ export default {
   name: "糖纸",
   slug: "tangzhi", // 文件名用的 ASCII 名：可执行文件、安装包
   identifier: "app.tangzhi.desktop",
-  version: "0.1.1",
+  version: "0.1.2",
   // mygo dev 起 devCommand 并加载 devUrl；mygo build 跑 buildCommand 并把 frontendDist 打进包里。
   devUrl: "http://localhost:5173",
   devCommand: "cd ../frontend && npm run dev:web",

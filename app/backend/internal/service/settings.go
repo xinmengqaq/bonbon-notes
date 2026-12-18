@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"path/filepath"
 	"strings"
 
 	"github.com/egoist/mygo"
@@ -53,10 +52,13 @@ func emitUpdateProgressEvent(p UpdateProgress) {
 var emitUpdateProgress = emitUpdateProgressEvent
 
 // UpdateDownloadInput 是 DownloadUpdate 的入参；URL/FileName 来自 GitHub Release 资产列表，Size 用来校验完整性。
+// Version 是官方 release 版本（可空），SHA256 是官方资产摘要（可空）；后端仍独立查询官方元数据核对。
 type UpdateDownloadInput struct {
 	URL      string `json:"url"`
 	FileName string `json:"fileName"`
 	Size     int64  `json:"size"`
+	Version  string `json:"version"`
+	SHA256   string `json:"sha256"`
 }
 
 // isGitHubLink 只放行 https://github.com/...：别的协议、主机、端口和 userinfo 都拒绝。
@@ -118,69 +120,20 @@ func (s *Service) platformInfo() (any, error) {
 	return update.CurrentPlatform(), nil
 }
 
-// validateUpdateDownload 只接受 GitHub Release 的安装包直链：协议、主机、路径段与文件名都要对得上，
-// 避免页面把任意地址或任意落盘名交给后端。
+// validateUpdateDownload 只接受官方仓库 release 的安装包直链：地址形状、版本、当前架构、
+// 文件名与摘要格式都由 update 包校验，避免页面把任意地址、任意落盘名或非法摘要交给后端。
 func validateUpdateDownload(in UpdateDownloadInput) error {
-	if in.URL == "" || strings.TrimSpace(in.URL) != in.URL || in.Size < 0 {
-		return errUpdateTarget
-	}
-	u, err := url.Parse(in.URL)
-	if err != nil || !strings.EqualFold(u.Scheme, "https") || u.User != nil || u.Opaque != "" ||
-		u.Port() != "" || !strings.EqualFold(u.Hostname(), "github.com") ||
-		u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
-		return errUpdateTarget
-	}
-	if !strings.HasPrefix(u.Path, "/") || strings.HasSuffix(u.Path, "/") {
-		return errUpdateTarget
-	}
-	segments := strings.Split(strings.TrimPrefix(u.Path, "/"), "/")
-	if len(segments) != 6 || segments[2] != "releases" || segments[3] != "download" {
-		return errUpdateTarget
-	}
-	for _, segment := range segments {
-		if !safePathSegment(segment) {
-			return errUpdateTarget
-		}
-	}
-	if segments[5] != in.FileName || !validUpdateFileName(in.FileName) {
+	if err := update.ValidateTarget(in.URL, in.FileName, in.Size, in.Version, in.SHA256); err != nil {
 		return errUpdateTarget
 	}
 	return nil
 }
 
-func safePathSegment(segment string) bool {
-	if segment == "" || segment == "." || segment == ".." {
-		return false
-	}
-	for _, r := range segment {
-		switch {
-		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9',
-			r == '.', r == '_', r == '-', r == '+':
-		default:
-			return false
-		}
-	}
-	return true
-}
-
-func validUpdateFileName(name string) bool {
-	if !strings.HasPrefix(name, "tangzhi-setup-") || !strings.HasSuffix(name, ".exe") {
-		return false
-	}
-	if filepath.Base(name) != name || strings.ContainsAny(name, `/\`) {
-		return false
-	}
-	return safePathSegment(name)
-}
-
-// downloadUpdate 先试镜像再回退直链；同一时间只允许一个下载，成功后记下路径供打开按钮使用。
+// downloadUpdate 先核对官方发布信息，再试镜像、回退直链；同一时间只允许一个下载。
+// 有效请求一旦被接受就清除旧安装包记录；只有完整校验并落位的本次产物才登记，失败或取消不保留可打开路径。
 func (s *Service) downloadUpdate(ctx context.Context, in UpdateDownloadInput) (any, error) {
 	if err := validateUpdateDownload(in); err != nil {
 		return nil, err
-	}
-	dir, err := downloadsDir()
-	if err != nil {
-		return nil, fmt.Errorf("%w: %w", errUpdateDownload, err)
 	}
 
 	s.updateMu.Lock()
@@ -189,6 +142,7 @@ func (s *Service) downloadUpdate(ctx context.Context, in UpdateDownloadInput) (a
 		return nil, errUpdateBusy
 	}
 	s.updateDownloading = true
+	s.lastUpdate = update.Result{}
 	s.updateMu.Unlock()
 	defer func() {
 		s.updateMu.Lock()
@@ -196,34 +150,68 @@ func (s *Service) downloadUpdate(ctx context.Context, in UpdateDownloadInput) (a
 		s.updateMu.Unlock()
 	}()
 
+	if ctx.Err() != nil {
+		return nil, nil
+	}
+	dir, err := downloadsDir()
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", errUpdateDownload, err)
+	}
+
 	res, err := downloadFile(ctx, update.DownloadRequest{
-		DirectURL:      in.URL,
-		MirrorPrefixes: update.MirrorPrefixes,
-		Dir:            dir,
-		FileName:       in.FileName,
-		ExpectedSize:   in.Size,
+		DirectURL:       in.URL,
+		MirrorPrefixes:  update.MirrorPrefixes,
+		Dir:             dir,
+		FileName:        in.FileName,
+		ExpectedSize:    in.Size,
+		ExpectedVersion: in.Version,
+		ExpectedSHA256:  in.SHA256,
 		OnProgress: func(p update.Progress) {
 			emitUpdateProgress(UpdateProgress{Received: p.Received, Total: p.Total, Source: p.Source})
 		},
 	})
 	if err != nil {
+		if ctx.Err() != nil || errors.Is(err, context.Canceled) {
+			return nil, nil
+		}
 		return nil, fmt.Errorf("%w: %w", errUpdateDownload, err)
+	}
+	if ctx.Err() != nil {
+		_ = res.Discard()
+		return nil, nil
 	}
 
 	s.updateMu.Lock()
-	s.lastUpdatePath = res.Path
+	if ctx.Err() != nil {
+		s.updateMu.Unlock()
+		_ = res.Discard()
+		return nil, nil
+	}
+	s.lastUpdate = res
+	syncPoint("update:after-register")
+	if ctx.Err() != nil {
+		s.lastUpdate = update.Result{}
+		s.updateMu.Unlock()
+		_ = res.Discard()
+		return nil, nil
+	}
 	s.updateMu.Unlock()
 	return res, nil
 }
 
 func (s *Service) openUpdateInstaller() (any, error) {
 	s.updateMu.Lock()
-	path := s.lastUpdatePath
-	s.updateMu.Unlock()
-	if path == "" {
+	defer s.updateMu.Unlock()
+	res := s.lastUpdate
+	if res.Path == "" {
 		return nil, errUpdateInstaller
 	}
-	if err := openInstaller(path); err != nil {
+	if err := res.VerifyInstalled(); err != nil {
+		s.lastUpdate = update.Result{}
+		return nil, errUpdateInstaller
+	}
+	// 持 updateMu 到系统打开返回：复核与使用之间不能让并发的新下载清除记录或替换目标。
+	if err := openInstaller(res.Path); err != nil {
 		return nil, fmt.Errorf("%w: %w", errUpdateInstaller, err)
 	}
 	return nil, nil

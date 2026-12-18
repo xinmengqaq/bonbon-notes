@@ -1,7 +1,4 @@
-/*
- * 粉白主题：只覆盖颜色值。圆角、阴影、间距是产品骨架，不随主题变。
- * v1 没有切换入口；挂上 data-theme="blossom" 就生效。取值见 docs/项目结构.md §11.4。
- */
+/* 粉白外壳与樱花汽水正文共用色板。 */
 
 [data-theme="blossom"] {
   --bg: #FFF8FA;
@@ -18,13 +15,60 @@
   --brand-soft: #FDEEF3;
   --wash-a: rgba(255, 226, 238, 0.95);
   --wash-b: rgba(243, 230, 250, 0.9);
-  --code-bg: #FDF2F6;
-  --code-header-bg: #F9E6EE;
-  --code-border: #F0D6E1;
-  --code-divider: #EDD0DD;
-  --code-text: #4A3D44;
-  --code-muted: #8A7880;
-  --code-control-hover-bg: #F3D9E5;
-  --code-control-hover-text: #33272E;
-  --code-caret: #4A3D44;
+}
+
+:root[data-theme="blossom"] {
+  --berry: #b73162;
+  --sakura: #ff91b2;
+  --grape: #8050ad;
+  --lilac: #eee4ff;
+  --peach: #ffac8c;
+  --coral: #ac4c35;
+  --lemon: #ffe599;
+  --mint: #27876d;
+  --blueberry: #3468af;
+  --candy-pink: #ffd9e6;
+  --candy-blue: #dbeeff;
+  --candy-peach: #ffe6d3;
+  --candy-shadow: 0 4px 12px #a54b8014;
+  --petals: radial-gradient(circle at 50% 50%, var(--lemon) 0 14%, transparent 16%),
+    radial-gradient(circle at 50% 22%, currentColor 0 21%, transparent 23%),
+    radial-gradient(circle at 78% 42%, currentColor 0 21%, transparent 23%),
+    radial-gradient(circle at 67% 76%, currentColor 0 21%, transparent 23%),
+    radial-gradient(circle at 33% 76%, currentColor 0 21%, transparent 23%),
+    radial-gradient(circle at 22% 42%, currentColor 0 21%, transparent 23%);
+  --sparkle: polygon(50% 0, 63% 36%, 100% 50%, 63% 64%, 50% 100%, 37% 64%, 0 50%, 37% 36%);
+  --code-bg: #faf7ff;
+  --code-header-bg: #f5e6fc;
+  --code-border: #ead9f5;
+  --code-divider: #e9d8ef;
+  --code-text: #473757;
+  --code-muted: #796587;
+  --code-control-hover-bg: #e8d4fa;
+  --code-control-hover-text: var(--grape);
+  --code-caret: var(--berry);
+  --code-token-comment: #80728f;
+  --code-token-punctuation: #635372;
+  --code-token-constant: var(--berry);
+  --code-token-number: var(--coral);
+  --code-token-string: #17745f;
+  --code-token-operator: #684990;
+  --code-token-keyword: var(--grape);
+  --code-token-function: var(--blueberry);
+  --code-token-variable: #9e406d;
+  --mbk-paragraph-font-size: 16px;
+  --mbk-paragraph-line-height: 1.85;
+  --mbk-heading-margin: 18px 0 7px;
+  --mbk-h1-font-size: 31px;
+  --mbk-h2-font-size: 23px;
+  --mbk-h3-font-size: 20px;
+  --mbk-h4-font-size: 17px;
+  --mbk-quote-border: 0;
+  --mbk-table-cell-padding: 10px 13px;
+  --mbk-selection-bg: var(--brand-soft);
+  --mbk-selection-outline: 1px solid var(--sakura);
+  --mbk-color-accent: var(--berry);
+  --mbk-toolbar-background: var(--surface);
+  --mbk-toolbar-border: 1px solid var(--candy-pink);
+  --mbk-toolbar-border-radius: 14px;
 }

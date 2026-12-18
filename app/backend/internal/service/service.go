@@ -5,12 +5,14 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
 	"tangzhi/internal/boot"
 	"tangzhi/internal/logx"
 	"tangzhi/internal/note"
+	"tangzhi/internal/update"
 	"tangzhi/internal/watch"
 )
 
@@ -23,7 +25,8 @@ func syncPoint(step string) {
 	}
 }
 
-// readFileHook 测试可注入正文读取失败，验证 List/外部改动失败后按路径重试且不误删。
+// readFileHook 测试可注入正文读取失败，或在读取后、返回前替换同路径文件。
+// 默认路径仍固定打开同一句柄读取；测试替换后用 hook 返回值与读取后的路径/句柄核对。
 var readFileHook = os.ReadFile
 
 type rootToken struct {
@@ -38,18 +41,20 @@ type Service struct {
 	mu            sync.Mutex
 	root          *string             // nil = 还没选，或者这次用不了
 	rootGen       uint64              // 每次换根递增；等待写锁的旧请求据此判定过期
-	paths         map[string][]string // id → 相对路径，List() 重建；重复 id 全留着，SaveBody 据此拒绝
+	paths         map[string][]string // id → 相对路径，List() 重建；重复 id 按路径各留一份
 	seen          map[string]note.Note
 	pendingRoots  []string // 尚未完成恢复的根，来自 boot 配置
+	pendingKnown  bool     // pendingRoots 是可信列表（配置读失败时为 false）
 	bootRecovered bool     // 启动恢复真正回滚过；BootState 第一次读取时消费
 
 	// settingsMu 只保护用户级设置文件的读写，不参与 saveMu 的保存/换根/轮询排序。
 	settingsMu sync.Mutex
 
-	// updateMu 保护最近一次下载成功的安装包路径与同一时间只下载一个的约束；不参与库读写。
+	// updateMu 保护最近一次成功落位的安装包记录与同一时间只下载一个的约束；不参与库读写。
+	// 下载等待网络时不持锁；唯一较长持锁是打开前复核并调用系统打开。
 	updateMu          sync.Mutex
 	updateDownloading bool
-	lastUpdatePath    string
+	lastUpdate        update.Result // 最近一次成功落位的安装包及完成证据；零值表示没有可打开记录
 
 	// saveMu 让保存排队（单用户、一次只有一篇在存）；同一篇的两次保存不会交叉，
 	// 后一次会读到前一次刚写的 mtime，被外部改动检查拦下。
@@ -85,17 +90,19 @@ func (s *Service) start() {
 	s.setRoot(prep.Root)
 	s.mu.Lock()
 	s.pendingRoots = append([]string(nil), prep.Pending...)
+	s.pendingKnown = prep.PendingKnown
 	s.bootRecovered = prep.RolledBack
 	s.mu.Unlock()
 	s.startWatch()
 }
 
-func (s *Service) setRoot(root string) {
+func (s *Service) setRoot(root string) uint64 {
 	s.mu.Lock()
 	// 索引跟着根一起换：换库后旧 id 不能在新库的同名路径上解析。
 	s.root, s.paths = nil, nil
 	s.seen = map[string]note.Note{}
 	s.rootGen++
+	gen := s.rootGen
 	if root != "" {
 		s.root = &root
 	}
@@ -106,11 +113,13 @@ func (s *Service) setRoot(root string) {
 			logx.For(logx.Store).Warn("WatchScan", logx.SysCode(err))
 		}
 	}
+	return gen
 }
 
 func (s *Service) setPending(roots []string) {
 	s.mu.Lock()
 	s.pendingRoots = append([]string(nil), roots...)
+	s.pendingKnown = true
 	s.mu.Unlock()
 }
 
@@ -138,33 +147,31 @@ func (s *Service) currentRootForToken(tok rootToken) (string, error) {
 	return tok.root, nil
 }
 
-// resolveNoteForToken 在持有 saveMu 时核对根并解析 id；根换了返回过期请求错误。
-func (s *Service) resolveNoteForToken(tok rootToken, id string) (string, string, error) {
+// resolveNoteTarget 在持有 saveMu 时按请求证据解析目标：根代际必须仍是请求那一次，
+// path 必须在该 id 的当前索引里。缺字段、过期或路径不属于该 id 都按目标失效拒绝。
+func (s *Service) resolveNoteTarget(tok rootToken, gen uint64, id, path string) (string, string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	curHas := s.root != nil
-	if curHas != tok.has || s.rootGen != tok.gen || (tok.has && *s.root != tok.root) {
-		return "", "", errStaleRoot
-	}
 	if s.root == nil {
 		return "", "", errNoRoot
 	}
-	rels := s.paths[id]
-	if len(rels) == 0 {
+	if !tok.has || tok.root != *s.root || s.rootGen != tok.gen || gen == 0 || gen != tok.gen {
+		return "", "", errStaleRoot
+	}
+	if id == "" || path == "" || !slices.Contains(s.paths[id], path) {
 		return "", "", errNoteNotFound
 	}
-	if len(rels) > 1 {
-		return "", "", errAmbiguousID
-	}
-	return *s.root, rels[0], nil
+	return tok.root, path, nil
 }
 
 // 绑定方法集中在这里，和 §2.2 一一对应；每个请求的编排在它自己的文件里。
 
 type BootState struct {
-	Root      *string  `json:"root"`
-	Recovered bool     `json:"recovered,omitzero"` // 启动时真正回滚过；第一次读取消费
-	Pending   []string `json:"pending,omitempty"`  // 尚未完成恢复的库根
+	Root         *string  `json:"root"`
+	Gen          uint64   `json:"gen"`
+	Recovered    bool     `json:"recovered,omitzero"` // 启动时真正回滚过；第一次读取消费
+	Pending      []string `json:"pending,omitempty"`  // 尚未完成恢复的库根
+	PendingKnown bool     `json:"pendingKnown"`       // Pending 是否来自可信配置
 }
 
 func (s *Service) BootState() Result {
@@ -174,7 +181,13 @@ func (s *Service) BootState() Result {
 		root := s.root
 		recovered := s.bootRecovered
 		s.bootRecovered = false
-		return BootState{Root: root, Recovered: recovered, Pending: append([]string(nil), s.pendingRoots...)}, nil
+		return BootState{
+			Root:         root,
+			Gen:          s.rootGen,
+			Recovered:    recovered,
+			Pending:      append([]string(nil), s.pendingRoots...),
+			PendingKnown: s.pendingKnown,
+		}, nil
 	})
 }
 
@@ -223,13 +236,13 @@ func (s *Service) Create(in MetaInput) Result {
 }
 
 // Duplicate 复制正文、标签与独立的封面副本，写到源笔记所在的目录。
-func (s *Service) Duplicate(id string) Result {
-	return wrap("Duplicate", func() (any, error) { return s.duplicate(id) })
+func (s *Service) Duplicate(in NoteRefInput) Result {
+	return wrap("Duplicate", func() (any, error) { return s.duplicate(in) })
 }
 
 // Delete 走系统回收站；md 与自己的封面各走一次，失败时按设计回滚。
-func (s *Service) Delete(id string) Result {
-	return wrap("Delete", func() (any, error) { return s.del(id) })
+func (s *Service) Delete(in NoteRefInput) Result {
+	return wrap("Delete", func() (any, error) { return s.del(in) })
 }
 
 // SaveImage 立刻把正文插图落盘，返回相对路径；插图不进事务。
@@ -252,7 +265,8 @@ func (s *Service) PlatformInfo() Result {
 	return wrap("PlatformInfo", func() (any, error) { return s.platformInfo() })
 }
 
-// DownloadUpdate 先试镜像、再回退直链下载安装包，过程中通过 update:progress 事件报告进度。
+// DownloadUpdate 先核对官方发布信息，再试镜像、回退直链下载安装包，过程中通过 update:progress 报告进度；
+// 主动取消返回无数据的成功结果。
 func (s *Service) DownloadUpdate(ctx context.Context, in UpdateDownloadInput) Result {
 	return wrap("DownloadUpdate", func() (any, error) { return s.downloadUpdate(ctx, in) })
 }

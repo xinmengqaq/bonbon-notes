@@ -7,20 +7,25 @@
 }
 
 /* 首启与启动失败共用一张居中的软卡片 */
+/* flex + 卡片 margin:auto：待恢复列表变长时仍能安全滚动，不裁掉顶部。 */
 .boot {
   position: relative;
   z-index: 1;
-  display: grid;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   height: 100%;
-  place-items: center;
   padding: var(--space-lg);
+  overflow-y: auto;
 }
 
 .boot__card {
   display: grid;
+  flex: none;
   gap: var(--space-sm);
   justify-items: center;
   width: min(360px, 100%);
+  margin: auto;
   padding: 34px 28px 30px;
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
@@ -75,4 +80,72 @@
   height: 100%;
   border-radius: inherit;
   background: var(--brand);
+}
+
+.boot__recovery {
+  justify-self: stretch;
+  width: 100%;
+  text-align: left;
+}
+
+/* 待恢复库根：启动页卡片与设置工作区页共用的小区块。 */
+.recovery {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+  width: 100%;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface-sunken);
+  text-align: left;
+}
+
+.recovery__title {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 11.5px;
+  line-height: 1.6;
+}
+
+.recovery__list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.recovery__item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.recovery__row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.recovery__path {
+  min-width: 0;
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.recovery__retry {
+  white-space: nowrap;
+}
+
+.recovery__error {
+  width: 100%;
 }

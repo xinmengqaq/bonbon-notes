@@ -332,6 +332,11 @@
   gap: var(--space-sm);
 }
 
+.settings__recovery {
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
 .settings-pane--about {
   gap: 18px;
   padding-right: 30px;
@@ -461,3 +466,6 @@
   font-variant-numeric: tabular-nums;
   line-height: 1.4;
 }
+
+.settings-font-row .ui-select { width: min(200px, 68%); }
+.settings-font-row .settings__label { flex-shrink: 0; }

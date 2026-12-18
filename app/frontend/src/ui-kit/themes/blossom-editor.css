@@ -1,0 +1,295 @@
+/* 仅装饰宿主实例。留出块柄槽位和空块的 ::before 占位符。 */
+:root[data-theme="blossom"] .paper__block-editor {
+  font: 16px/1.8 var(--note-font, "YouYuan", "Microsoft YaHei UI", var(--font-sans));
+  caret-color: var(--berry);
+
+  & ::selection { background-color: var(--candy-pink); color: var(--text); }
+  & .block-editor__paragraph {
+    font-family: inherit;
+    font-size: var(--mbk-paragraph-font-size);
+    line-height: var(--mbk-paragraph-line-height);
+  }
+  & .block-editor__heading {
+    position: relative;
+    max-width: 100%;
+    font-family: var(--note-font, "Microsoft YaHei UI", var(--font-sans));
+    font-weight: 750;
+    line-height: 1.55;
+    text-wrap: pretty;
+  }
+  & .block-editor__heading:not(:empty)::before,
+  & .block-editor__heading:not(:empty)::after,
+  & .block-editor__quote:not(:empty)::before,
+  & .block-editor__quote:not(:empty)::after {
+    content: "";
+    position: absolute;
+    pointer-events: none;
+  }
+  & h1:not(:empty) {
+    padding: 0 0 12px 1.22em;
+    color: var(--berry);
+    background: linear-gradient(100deg, var(--berry), var(--grape)) text;
+    text-decoration: underline wavy var(--sakura) 2px;
+    text-underline-offset: 9px;
+  }
+  @supports (background-clip: text) {
+    @media (forced-colors: none) {
+      & h1:not(:empty):not(:has(*)):not(:focus) { color: transparent; }
+    }
+  }
+  & h1:not(:empty)::before, & h4:not(:empty)::before {
+    left: 0;
+    top: .28em;
+    width: 1em;
+    height: 1em;
+    background: var(--petals);
+    color: var(--sakura);
+    transform: rotate(-14deg);
+  }
+  & h1:not(:empty)::after {
+    right: 0;
+    bottom: 0;
+    width: 64%;
+    height: 2px;
+    background: linear-gradient(90deg, transparent, var(--lilac));
+  }
+  & h2:not(:empty) {
+    width: fit-content;
+    padding: 3px 30px 4px 16px;
+    color: var(--berry);
+    background: linear-gradient(112deg, var(--candy-pink), var(--candy-peach));
+    border-radius: 5px 22px 22px 0;
+    box-shadow: var(--candy-shadow);
+  }
+  & h2:not(:empty)::before {
+    bottom: -8px;
+    left: 0;
+    width: 16px;
+    height: 8px;
+    background: var(--brand-solid);
+    clip-path: polygon(0 0, 100% 0, 100% 100%);
+  }
+  & h2:not(:empty)::after, & h3:not(:empty)::before {
+    top: .25em;
+    right: 9px;
+    width: .74em;
+    height: .74em;
+    background: var(--sakura);
+    clip-path: var(--sparkle);
+  }
+  & h3:not(:empty) {
+    width: fit-content;
+    padding-inline: 1.25em .2em;
+    color: var(--grape);
+    background: linear-gradient(transparent 62%, var(--lilac) 62% 91%, transparent 91%);
+  }
+  & h3:not(:empty)::before { left: 2px; top: .35em; background: var(--grape); }
+  & h4:not(:empty) {
+    width: fit-content;
+    padding-left: 1.4em;
+    border-bottom: 2px dotted var(--peach);
+    color: var(--coral);
+  }
+  & h4:not(:empty)::before { color: var(--peach); }
+
+  & .block-editor__editable :is(b, strong) {
+    background-image: linear-gradient(transparent 72%, var(--candy-pink) 72%);
+  }
+  & .block-editor__editable :is(b, strong):not([style*="color"] *) { color: var(--berry); }
+  & .block-editor__editable :is(i, em):not([style*="color"] *) { color: var(--grape); }
+  & .block-editor__editable :is(s, del) { text-decoration-color: var(--sakura); }
+  & .block-editor__editable u { text-decoration: underline wavy var(--peach); text-underline-offset: 4px; }
+  & .block-editor__editable a {
+    color: var(--blueberry);
+    text-decoration: underline dashed;
+    text-underline-offset: 4px;
+    transition: var(--motion-transition-control);
+  }
+  & .block-editor__editable a:hover { color: var(--berry); text-decoration-style: solid; }
+  & .block-editor__editable code {
+    padding: .08em .38em;
+    border: 1px solid var(--code-border);
+    border-radius: .45em;
+    background: linear-gradient(110deg, var(--brand-soft), var(--lilac));
+    color: var(--grape);
+    font-size: .9em;
+    -webkit-box-decoration-break: clone;
+  }
+
+  & .block-editor__quote {
+    position: relative;
+    margin: 18px 0 12px;
+    padding: 20px 24px 18px 34px;
+    border-radius: 12px 12px 2px;
+    color: var(--text);
+    background: linear-gradient(-45deg, var(--candy-pink) 13px, transparent 14px),
+      linear-gradient(115deg, var(--brand-soft), var(--code-bg));
+    box-shadow: var(--candy-shadow);
+  }
+  & .block-editor__quote:not(:empty)::before {
+    top: -7px;
+    left: 34%;
+    width: min(32%, 94px);
+    height: 16px;
+    transform: rotate(-4deg);
+    background: repeating-linear-gradient(125deg, var(--candy-pink) 0 6px, var(--sakura) 6px 9px);
+    opacity: .75;
+  }
+  & .block-editor__quote:not(:empty)::after {
+    content: "“";
+    top: 7px;
+    left: 8px;
+    font: bold 38px/1 var(--font-serif);
+    color: var(--brand);
+  }
+
+  & .block-editor__list:not(.block-editor__list--task-list) {
+    list-style: none;
+    padding-left: 2.45em;
+  }
+  & .block-editor__list li { position: relative; margin-block: .24em; }
+  & .block-editor__list:not(.block-editor__list--task-list) li::before {
+    position: absolute;
+    right: calc(100% + .6em);
+    pointer-events: none;
+  }
+  & ul:not(.block-editor__list--task-list).block-editor__list li::before {
+    content: "";
+    top: .42em;
+    width: .88em;
+    height: .88em;
+    color: var(--sakura);
+    background: var(--petals);
+  }
+  /* 0.2.3 将嵌套项平铺为带 margin-left 的同级 li。 */
+  & ul.block-editor__list:not(.block-editor__list--task-list) li[style*="margin-left: 24px"]::before {
+    background: var(--grape);
+    clip-path: polygon(50% 0, 95% 50%, 50% 100%, 5% 50%);
+  }
+  & ul.block-editor__list:not(.block-editor__list--task-list) li[style*="margin-left: 48px"]::before {
+    background: radial-gradient(var(--blueberry) 38%, transparent 42%);
+  }
+  & .block-editor__list li[style*="margin-left:"]:not([style*="margin-left: 0px"])::after {
+    position: absolute;
+    content: "";
+    inset: 0 auto 0 -2.4em;
+    border-left: 1px dashed var(--brand);
+    pointer-events: none;
+  }
+  & ol.block-editor__list li::before {
+    content: counter(list-item);
+    top: .17em;
+    min-width: 1.75em;
+    padding-inline: .32em;
+    border-radius: var(--radius-full);
+    font: 700 .8em/1.75 var(--font-sans);
+    text-align: center;
+    color: var(--berry);
+    background: var(--candy-pink);
+  }
+  & ol.block-editor__list li:nth-child(4n + 2)::before { color: var(--grape); background: var(--lilac); }
+  & ol.block-editor__list li:nth-child(4n + 3)::before { color: var(--blueberry); background: var(--candy-blue); }
+  & ol.block-editor__list li:nth-child(4n)::before { color: var(--coral); background: var(--candy-peach); }
+  & .block-editor__list--task-list input {
+    appearance: none;
+    flex: none;
+    width: 17px;
+    height: 17px;
+    margin-top: 5px;
+    border: 2px solid var(--brand);
+    border-radius: 6px;
+    transition: var(--motion-transition-control);
+  }
+  & .block-editor__list--task-list input:enabled:not(:checked):hover { background-color: var(--brand-soft); }
+  & .block-editor__list--task-list input:checked {
+    background: var(--mint);
+    border-color: var(--mint);
+  }
+  & .block-editor__list--task-list input:checked::before {
+    display: block;
+    content: "";
+    width: 8px;
+    height: 4px;
+    margin: 2px;
+    border: solid var(--surface);
+    border-width: 0 0 2px 2px;
+    transform: rotate(-45deg);
+  }
+  & .block-editor__list--task-list input:checked ~ .block-editor__editable {
+    text-decoration: line-through;
+    color: var(--code-muted);
+  }
+
+  & .block-editor__code {
+    border-radius: 15px;
+    box-shadow: var(--candy-shadow);
+    transition: var(--motion-transition-control);
+  }
+  & .block-editor__code:hover { border-color: var(--brand); }
+  & .block-editor__code-header {
+    background: linear-gradient(115deg, var(--candy-pink), var(--code-header-bg) 55%, var(--lilac));
+  }
+  & .block-editor__code-header::before {
+    content: "";
+    flex: none;
+    align-self: center;
+    width: 9px;
+    height: 9px;
+    margin: 0 28px 0 14px;
+    border-radius: 50%;
+    background: var(--sakura);
+    box-shadow: 14px 0 var(--lemon), 28px 0 var(--mint);
+    pointer-events: none;
+  }
+  & .block-editor__code-language { color: var(--grape); font-weight: 650; }
+  & .block-editor__table-scroll { border-radius: 12px; box-shadow: 0 0 0 1px var(--border-strong); }
+  & .block-editor__table th:not(.is-selected) {
+    color: var(--berry);
+    background: linear-gradient(110deg, var(--candy-pink), var(--lilac));
+  }
+  & .block-editor__table tr:nth-child(even) td:not(.is-selected) { background: var(--bg); }
+  & .block-editor__table tr:hover td:not(.is-selected) { background: var(--candy-peach); }
+  & .block-editor__table :is(th, td):focus-within { box-shadow: inset 0 0 0 2px var(--brand-solid); }
+  & .block-editor__details-summary {
+    padding: 6px 12px;
+    border-radius: 14px;
+    background: linear-gradient(115deg, var(--lilac), var(--brand-soft));
+    color: var(--grape);
+  }
+  & .block-editor__details-summary::after {
+    content: "";
+    width: 15px;
+    height: 15px;
+    color: var(--sakura);
+    background: var(--petals);
+  }
+  & .block-editor__details-chevron { background: var(--surface); border-radius: 50%; color: var(--grape); }
+  & .block-editor__details-body { border-left: 2px dashed var(--code-border); }
+  & .block-editor__image-stage > img {
+    border-radius: 9px;
+    box-shadow: 0 0 0 4px var(--surface), 0 5px 0 4px var(--surface), 0 6px 13px var(--border-strong);
+  }
+  & .block-editor__divider {
+    position: relative;
+    height: 20px;
+    border: 0;
+    overflow: visible;
+    background: linear-gradient(90deg, transparent, var(--brand) 40%, transparent 47% 53%, var(--brand) 60%, transparent) center / 100% 1px no-repeat;
+  }
+  & .block-editor__divider::before {
+    display: block;
+    width: 20px;
+    height: 20px;
+    margin: auto;
+    content: "";
+    color: var(--sakura);
+    background: var(--petals);
+  }
+  & .block-editor__divider::after {
+    position: absolute;
+    content: "";
+    inset: 7px calc(50% - 3px);
+    border-radius: 50%;
+    box-shadow: -23px 0 var(--peach), 23px 0 var(--peach);
+  }
+}

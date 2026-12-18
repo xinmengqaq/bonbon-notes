@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Outcome } from "../../shared/call.ts";
-import type { Note } from "../../shared/types.ts";
+import { targetOfNote } from "../../shared/target.ts";
+import type { Note, NoteTarget } from "../../shared/types.ts";
 import { createFormStore } from "./store.ts";
 import type { CreateNote, SaveMeta } from "./store.ts";
 
@@ -19,7 +20,11 @@ function note(overrides: Partial<Note> = {}): Note {
   };
 }
 
-function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
+function target(value: Note = note()): NoteTarget {
+  return targetOfNote(value);
+}
+
+function deferred<T>() {
   let resolve!: (value: T) => void;
   const promise = new Promise<T>((done) => {
     resolve = done;
@@ -38,7 +43,7 @@ const unusedSaveMeta: SaveMeta = async () => {
 const CLOSED = {
   open: false,
   mode: "edit",
-  id: "",
+  target: null,
   title: "",
   tags: [],
   tagDraft: "",
@@ -50,15 +55,16 @@ const CLOSED = {
   errorField: null,
 };
 
-test("打开时用当前副本预填标题、标签气泡和现有封面", () => {
+test("打开时用当前副本预填标题、标签气泡、封面，并捕获目标快照", () => {
   const store = createFormStore(unusedCreate, async () => ({ ok: true, data: note() }));
+  const opened = note({ cover: "covers/n1-abc.png", mtime: 222 });
 
-  store.open(note({ cover: "covers/n1-abc.png" }));
+  store.open(opened, { id: "n1", path: "四月.md", baseMtime: 111 });
 
   assert.deepEqual(store.get(), {
     open: true,
     mode: "edit",
-    id: "n1",
+    target: { id: "n1", path: "四月.md", baseMtime: 111 },
     title: "四月",
     tags: ["日记", "家里"],
     tagDraft: "",
@@ -71,7 +77,7 @@ test("打开时用当前副本预填标题、标签气泡和现有封面", () =>
   });
 });
 
-test("打开新建：标题、标签、草稿、封面都是空的，模式是 create", () => {
+test("打开新建：标题、标签、草稿、封面都是空的，模式是 create，没有目标", () => {
   const store = createFormStore(unusedCreate, unusedSaveMeta);
 
   store.openCreate();
@@ -79,7 +85,7 @@ test("打开新建：标题、标签、草稿、封面都是空的，模式是 c
   assert.deepEqual(store.get(), {
     open: true,
     mode: "create",
-    id: "",
+    target: null,
     title: "",
     tags: [],
     tagDraft: "",
@@ -95,7 +101,7 @@ test("打开新建：标题、标签、草稿、封面都是空的，模式是 c
 test("确认 draft 后变成一个标签，trim 并清空输入框", () => {
   const store = createFormStore(unusedCreate, async () => ({ ok: true, data: note() }));
 
-  store.open(note());
+  store.open(note(), target());
   store.setTagDraft("  工作  ");
   store.addTag();
 
@@ -106,7 +112,7 @@ test("确认 draft 后变成一个标签，trim 并清空输入框", () => {
 test("空 draft 和完全相同的标签都不加", () => {
   const store = createFormStore(unusedCreate, async () => ({ ok: true, data: note() }));
 
-  store.open(note());
+  store.open(note(), target());
   store.setTagDraft("   ");
   store.addTag();
   assert.deepEqual(store.get().tags, ["日记", "家里"]);
@@ -119,7 +125,7 @@ test("空 draft 和完全相同的标签都不加", () => {
 test("删除指定气泡；越界索引不动", () => {
   const store = createFormStore(unusedCreate, async () => ({ ok: true, data: note() }));
 
-  store.open(note());
+  store.open(note(), target());
   store.removeTag(0);
   assert.deepEqual(store.get().tags, ["家里"]);
 
@@ -127,26 +133,82 @@ test("删除指定气泡；越界索引不动", () => {
   assert.deepEqual(store.get().tags, ["家里"]);
 });
 
-test("提交把气泡数组原样发出，成功后关闭并返回 created: false", async () => {
-  const calls: { id: string; title: string; tags: string[] }[] = [];
-  const store = createFormStore(unusedCreate, async (input) => {
-    calls.push(input);
+test("提交把捕获目标和气泡数组原样发出，成功后关闭并返回 previousTarget", async () => {
+  const calls: { target: NoteTarget; title: string; tags: string[] }[] = [];
+  const store = createFormStore(unusedCreate, async (givenTarget, input) => {
+    calls.push({ target: givenTarget, ...input });
     return { ok: true, data: note() };
   });
+  const openedTarget = { id: "n1", path: "四月.md", baseMtime: 999 };
 
-  store.open(note());
+  store.open(note(), openedTarget);
   store.setTitle("四月手记");
   store.setTagDraft("春天");
   store.addTag();
   store.removeTag(0);
   const result = await store.submit();
 
-  assert.deepEqual(calls, [{ id: "n1", title: "四月手记", tags: ["家里", "春天"] }]);
-  assert.deepEqual(result, { note: note(), created: false });
+  assert.deepEqual(calls, [
+    { target: openedTarget, title: "四月手记", tags: ["家里", "春天"] },
+  ]);
+  assert.deepEqual(result, {
+    note: note(),
+    created: false,
+    previousTarget: openedTarget,
+  });
   assert.deepEqual(store.get(), CLOSED);
 });
 
-test("新建提交只发标题和标签，成功后返回 created: true 和这篇笔记", async () => {
+test("旧表单提交仍用打开时捕获的旧路径和版本，不换成当前副本", async () => {
+  const calls: { target: NoteTarget; title: string; tags: string[] }[] = [];
+  const store = createFormStore(unusedCreate, async (givenTarget, input) => {
+    calls.push({ target: givenTarget, ...input });
+    return { ok: false, code: 1001, message: "这篇笔记已经不在文件夹里了" };
+  });
+  const oldTarget = { id: "same", path: "a.md", baseMtime: 111 };
+
+  store.open(note({ id: "same", path: "a.md" }), oldTarget);
+  const result = await store.submit();
+
+  assert.equal(result, null);
+  assert.deepEqual(calls, [
+    { target: oldTarget, title: "四月", tags: ["日记", "家里"] },
+  ]);
+  assert.equal(store.get().open, true);
+});
+
+test("提交前通过目标解析器推进到最新本地版本，并回传解析后的 previousTarget", async () => {
+  const calls: { target: NoteTarget; title: string; tags: string[] }[] = [];
+  const openedTarget = { id: "n1", path: "四月.md", baseMtime: 111 };
+  const advancedTarget = { id: "n1", path: "四月改名.md", baseMtime: 222 };
+  const store = createFormStore(
+    unusedCreate,
+    async (givenTarget, input) => {
+      calls.push({ target: givenTarget, ...input });
+      return {
+        ok: true,
+        data: note({ title: "新标题", path: "四月改名.md", mtime: 333 }),
+      };
+    },
+    undefined,
+    (givenTarget) =>
+      givenTarget.id === "n1" && givenTarget.path === "四月.md"
+        ? { ...advancedTarget }
+        : givenTarget,
+  );
+
+  store.open(note(), openedTarget);
+  store.setTitle("新标题");
+  const result = await store.submit();
+
+  assert.deepEqual(calls, [
+    { target: advancedTarget, title: "新标题", tags: ["日记", "家里"] },
+  ]);
+  assert.equal(result?.previousTarget?.path, "四月改名.md");
+  assert.equal(result?.previousTarget?.baseMtime, 222);
+});
+
+test("新建提交只发标题和标签，成功后返回 created: true 和 previousTarget: null", async () => {
   const created = note({ id: "n2", title: "新的一页", path: "新的一页.md", body: "", tags: ["春"] });
   const calls: { title: string; tags: string[] }[] = [];
   const store = createFormStore(async (input) => {
@@ -161,37 +223,37 @@ test("新建提交只发标题和标签，成功后返回 created: true 和这�
   const result = await store.submit();
 
   assert.deepEqual(calls, [{ title: "新的一页", tags: ["春"] }]);
-  assert.deepEqual(result, { note: created, created: true });
+  assert.deepEqual(result, { note: created, created: true, previousTarget: null });
   assert.deepEqual(store.get(), CLOSED);
 });
 
 test("草稿没按回车就提交：草稿作为最后一个标签带上", async () => {
-  const calls: { id: string; title: string; tags: string[] }[] = [];
-  const store = createFormStore(unusedCreate, async (input) => {
+  const calls: { title: string; tags: string[] }[] = [];
+  const store = createFormStore(unusedCreate, async (_target, input) => {
     calls.push(input);
     return { ok: true, data: note() };
   });
 
-  store.open(note());
+  store.open(note(), target());
   store.setTagDraft("  春天  ");
   await store.submit();
 
-  assert.deepEqual(calls, [{ id: "n1", title: "四月", tags: ["日记", "家里", "春天"] }]);
+  assert.deepEqual(calls, [{ title: "四月", tags: ["日记", "家里", "春天"] }]);
 });
 
 test("标签全部删完，提交发空数组", async () => {
-  const calls: { id: string; title: string; tags: string[] }[] = [];
-  const store = createFormStore(unusedCreate, async (input) => {
+  const calls: { title: string; tags: string[] }[] = [];
+  const store = createFormStore(unusedCreate, async (_target, input) => {
     calls.push(input);
     return { ok: true, data: note() };
   });
 
-  store.open(note());
+  store.open(note(), target());
   store.removeTag(1);
   store.removeTag(0);
   await store.submit();
 
-  assert.deepEqual(calls, [{ id: "n1", title: "四月", tags: [] }]);
+  assert.deepEqual(calls, [{ title: "四月", tags: [] }]);
 });
 
 test("提交失败保持打开，把后端文案放在表单里；改输入就清掉", async () => {
@@ -201,7 +263,7 @@ test("提交失败保持打开，把后端文案放在表单里；改输入就�
     message: "给这一页起个名字",
   }));
 
-  store.open(note());
+  store.open(note(), target());
   store.setTitle("");
   const result = await store.submit();
 
@@ -265,7 +327,7 @@ test("请求没回来时不能重复提交、不能关闭，也不能改标签�
     return gate.promise;
   });
 
-  store.open(note());
+  store.open(note(), target());
   store.setTitle("新标题");
   store.setTagDraft("春天");
   store.addTag();
@@ -295,7 +357,7 @@ test("请求没回来时不能重复提交、不能关闭，也不能改标签�
 test("关闭清掉整份状态", () => {
   const store = createFormStore(unusedCreate, async () => ({ ok: true, data: note() }));
 
-  store.open(note());
+  store.open(note(), target());
   store.setTitle("改过的");
   store.setTagDraft("别的");
   store.addTag();
@@ -316,17 +378,17 @@ test("关闭时提交不发请求，返回 null", async () => {
 });
 
 test("选封面：预览用 data URL，提交带去掉前缀的 base64", async () => {
-  const calls: { id: string; title: string; tags: string[]; cover?: { data: string } }[] = [];
+  const calls: { target: NoteTarget; title: string; tags: string[]; cover?: { data: string } }[] = [];
   const store = createFormStore(
     unusedCreate,
-    async (input) => {
-      calls.push(input);
+    async (givenTarget, input) => {
+      calls.push({ target: givenTarget, ...input });
       return { ok: true, data: note({ cover: "covers/n1-new.png" }) };
     },
     async () => "data:image/png;base64,QUJD",
   );
 
-  store.open(note({ cover: "covers/n1-old.png" }));
+  store.open(note({ cover: "covers/n1-old.png" }), target());
   await store.setCover(new File(["image"], "新封面.png", { type: "image/png" }));
 
   assert.equal(store.get().coverPreview, "data:image/png;base64,QUJD");
@@ -335,31 +397,31 @@ test("选封面：预览用 data URL，提交带去掉前缀的 base64", async (
 
   await store.submit();
   assert.deepEqual(calls, [
-    { id: "n1", title: "四月", tags: ["日记", "家里"], cover: { data: "QUJD" } },
+    { target: target(), title: "四月", tags: ["日记", "家里"], cover: { data: "QUJD" } },
   ]);
 });
 
 test("没选新封面时提交不带 cover 字段", async () => {
-  const calls: { id: string; title: string; tags: string[]; cover?: { data: string } }[] = [];
-  const store = createFormStore(unusedCreate, async (input) => {
-    calls.push(input);
+  const calls: { target: NoteTarget; title: string; tags: string[]; cover?: { data: string } }[] = [];
+  const store = createFormStore(unusedCreate, async (givenTarget, input) => {
+    calls.push({ target: givenTarget, ...input });
     return { ok: true, data: note() };
   });
 
-  store.open(note({ cover: "covers/n1-old.png" }));
+  store.open(note({ cover: "covers/n1-old.png" }), target());
   await store.submit();
 
-  assert.deepEqual(calls, [{ id: "n1", title: "四月", tags: ["日记", "家里"] }]);
+  assert.deepEqual(calls, [{ target: target(), title: "四月", tags: ["日记", "家里"] }]);
 });
 
 test("去掉封面：预览清空，提交发空串", async () => {
-  const calls: { id: string; title: string; tags: string[]; cover?: { data: string } }[] = [];
-  const store = createFormStore(unusedCreate, async (input) => {
-    calls.push(input);
+  const calls: { target: NoteTarget; title: string; tags: string[]; cover?: { data: string } }[] = [];
+  const store = createFormStore(unusedCreate, async (givenTarget, input) => {
+    calls.push({ target: givenTarget, ...input });
     return { ok: true, data: note() };
   });
 
-  store.open(note({ cover: "covers/n1-old.png" }));
+  store.open(note({ cover: "covers/n1-old.png" }), target());
   store.clearCover();
 
   assert.equal(store.get().cover, "");
@@ -368,7 +430,7 @@ test("去掉封面：预览清空，提交发空串", async () => {
 
   await store.submit();
   assert.deepEqual(calls, [
-    { id: "n1", title: "四月", tags: ["日记", "家里"], cover: { data: "" } },
+    { target: target(), title: "四月", tags: ["日记", "家里"], cover: { data: "" } },
   ]);
 });
 
@@ -381,7 +443,7 @@ test("读图失败：错误归封面，不破坏现有封面，也不提交新�
     },
   );
 
-  store.open(note({ cover: "covers/n1-old.png" }));
+  store.open(note({ cover: "covers/n1-old.png" }), target());
   await store.setCover(new File(["image"], "坏图.png", { type: "image/png" }));
 
   assert.equal(store.get().error, "这张图片打不开，换一张试试");
@@ -399,7 +461,7 @@ test("3001 / 3003 都显示在封面下", async () => {
       message: "这张图不行",
     }));
 
-    store.open(note());
+    store.open(note(), target());
     await store.submit();
 
     assert.equal(store.get().open, true);
@@ -412,7 +474,7 @@ test("读图还没回来就关了弹窗：结果丢掉", async () => {
   const gate = deferred<string>();
   const store = createFormStore(unusedCreate, unusedSaveMeta, () => gate.promise);
 
-  store.open(note());
+  store.open(note(), target());
   const pending = store.setCover(new File(["image"], "a.png", { type: "image/png" }));
   store.close();
   gate.resolve("data:image/png;base64,QUJD");
@@ -423,17 +485,17 @@ test("读图还没回来就关了弹窗：结果丢掉", async () => {
 
 test("读图还没回来就点保存：等图读完再带上封面", async () => {
   const gate = deferred<string>();
-  const calls: { id: string; title: string; tags: string[]; cover?: { data: string } }[] = [];
+  const calls: { target: NoteTarget; title: string; tags: string[]; cover?: { data: string } }[] = [];
   const store = createFormStore(
     unusedCreate,
-    async (input) => {
-      calls.push(input);
+    async (givenTarget, input) => {
+      calls.push({ target: givenTarget, ...input });
       return { ok: true, data: note() };
     },
     () => gate.promise,
   );
 
-  store.open(note());
+  store.open(note(), target());
   void store.setCover(new File(["image"], "新封面.png", { type: "image/png" }));
   const saving = store.submit();
   await Promise.resolve();
@@ -443,7 +505,7 @@ test("读图还没回来就点保存：等图读完再带上封面", async () =>
   await saving;
 
   assert.deepEqual(calls, [
-    { id: "n1", title: "四月", tags: ["日记", "家里"], cover: { data: "QUJD" } },
+    { target: target(), title: "四月", tags: ["日记", "家里"], cover: { data: "QUJD" } },
   ]);
 });
 
@@ -460,7 +522,7 @@ test("读图失败后保存：不发请求、弹窗不关、错误留在封面�
     },
   );
 
-  store.open(note());
+  store.open(note(), target());
   await store.setCover(new File(["image"], "坏图.png", { type: "image/png" }));
   const result = await store.submit();
 
@@ -473,11 +535,11 @@ test("读图失败后保存：不发请求、弹窗不关、错误留在封面�
 });
 
 test("读图失败后点去掉，可以正常保存空封面", async () => {
-  const calls: { id: string; title: string; tags: string[]; cover?: { data: string } }[] = [];
+  const calls: { target: NoteTarget; title: string; tags: string[]; cover?: { data: string } }[] = [];
   const store = createFormStore(
     unusedCreate,
-    async (input) => {
-      calls.push(input);
+    async (givenTarget, input) => {
+      calls.push({ target: givenTarget, ...input });
       return { ok: true, data: note() };
     },
     async () => {
@@ -485,13 +547,13 @@ test("读图失败后点去掉，可以正常保存空封面", async () => {
     },
   );
 
-  store.open(note({ cover: "covers/n1-old.png" }));
+  store.open(note({ cover: "covers/n1-old.png" }), target());
   await store.setCover(new File(["image"], "坏图.png", { type: "image/png" }));
   store.clearCover();
   await store.submit();
 
   assert.deepEqual(calls, [
-    { id: "n1", title: "四月", tags: ["日记", "家里"], cover: { data: "" } },
+    { target: target(), title: "四月", tags: ["日记", "家里"], cover: { data: "" } },
   ]);
 });
 
@@ -499,13 +561,14 @@ test("读图还没回来就换了另一篇：结果不落进新表单", async ()
   const gate = deferred<string>();
   const store = createFormStore(unusedCreate, unusedSaveMeta, () => gate.promise);
 
-  store.open(note());
+  store.open(note(), target());
   const pending = store.setCover(new File(["image"], "a.png", { type: "image/png" }));
-  store.open(note({ id: "n2", title: "初雪", path: "初雪.md" }));
+  const next = note({ id: "n2", title: "初雪", path: "初雪.md" });
+  store.open(next, target(next));
   gate.resolve("data:image/png;base64,QUJD");
   await pending;
 
-  assert.equal(store.get().id, "n2");
+  assert.equal(store.get().target?.id, "n2");
   assert.equal(store.get().coverData, null);
   assert.equal(store.get().coverPreview, null);
   assert.equal(store.get().error, null);

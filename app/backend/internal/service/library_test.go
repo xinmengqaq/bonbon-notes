@@ -26,9 +26,9 @@ func TestListWithoutRootIsEmpty(t *testing.T) {
 	if !res.OK {
 		t.Fatalf("List() = %+v, want ok", res)
 	}
-	notes, isNotes := res.Data.([]note.Note)
-	if !isNotes || len(notes) != 0 {
-		t.Fatalf("data = %T %v, want an empty []note.Note", res.Data, res.Data)
+	notes, isNotes := res.Data.(ListData)
+	if !isNotes || len(notes.Notes) != 0 || notes.Gen != 0 {
+		t.Fatalf("data = %T %v, want an empty notes list at gen 0", res.Data, res.Data)
 	}
 }
 
@@ -61,9 +61,9 @@ func TestListReadsWhatIsOnDisk(t *testing.T) {
 	if !res.OK {
 		t.Fatalf("List() = %+v", res)
 	}
-	notes, _ := res.Data.([]note.Note)
+	notes, _ := res.Data.(ListData)
 	byPath := map[string]note.Note{}
-	for _, n := range notes {
+	for _, n := range notes.Notes {
 		byPath[n.Path] = n
 	}
 	if len(byPath) != 3 {
@@ -106,7 +106,8 @@ func TestListShapeOnTheWire(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `{"ok":true,"data":[{"id":"abc","tags":[],"created":"2026-12-01T09:00:00Z","updated":"2026-12-01T09:00:00Z","title":"待办","path":"notes/待办.md","body":"买牛奶\n","mtime":` + strconv.FormatInt(mod.UnixMilli(), 10) + `}]}`
+	gen := genOf(s)
+	want := `{"ok":true,"data":{"gen":` + strconv.FormatUint(gen, 10) + `,"notes":[{"id":"abc","tags":[],"created":"2026-12-01T09:00:00Z","updated":"2026-12-01T09:00:00Z","title":"待办","path":"notes/待办.md","body":"买牛奶\n","mtime":` + strconv.FormatInt(mod.UnixMilli(), 10) + `}]}}`
 	if string(b) != want {
 		t.Errorf("wire =\n%s\nwant\n%s", b, want)
 	}
@@ -114,7 +115,7 @@ func TestListShapeOnTheWire(t *testing.T) {
 
 func mustCreate(t *testing.T, s *Service, in MetaInput) note.Note {
 	t.Helper()
-	res := s.Create(in)
+	res := s.Create(withGen(s, in))
 	if !res.OK {
 		t.Fatalf("Create() = %+v", res)
 	}
@@ -125,17 +126,17 @@ func mustCreate(t *testing.T, s *Service, in MetaInput) note.Note {
 	return n
 }
 
-func mustDuplicate(t *testing.T, s *Service, id string) note.Note {
+func mustDuplicate(t *testing.T, s *Service, n note.Note) note.Note {
 	t.Helper()
-	res := s.Duplicate(id)
+	res := s.Duplicate(refOf(s, n))
 	if !res.OK {
 		t.Fatalf("Duplicate() = %+v", res)
 	}
-	n, isNote := res.Data.(note.Note)
+	dup, isNote := res.Data.(note.Note)
 	if !isNote {
 		t.Fatalf("data = %T, want note.Note", res.Data)
 	}
-	return n
+	return dup
 }
 
 // noteFiles 列出库里的 md，用来断言失败的请求没有产生新文件。
@@ -159,6 +160,19 @@ func stubTrash(t *testing.T, fn func(path string) (string, error)) *[]string {
 	}
 	t.Cleanup(func() { trashItem = old })
 	return &got
+}
+
+// moveTrash 把文件真实移入临时回收目录并返回回收后的路径，供回收后复核与回滚测试使用。
+func moveTrash(t *testing.T) func(string) (string, error) {
+	t.Helper()
+	dir := t.TempDir()
+	return func(p string) (string, error) {
+		dst := filepath.Join(dir, filepath.Base(p))
+		if err := os.Rename(p, dst); err != nil {
+			return "", err
+		}
+		return dst, nil
+	}
 }
 
 func TestCreateWritesANote(t *testing.T) {
@@ -252,7 +266,7 @@ func TestCreateRejectsBadTagsWithoutWriting(t *testing.T) {
 		"too long": {tags: long, detail: "24"},
 		"control":  {tags: control},
 	} {
-		res := s.Create(MetaInput{Title: &title, Tags: &c.tags})
+		res := s.Create(withGen(s, MetaInput{Title: &title, Tags: &c.tags}))
 		if res.OK || res.Code != 1004 || res.Op != "Create" || res.Detail != c.detail {
 			t.Errorf("%s: Create() = %+v, want 1004 with detail %q", name, res, c.detail)
 		}
@@ -321,7 +335,7 @@ func TestCreateRejectsBadTitlesWithoutWriting(t *testing.T) {
 		"blank":    {MetaInput{Title: &blank}, 1002},
 		"too long": {MetaInput{Title: &long}, 1003},
 	} {
-		res := s.Create(c.in)
+		res := s.Create(withGen(s, c.in))
 		if res.OK || res.Code != c.code || res.Op != "Create" {
 			t.Errorf("%s: Create() = %+v, want %d", name, res, c.code)
 		}
@@ -337,7 +351,7 @@ func TestCreatePutsTheNoteInTheIndex(t *testing.T) {
 	n := mustCreate(t, s, MetaInput{Title: &title})
 
 	// 不先 List：返回的 mtime 就该能让 SaveBody 找到这篇。
-	res := s.SaveBody(SaveInput{ID: n.ID, Body: "想到就写。\n", BaseMTime: n.MTime})
+	res := s.SaveBody(saveOf(s, n, "想到就写。\n"))
 	if !res.OK {
 		t.Fatalf("SaveBody() after Create() = %+v", res)
 	}
@@ -356,7 +370,7 @@ func TestCreateIgnoresALegacyNotesFile(t *testing.T) {
 	}
 	title := "待办"
 
-	res := s.Create(MetaInput{Title: &title})
+	res := s.Create(withGen(s, MetaInput{Title: &title}))
 	if !res.OK {
 		t.Fatalf("Create() = %+v, want root note", res)
 	}
@@ -382,7 +396,7 @@ func TestDuplicateCopiesBodyAndTags(t *testing.T) {
 	srcPath := filepath.Join(root, "notes", "三月.md")
 	srcBefore := readFile(t, srcPath)
 
-	res := s.Duplicate(src.ID)
+	res := s.Duplicate(refOf(s, src))
 	if !res.OK {
 		t.Fatalf("Duplicate() = %+v", res)
 	}
@@ -446,7 +460,7 @@ func TestDuplicateCopiesIrregularTagsWithoutCleaning(t *testing.T) {
 		t.Fatalf("source tags = %v, want %v", src.Tags, want)
 	}
 
-	dup := mustDuplicate(t, s, src.ID)
+	dup := mustDuplicate(t, s, src)
 
 	if !slices.Equal(dup.Tags, want) {
 		t.Errorf("copy tags = %v, want the source tags untouched", dup.Tags)
@@ -463,7 +477,7 @@ func TestDuplicateOfARootNoteStaysInTheRoot(t *testing.T) {
 	s := startWith(t, root)
 	src := findNote(t, listed(t, s), "随手记.md")
 
-	dup := mustDuplicate(t, s, src.ID)
+	dup := mustDuplicate(t, s, src)
 
 	if dup.Path != "随手记 (2).md" || dup.Title != "随手记 (2)" {
 		t.Errorf("title/path = %q/%q, want it beside the source", dup.Title, dup.Path)
@@ -476,22 +490,32 @@ func TestDuplicateOfARootNoteStaysInTheRoot(t *testing.T) {
 	}
 }
 
-func TestDuplicateRejectsBadIDsWithoutWriting(t *testing.T) {
+func TestDuplicateRejectsBadTargetsWithoutWriting(t *testing.T) {
 	root := t.TempDir()
 	writeNote(t, root, "a.md", "---\nid: dup\n---\na\n")
 	writeNote(t, root, "b.md", "---\nid: dup\n---\nb\n")
 	s := startWith(t, root)
-	listed(t, s)
+	list := listed(t, s)
+	a := findNote(t, list, "a.md")
+	b := findNote(t, list, "b.md")
 	before := noteFiles(t, root)
 
-	if res := s.Duplicate("没有这篇"); res.OK || res.Code != 1001 {
+	unknown := NoteRefInput{ID: "没有这篇", Path: "a.md", BaseMTime: a.MTime, Gen: genOf(s)}
+	if res := s.Duplicate(unknown); res.OK || res.Code != 1001 {
 		t.Errorf("unknown id: Duplicate() = %+v, want 1001", res)
 	}
-	if res := s.Duplicate("dup"); res.OK || res.Code != 2006 {
-		t.Errorf("duplicated id: Duplicate() = %+v, want 2006", res)
+	// (b.md, dup) 属于另一份同 ID 文件；显式路径选中它，不会自动落到 a.md。
+	res := s.Duplicate(refOf(s, b))
+	if !res.OK {
+		t.Errorf("Duplicate(explicit duplicate path) = %+v, want ok", res)
 	}
-	if after := noteFiles(t, root); !slices.Equal(before, after) {
-		t.Errorf("a rejected duplicate wrote files: %v", after)
+	if after := noteFiles(t, root); len(after) != len(before)+1 {
+		t.Errorf("duplicate wrote files = %v, want one more note", after)
+	}
+	mismatch := refOf(s, a)
+	mismatch.Path = "missing.md"
+	if res := s.Duplicate(mismatch); res.OK || res.Code != 1001 {
+		t.Errorf("path not indexed: Duplicate() = %+v, want 1001", res)
 	}
 }
 
@@ -499,11 +523,12 @@ func TestDuplicateRefusesAReplacedFile(t *testing.T) {
 	root := t.TempDir()
 	writeNote(t, root, "notes/三月.md", "---\nid: abc\n---\n正文\n")
 	s := startWith(t, root)
-	listed(t, s)
+	n := findNote(t, listed(t, s), "notes/三月.md")
+	ref := refOf(s, n)
 	writeNote(t, root, "notes/三月.md", "---\nid: other\n---\n别人的正文\n")
 	before := noteFiles(t, root)
 
-	res := s.Duplicate("abc")
+	res := s.Duplicate(ref)
 
 	if res.OK || res.Code != 2004 || res.Op != "Duplicate" {
 		t.Errorf("Duplicate() = %+v, want 2004", res)
@@ -519,11 +544,9 @@ func TestDeleteMovesTheFileToTheTrash(t *testing.T) {
 	s := startWith(t, root)
 	n := findNote(t, listed(t, s), "notes/三月.md")
 	path := filepath.Join(root, "notes", "三月.md")
-	got := stubTrash(t, func(p string) (string, error) {
-		return `C:\$Recycle.Bin\三月.md`, os.Remove(p)
-	})
+	got := stubTrash(t, moveTrash(t))
 
-	res := s.Delete(n.ID)
+	res := s.Delete(refOf(s, n))
 
 	if !res.OK || res.Data != nil {
 		t.Fatalf("Delete() = %+v, want ok with no data", res)
@@ -541,11 +564,11 @@ func TestDeleteMovesTheFileToTheTrash(t *testing.T) {
 	if _, err := os.Stat(path); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("the file is still there: %v", err)
 	}
-	if again := s.Delete(n.ID); again.OK || again.Code != 1001 {
+	if again := s.Delete(refOf(s, n)); again.OK || again.Code != 1001 {
 		t.Errorf("second Delete() = %+v, want 1001", again)
 	}
 	// 索引里也不能再有它：SaveBody 会先查索引。
-	if saved := s.SaveBody(SaveInput{ID: n.ID, Body: "x", BaseMTime: n.MTime}); saved.OK || saved.Code != 1001 {
+	if saved := s.SaveBody(saveOf(s, n, "x")); saved.OK || saved.Code != 1001 {
 		t.Errorf("SaveBody() after Delete() = %+v, want 1001", saved)
 	}
 }
@@ -558,7 +581,7 @@ func TestDeleteKeepsTheNoteWhenTheTrashFails(t *testing.T) {
 	path := filepath.Join(root, "notes", "三月.md")
 	stubTrash(t, func(string) (string, error) { return "", errors.New("no recycle bin") })
 
-	res := s.Delete(n.ID)
+	res := s.Delete(refOf(s, n))
 
 	if res.OK || res.Code != 5002 || res.Op != "Delete" {
 		t.Fatalf("Delete() = %+v, want 5002", res)
@@ -570,7 +593,7 @@ func TestDeleteKeepsTheNoteWhenTheTrashFails(t *testing.T) {
 		t.Errorf("listed note = %+v, want the kept one", got)
 	}
 	// 索引还在：拿删除前返回的 mtime 仍然存得进去。
-	if saved := s.SaveBody(SaveInput{ID: n.ID, Body: "还在\n", BaseMTime: n.MTime}); !saved.OK {
+	if saved := s.SaveBody(saveOf(s, n, "还在\n")); !saved.OK {
 		t.Errorf("SaveBody() after a failed Delete() = %+v", saved)
 	}
 }
@@ -579,14 +602,15 @@ func TestDeleteRefusesAReplacedFile(t *testing.T) {
 	root := t.TempDir()
 	writeNote(t, root, "notes/三月.md", "---\nid: abc\n---\n正文\n")
 	s := startWith(t, root)
-	listed(t, s)
+	n := findNote(t, listed(t, s), "notes/三月.md")
+	ref := refOf(s, n)
 	writeNote(t, root, "notes/三月.md", "---\nid: other\n---\n别人的正文\n")
 	path := filepath.Join(root, "notes", "三月.md")
 	called := stubTrash(t, func(string) (string, error) {
 		return "", errors.New("unexpected")
 	})
 
-	res := s.Delete("abc")
+	res := s.Delete(ref)
 
 	if res.OK || res.Code != 2004 || res.Op != "Delete" {
 		t.Errorf("Delete() = %+v, want 2004", res)
@@ -599,21 +623,25 @@ func TestDeleteRefusesAReplacedFile(t *testing.T) {
 	}
 }
 
-func TestDeleteRejectsBadIDs(t *testing.T) {
+func TestDeleteRejectsBadTargets(t *testing.T) {
 	root := t.TempDir()
 	writeNote(t, root, "a.md", "---\nid: dup\n---\na\n")
 	writeNote(t, root, "b.md", "---\nid: dup\n---\nb\n")
 	s := startWith(t, root)
-	listed(t, s)
+	list := listed(t, s)
+	a := findNote(t, list, "a.md")
 	called := stubTrash(t, func(string) (string, error) {
 		return "", errors.New("unexpected")
 	})
 
-	if res := s.Delete("没有这篇"); res.OK || res.Code != 1001 {
+	unknown := NoteRefInput{ID: "没有这篇", Path: "a.md", BaseMTime: a.MTime, Gen: genOf(s)}
+	if res := s.Delete(unknown); res.OK || res.Code != 1001 {
 		t.Errorf("unknown id: Delete() = %+v, want 1001", res)
 	}
-	if res := s.Delete("dup"); res.OK || res.Code != 2006 {
-		t.Errorf("duplicated id: Delete() = %+v, want 2006", res)
+	mismatch := refOf(s, a)
+	mismatch.Path = "missing.md"
+	if res := s.Delete(mismatch); res.OK || res.Code != 1001 {
+		t.Errorf("path not indexed: Delete() = %+v, want 1001", res)
 	}
 	if len(*called) != 0 {
 		t.Errorf("trash was called with %v", *called)
@@ -667,9 +695,9 @@ func TestLibraryRequestsWithoutARootAreUnavailable(t *testing.T) {
 	title := "待办"
 
 	for op, res := range map[string]Result{
-		"Create":    s.Create(MetaInput{Title: &title}),
-		"Duplicate": s.Duplicate("x"),
-		"Delete":    s.Delete("x"),
+		"Create":    s.Create(MetaInput{Title: &title, Gen: 1}),
+		"Duplicate": s.Duplicate(NoteRefInput{ID: "x", Path: "x.md", BaseMTime: 1, Gen: 1}),
+		"Delete":    s.Delete(NoteRefInput{ID: "x", Path: "x.md", BaseMTime: 1, Gen: 1}),
 	} {
 		if res.OK || res.Code != 2003 || res.Op != op {
 			t.Errorf("%s = %+v, want 2003", op, res)

@@ -30,12 +30,30 @@ const REPO = "https://github.com/acme/tangzhi";
 test("版本解析与比较：v 前缀、大小版本、预发布与非法输入", () => {
   assert.equal(normalizeVersion("v0.2.0"), "0.2.0");
   assert.equal(normalizeVersion(" 0.1.0 "), "0.1.0");
-  assert.equal(normalizeVersion("1.2.3-beta.2+build.5"), "1.2.3-beta.2");
+  assert.equal(normalizeVersion("1.2.3-beta.2+build.5"), "1.2.3-beta.2+build.5");
+  assert.equal(normalizeVersion("v1.2.3+build.5"), "1.2.3+build.5");
+  assert.equal(normalizeVersion("1.2.3-01"), "1.2.3-01");
   assert.equal(normalizeVersion("1.2"), null);
   assert.equal(normalizeVersion("abc"), null);
   assert.equal(normalizeVersion("1.2.3.4"), null);
-  assert.equal(parseVersion("1.2.3-"), null);
-  assert.equal(parseVersion("1.2.3-beta..1"), null);
+  for (const invalid of [
+    "01.2.3",
+    "1.02.3",
+    "1.2.03",
+    "1.2.3-",
+    "1.2.3+",
+    "1.2.3-beta+",
+    "1.2.3-+build",
+    "1.2.3-beta..1",
+    "1.2.3+build..5",
+    "1.2.3-beta_1",
+    "1.2.3+build_1",
+    "1.2.3+build/5",
+    "v.1.2.3",
+  ]) {
+    assert.equal(parseVersion(invalid), null, invalid);
+    assert.equal(normalizeVersion(invalid), null, invalid);
+  }
 
   assert.equal(compareVersions("0.1.0", "0.1.0"), 0);
   assert.equal(compareVersions("v0.2.0", "0.1.0"), 1);
@@ -46,8 +64,11 @@ test("版本解析与比较：v 前缀、大小版本、预发布与非法输入
   assert.equal(compareVersions("0.2.0-beta", "0.2.0-alpha"), 1);
   assert.equal(compareVersions("0.2.0-beta.1", "0.2.0-beta"), 1);
   assert.equal(compareVersions("0.2.0-1", "0.2.0-alpha"), -1);
+  assert.equal(compareVersions("1.2.3+build.1", "1.2.3+build.2"), 0);
+  assert.equal(compareVersions("1.2.3-beta.1+exp", "1.2.3-beta.1+exp.2"), 0);
+  assert.equal(compareVersions("1.2.3+build", "1.2.4"), -1);
   assert.equal(compareVersions("bad", "0.1.0"), null);
-  assert.equal(APP_VERSION, "0.1.1");
+  assert.equal(APP_VERSION, "0.1.2");
 });
 
 test("仓库地址为空或不合法时直接失败，不发请求", async () => {
@@ -121,7 +142,7 @@ test("按当前架构从 release 资产中匹配安装包，缺失时不伪造�
     status: "available",
     version: "0.2.0",
     url: "https://github.com/acme/tangzhi/releases/tag/v0.2.0",
-    installer: { name: "tangzhi-setup-0.2.0-arm64.exe", url: armUrl, size: 200 },
+    installer: { name: "tangzhi-setup-0.2.0-arm64.exe", url: armUrl, size: 200, sha256: "" },
   });
 
   const missing: unknown[] = [
@@ -162,6 +183,88 @@ test("按当前架构从 release 资产中匹配安装包，缺失时不伪造�
     });
   }
   assert.equal(installerName("0.2.0", "amd64"), "tangzhi-setup-0.2.0-amd64.exe");
+});
+
+test("release 带 build 元数据时保留版本并用于匹配安装包资产", async () => {
+  const url =
+    "https://github.com/acme/tangzhi/releases/download/v0.2.0+build.5/tangzhi-setup-0.2.0+build.5-amd64.exe";
+  const result = await checkForUpdate({
+    repoUrl: REPO,
+    currentVersion: "0.1.0",
+    arch: "amd64",
+    fetch: async () =>
+      reply(true, {
+        tag_name: "v0.2.0+build.5",
+        assets: [
+          {
+            name: "tangzhi-setup-0.2.0+build.5-amd64.exe",
+            browser_download_url: url,
+            size: 120,
+            digest: `sha256:${"b".repeat(64)}`,
+          },
+        ],
+      }),
+  });
+  assert.deepEqual(result, {
+    status: "available",
+    version: "0.2.0+build.5",
+    url: "https://github.com/acme/tangzhi/releases/tag/v0.2.0%2Bbuild.5",
+    installer: {
+      name: "tangzhi-setup-0.2.0+build.5-amd64.exe",
+      url,
+      size: 120,
+      sha256: `sha256:${"b".repeat(64)}`,
+    },
+  });
+});
+
+test("资产 digest 规范成 sha256:<64 位小写 hex>；缺失、非字符串或非法时留空但仍保留安装包", async () => {
+  const hex = "0123456789abcdef".repeat(4);
+  const upper = hex.toUpperCase();
+  const url =
+    "https://github.com/acme/tangzhi/releases/download/v0.2.0/tangzhi-setup-0.2.0-amd64.exe";
+  const cases: { digest?: unknown; expected: string }[] = [
+    { digest: `sha256:${hex}`, expected: `sha256:${hex}` },
+    { digest: `sha256:${upper}`, expected: `sha256:${hex}` },
+    { digest: hex, expected: `sha256:${hex}` },
+    { digest: upper, expected: `sha256:${hex}` },
+    { expected: "" },
+    { digest: null, expected: "" },
+    { digest: 123, expected: "" },
+    { digest: { sha256: hex }, expected: "" },
+    { digest: "", expected: "" },
+    { digest: `sha256:${hex.slice(0, 63)}`, expected: "" },
+    { digest: `sha256:${hex}0`, expected: "" },
+    { digest: `md5:${hex}`, expected: "" },
+    { digest: `sha256:${"g".repeat(64)}`, expected: "" },
+  ];
+  for (const item of cases) {
+    const asset: Record<string, unknown> = {
+      name: "tangzhi-setup-0.2.0-amd64.exe",
+      browser_download_url: url,
+      size: 100,
+    };
+    if ("digest" in item) {
+      asset.digest = item.digest;
+    }
+    const result = await checkForUpdate({
+      repoUrl: REPO,
+      currentVersion: "0.1.0",
+      arch: "amd64",
+      fetch: async () => reply(true, { tag_name: "v0.2.0", assets: [asset] }),
+    });
+    assert.deepEqual(result, {
+      status: "available",
+      version: "0.2.0",
+      url: "https://github.com/acme/tangzhi/releases/tag/v0.2.0",
+      installer: {
+        name: "tangzhi-setup-0.2.0-amd64.exe",
+        url,
+        size: 100,
+        sha256: item.expected,
+      },
+    });
+  }
 });
 
 test("系统版本显示与下载百分比在边界输入下安全", () => {

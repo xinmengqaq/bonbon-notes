@@ -39,7 +39,14 @@
   margin-bottom: 10px;
 }
 
-.shell__section {
+.shell__panel { height: 100%; }
+
+.shell__section.icon-btn {
+  width: 34px;
+  height: 34px;
+}
+
+.shell__section[aria-pressed="true"] {
   position: relative;
   display: grid;
   place-items: center;
@@ -51,7 +58,7 @@
   color: var(--brand-solid);
 }
 
-.shell__section::before {
+.shell__section[aria-pressed="true"]::before {
   position: absolute;
   top: 9px;
   bottom: 9px;

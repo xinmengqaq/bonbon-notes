@@ -50,9 +50,15 @@ export interface SettingsDeps {
   getPlatform?: () => Promise<Outcome<PlatformInfo>>;
   subscribeUpdateProgress?: (listener: (progress: UpdateProgress) => void) => () => void;
   downloadUpdate?: (
-    input: { url: string; fileName: string; size: number },
+    input: {
+      url: string;
+      fileName: string;
+      size: number;
+      version: string;
+      sha256: string;
+    },
     signal: AbortSignal,
-  ) => Promise<Outcome<UpdateDownloadResult>>;
+  ) => Promise<Outcome<UpdateDownloadResult | null>>;
   openInstaller?: () => Promise<Outcome<unknown>>;
   changeWorkspace?: () => Promise<WorkspaceActionResult>;
   unbindWorkspace?: () => Promise<WorkspaceActionResult>;
@@ -104,6 +110,8 @@ export function createSettingsStore(deps: SettingsDeps = {}): SettingsStore {
   let downloadToken = 0;
   let downloadAbort: AbortController | null = null;
   let unsubscribeProgress: (() => void) | null = null;
+  let openToken = 0;
+  let openInFlight = false;
   let platformLoading: Promise<PlatformInfo | null> | null = null;
   const listeners = new Set<() => void>();
 
@@ -130,6 +138,9 @@ export function createSettingsStore(deps: SettingsDeps = {}): SettingsStore {
     downloadAbort = null;
     controller?.abort();
     stopProgress();
+    // 下载/弹窗上下文变化后，在途打开安装包的迟到结果不能再写回当前状态。
+    openToken += 1;
+    openInFlight = false;
   }
 
   async function ensurePlatform(): Promise<PlatformInfo | null> {
@@ -268,10 +279,16 @@ export function createSettingsStore(deps: SettingsDeps = {}): SettingsStore {
       linkError: null,
     });
 
-    let outcome: Outcome<UpdateDownloadResult>;
+    let outcome: Outcome<UpdateDownloadResult | null>;
     try {
       outcome = await download(
-        { url: installer.url, fileName: installer.name, size: installer.size },
+        {
+          url: installer.url,
+          fileName: installer.name,
+          size: installer.size,
+          version: update.version,
+          sha256: installer.sha256,
+        },
         controller.signal,
       );
     } catch {
@@ -282,40 +299,59 @@ export function createSettingsStore(deps: SettingsDeps = {}): SettingsStore {
     }
     downloadAbort = null;
     stopProgress();
-    if (outcome.ok && outcome.data !== null) {
-      patch({
-        download: {
-          status: "done",
-          path: outcome.data.path,
-          fileName: outcome.data.fileName,
-        },
-      });
-    } else {
-      patch({
-        download: {
-          status: "failed",
-          message: outcome.ok ? messageOf(undefined) : outcome.message,
-        },
-      });
+    if (!outcome.ok) {
+      patch({ download: { status: "failed", message: outcome.message } });
+      return;
     }
+    // 成功但无 data 是主动取消的中性结果：回到 idle，不显示失败/完成，也不保留可打开路径。
+    if (outcome.data === null) {
+      patch({ download: { status: "idle" } });
+      return;
+    }
+    const result = outcome.data as Partial<UpdateDownloadResult> | null;
+    if (
+      result === null ||
+      typeof result !== "object" ||
+      typeof result.path !== "string" ||
+      result.path.trim() === "" ||
+      typeof result.fileName !== "string" ||
+      result.fileName.trim() === ""
+    ) {
+      patch({ download: { status: "failed", message: messageOf(undefined) } });
+      return;
+    }
+    patch({
+      download: {
+        status: "done",
+        path: result.path,
+        fileName: result.fileName,
+      },
+    });
   }
 
   async function openDownloadedInstaller(): Promise<void> {
-    if (state.download.status !== "done") {
+    if (openInFlight || state.download.status !== "done") {
       return;
     }
     if (deps.openInstaller === undefined) {
-      patch({ linkError: messageOf(undefined) });
+      patch({ download: { status: "idle" }, linkError: messageOf(undefined) });
       return;
     }
+    const token = openToken;
+    openInFlight = true;
     let outcome: Outcome<unknown>;
     try {
       outcome = await deps.openInstaller();
     } catch {
       outcome = { ok: false, code: 0, message: messageOf(undefined) };
     }
+    if (token !== openToken) {
+      return;
+    }
+    openInFlight = false;
     if (!outcome.ok) {
-      patch({ linkError: outcome.message });
+      // 打开失败说明记录或文件已失效：清掉可打开入口，只保留内联错误。
+      patch({ download: { status: "idle" }, linkError: outcome.message });
       return;
     }
     patch({ linkError: null });
@@ -339,7 +375,17 @@ export function createSettingsStore(deps: SettingsDeps = {}): SettingsStore {
       result = { status: "failed", message: messageOf(undefined) };
     }
     if (result.status === "done") {
-      set({ ...state, open: false, workspaceBusy: null, workspaceError: null, confirmUnbind: false });
+      updateToken += 1;
+      cancelDownload();
+      set({
+        ...state,
+        open: false,
+        download: { status: "idle" },
+        workspaceBusy: null,
+        workspaceError: null,
+        confirmUnbind: false,
+        linkError: null,
+      });
       return;
     }
     if (result.status === "cancelled") {

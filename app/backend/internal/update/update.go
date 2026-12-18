@@ -1,9 +1,11 @@
 // Package update 负责更新检查所需的运行环境检测与安装包下载：
-// 先走镜像加速，失败后回退 GitHub 直链，并按已写字节报告进度。
+// 先核对官方发布元数据，再走镜像加速或 GitHub 直链，并按已写字节报告进度。
 package update
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -13,9 +15,11 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"tangzhi/internal/atomic"
 )
 
-// ErrDownloadFailed 表示所有候选地址都没能完整下载安装包；调用方据此报下载失败。
+// ErrDownloadFailed 表示所有可信候选地址都没能完整下载并校验安装包；调用方据此报下载失败。
 var ErrDownloadFailed = errors.New("update: cannot download the installer")
 
 // PlatformInfo 是当前运行环境；Arch 用来匹配发布包里对应架构的安装包。
@@ -32,23 +36,115 @@ type Progress struct {
 	Source   string `json:"source"`
 }
 
-// Result 是下载完成的安装包位置。
+type installerEvidence struct {
+	info   os.FileInfo
+	size   int64
+	sha256 string
+}
+
+// Result 是下载完成的安装包位置；evidence 记录本次落位文件的身份、大小与 SHA-256，
+// 供 service 打开前复核，不序列化给页面。
 type Result struct {
 	Path     string `json:"path"`
 	FileName string `json:"fileName"`
+
+	evidence *installerEvidence
+}
+
+// VerifyInstalled 复核 r.Path 仍是本次下载完成并落位的同一文件：身份、大小和 SHA-256 都一致。
+// 未带完成证据、文件缺失、被替换或内容变化时返回错误。
+func (r Result) VerifyInstalled() error {
+	if r.Path == "" || r.evidence == nil || r.evidence.info == nil ||
+		r.evidence.size <= 0 || r.evidence.sha256 == "" {
+		return errors.New("update: missing installer evidence")
+	}
+	file, err := os.Open(r.Path)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	info, err := file.Stat()
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(r.evidence.info, info) || info.Size() != r.evidence.size {
+		return errors.New("update: installer file changed")
+	}
+	hasher := sha256.New()
+	if _, err := io.Copy(hasher, file); err != nil {
+		return err
+	}
+	if hex.EncodeToString(hasher.Sum(nil)) != r.evidence.sha256 {
+		return errors.New("update: installer digest changed")
+	}
+	return nil
+}
+
+// Discard 在取消后清理本次完成落位的安装包：仅当路径仍是本次证据同一文件时删除；
+// 已不存在视为成功，身份或内容不符时不删除用户文件。
+func (r Result) Discard() error {
+	if r.Path == "" || r.evidence == nil {
+		return errors.New("update: missing installer evidence")
+	}
+	return removeIfSame(r.Path, r.evidence.info, r.evidence.size, r.evidence.sha256)
+}
+
+func removeIfSame(path string, identity os.FileInfo, size int64, digest string) error {
+	if path == "" || identity == nil || size <= 0 || digest == "" {
+		return errors.New("update: missing installer evidence")
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	info, err := file.Stat()
+	if err != nil {
+		_ = file.Close()
+		return err
+	}
+	if !os.SameFile(identity, info) || info.Size() != size {
+		_ = file.Close()
+		return errors.New("update: installer file changed")
+	}
+	hasher := sha256.New()
+	_, hashErr := io.Copy(hasher, file)
+	closeErr := file.Close()
+	if hashErr != nil {
+		return hashErr
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	if hex.EncodeToString(hasher.Sum(nil)) != digest {
+		return errors.New("update: installer digest changed")
+	}
+	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
 }
 
 // MirrorPrefixes 是 GitHub 发布包加速镜像前缀：按顺序尝试，都失败后回退直链。
 // 镜像只加速下载，不改变安装包来源；地址格式为「前缀 + GitHub 原始地址」。
+// 只有可信发布元数据提供合法 SHA-256 摘要时才启用镜像。
 var MirrorPrefixes = []string{"https://gh-proxy.com/"}
 
 const (
 	sourceMirror = "mirror"
 	sourceDirect = "direct"
 
+	progressInterval = 100 * time.Millisecond
+)
+
+var (
 	mirrorAttemptTimeout = 2 * time.Minute
 	directAttemptTimeout = 10 * time.Minute
-	progressInterval     = 100 * time.Millisecond
+
+	// placeNew 测试可替换，用来注入落位失败或同名文件在落位前出现的情况。
+	placeNew = atomic.PlaceNew
 )
 
 var httpClient = &http.Client{
@@ -67,33 +163,59 @@ type candidate struct {
 }
 
 // DownloadRequest 描述一次下载：候选地址由 DirectURL 与 MirrorPrefixes 组合，最后一定包含直链。
+// DirectURL 必须是官方仓库指定 release tag 的安装包资产地址；元数据查询可注入固定样本供测试使用。
 type DownloadRequest struct {
-	DirectURL      string
-	MirrorPrefixes []string
-	Dir            string
-	FileName       string
-	ExpectedSize   int64
-	OnProgress     func(Progress)
+	DirectURL       string
+	MirrorPrefixes  []string
+	Dir             string
+	FileName        string
+	ExpectedSize    int64
+	ExpectedVersion string
+	ExpectedSHA256  string
+	OnProgress      func(Progress)
+
+	// FetchRelease 为空时查询官方 GitHub Release 元数据；测试注入固定样本，禁止真实联网。
+	FetchRelease ReleaseFetcher
+	// VerifyFile 是内容校验入口钩子；为空时比较本次流式计算出的 SHA-256 与可信元数据摘要。
+	VerifyFile func(path, expectedSHA256 string) error
 }
 
-// Download 先试镜像、再试直链；每个候选都下载到同目录临时文件，校验大小后原子改名。
-// 已有同名文件时自动加序号，绝不覆盖；失败或取消时临时文件会清掉。
+// Download 先核对官方发布元数据，再按可信候选顺序下载；每个候选都下载到同目录临时文件，
+// 核对大小与可信摘要后用 PlaceNew 无覆盖落位。失败或取消时只清理本次临时文件。
 func Download(ctx context.Context, req DownloadRequest) (Result, error) {
-	if err := validateRequest(req); err != nil {
+	target, err := validateRequest(req)
+	if err != nil {
 		return Result{}, fmt.Errorf("%w: %w", ErrDownloadFailed, err)
+	}
+	if err := ctx.Err(); err != nil {
+		return Result{}, err
+	}
+
+	trusted, err := resolveTrustedTarget(ctx, req, target)
+	if err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return Result{}, ctxErr
+		}
+		return Result{}, fmt.Errorf("%w: %w", ErrDownloadFailed, err)
+	}
+	if err := ctx.Err(); err != nil {
+		return Result{}, err
 	}
 	if err := os.MkdirAll(req.Dir, 0o755); err != nil {
 		return Result{}, fmt.Errorf("%w: %w", ErrDownloadFailed, err)
 	}
 
 	var lastErr error
-	for _, c := range buildCandidates(req) {
+	for _, c := range buildCandidates(req, trusted) {
 		if err := ctx.Err(); err != nil {
 			return Result{}, err
 		}
-		path, err := tryDownload(ctx, req, c)
+		result, err := tryDownload(ctx, req, trusted, c)
 		if err == nil {
-			return Result{Path: path, FileName: filepath.Base(path)}, nil
+			return result, nil
+		}
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return Result{}, ctxErr
 		}
 		lastErr = err
 	}
@@ -106,36 +228,32 @@ func Download(ctx context.Context, req DownloadRequest) (Result, error) {
 	return Result{}, fmt.Errorf("%w: %w", ErrDownloadFailed, lastErr)
 }
 
-func validateRequest(req DownloadRequest) error {
-	if req.DirectURL == "" || req.Dir == "" || req.FileName == "" {
-		return errors.New("missing download target")
+func validateRequest(req DownloadRequest) (assetTarget, error) {
+	if req.Dir == "" {
+		return assetTarget{}, errors.New("missing download target")
 	}
-	if filepath.Base(req.FileName) != req.FileName ||
-		strings.ContainsAny(req.FileName, `/\`) ||
-		req.FileName == "." || req.FileName == ".." {
-		return errors.New("invalid file name")
-	}
-	if req.ExpectedSize < 0 {
-		return errors.New("invalid expected size")
-	}
-	return nil
+	return validateTarget(req.DirectURL, req.FileName, req.ExpectedSize, req.ExpectedVersion, req.ExpectedSHA256)
 }
 
-func buildCandidates(req DownloadRequest) []candidate {
+func buildCandidates(req DownloadRequest, trusted trustedTarget) []candidate {
 	candidates := make([]candidate, 0, len(req.MirrorPrefixes)+1)
-	for _, raw := range req.MirrorPrefixes {
-		prefix := strings.TrimSpace(raw)
-		if prefix == "" {
-			continue
+	// 没有可信元数据摘要时，镜像与校验依据无法分开：禁用第三方镜像，只接受官方 GitHub 直链。
+	// 直连只提供来源渠道保证，不等于签名验证；仍核对来源、目标与大小。
+	if trusted.sha256 != "" {
+		for _, raw := range req.MirrorPrefixes {
+			prefix := strings.TrimSpace(raw)
+			if prefix == "" {
+				continue
+			}
+			if !strings.HasSuffix(prefix, "/") {
+				prefix += "/"
+			}
+			candidates = append(candidates, candidate{
+				url:     prefix + req.DirectURL,
+				source:  sourceMirror,
+				timeout: mirrorAttemptTimeout,
+			})
 		}
-		if !strings.HasSuffix(prefix, "/") {
-			prefix += "/"
-		}
-		candidates = append(candidates, candidate{
-			url:     prefix + req.DirectURL,
-			source:  sourceMirror,
-			timeout: mirrorAttemptTimeout,
-		})
 	}
 	return append(candidates, candidate{
 		url:     req.DirectURL,
@@ -144,34 +262,31 @@ func buildCandidates(req DownloadRequest) []candidate {
 	})
 }
 
-func tryDownload(ctx context.Context, req DownloadRequest, c candidate) (string, error) {
+func tryDownload(ctx context.Context, req DownloadRequest, trusted trustedTarget, c candidate) (Result, error) {
 	attemptCtx, cancel := context.WithTimeout(ctx, c.timeout)
 	defer cancel()
 
 	httpReq, err := http.NewRequestWithContext(attemptCtx, http.MethodGet, c.url, nil)
 	if err != nil {
-		return "", err
+		return Result{}, err
 	}
 	resp, err := httpClient.Do(httpReq)
 	if err != nil {
-		return "", err
+		return Result{}, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("unexpected status %d", resp.StatusCode)
+		return Result{}, fmt.Errorf("unexpected status %d", resp.StatusCode)
 	}
 
-	total := resp.ContentLength
-	if total <= 0 {
-		total = req.ExpectedSize
-	}
-	if resp.ContentLength > 0 && req.ExpectedSize > 0 && resp.ContentLength != req.ExpectedSize {
-		return "", fmt.Errorf("size mismatch: got %d, want %d", resp.ContentLength, req.ExpectedSize)
+	total := trusted.size
+	if resp.ContentLength > 0 && resp.ContentLength != total {
+		return Result{}, fmt.Errorf("size mismatch: got %d, want %d", resp.ContentLength, total)
 	}
 
 	tmp, err := os.CreateTemp(req.Dir, ".tangzhi-update-*.part")
 	if err != nil {
-		return "", err
+		return Result{}, err
 	}
 	tmpName := tmp.Name()
 	cleanup := true
@@ -189,32 +304,53 @@ func tryDownload(ctx context.Context, req DownloadRequest, c candidate) (string,
 	}
 	report(0)
 
-	received, err := copyWithProgress(tmp, resp.Body, report)
+	hasher := sha256.New()
+	received, err := copyWithProgress(io.MultiWriter(tmp, hasher), resp.Body, report)
 	if err != nil {
-		return "", err
+		return Result{}, err
 	}
-	if total > 0 && received != total {
-		return "", fmt.Errorf("incomplete download: got %d, want %d", received, total)
-	}
-	if req.ExpectedSize > 0 && received != req.ExpectedSize {
-		return "", fmt.Errorf("size mismatch: got %d, want %d", received, req.ExpectedSize)
+	if received != total {
+		return Result{}, fmt.Errorf("size mismatch: got %d, want %d", received, total)
 	}
 	if err := tmp.Sync(); err != nil {
-		return "", err
+		return Result{}, err
+	}
+	info, err := tmp.Stat()
+	if err != nil {
+		return Result{}, err
 	}
 	if err := tmp.Close(); err != nil {
-		return "", err
+		return Result{}, err
 	}
 
-	finalPath, err := uniquePath(req.Dir, req.FileName)
-	if err != nil {
-		return "", err
+	actualSHA := hex.EncodeToString(hasher.Sum(nil))
+	if trusted.sha256 != "" {
+		if req.VerifyFile != nil {
+			if err := req.VerifyFile(tmpName, trusted.sha256); err != nil {
+				return Result{}, err
+			}
+		} else if actualSHA != trusted.sha256 {
+			return Result{}, errors.New("sha256 mismatch")
+		}
 	}
-	if err := os.Rename(tmpName, finalPath); err != nil {
-		return "", err
+	if err := ctx.Err(); err != nil {
+		return Result{}, err
+	}
+	finalPath, err := placeInstaller(ctx, tmpName, req.Dir, req.FileName)
+	if err != nil {
+		return Result{}, err
+	}
+	if err := ctx.Err(); err != nil {
+		// 取消后只清理仍是本次临时文件同一身份的落位产物，不能删掉被外部替换的同名文件。
+		_ = removeIfSame(finalPath, info, received, actualSHA)
+		return Result{}, err
 	}
 	cleanup = false
-	return finalPath, nil
+	return Result{
+		Path:     finalPath,
+		FileName: filepath.Base(finalPath),
+		evidence: &installerEvidence{info: info, size: received, sha256: actualSHA},
+	}, nil
 }
 
 func copyWithProgress(dst io.Writer, src io.Reader, report func(int64)) (int64, error) {
@@ -244,20 +380,23 @@ func copyWithProgress(dst io.Writer, src io.Reader, report func(int64)) (int64, 
 	return written, nil
 }
 
-func uniquePath(dir, name string) (string, error) {
+func placeInstaller(ctx context.Context, tmpName, dir, name string) (string, error) {
 	ext := filepath.Ext(name)
 	base := strings.TrimSuffix(name, ext)
 	for i := 0; ; i++ {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
 		candidateName := name
 		if i > 0 {
 			candidateName = fmt.Sprintf("%s (%d)%s", base, i+1, ext)
 		}
-		p := filepath.Join(dir, candidateName)
-		_, err := os.Stat(p)
-		if errors.Is(err, fs.ErrNotExist) {
-			return p, nil
+		dst := filepath.Join(dir, candidateName)
+		err := placeNew(tmpName, dst)
+		if err == nil {
+			return dst, nil
 		}
-		if err != nil {
+		if !errors.Is(err, fs.ErrExist) {
 			return "", err
 		}
 	}

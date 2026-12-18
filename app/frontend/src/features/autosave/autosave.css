@@ -10,19 +10,18 @@
   height: 5px;
   border-radius: var(--radius-full);
   background: var(--ok);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 16%, transparent);
   transition: var(--motion-transition-control);
 }
 
 .save-state--dirty i {
   background: var(--warn);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--warn) 18%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--warn) 18%, transparent);
 }
 
 /* 保存中才呼吸；已保存的常驻点保持静止。 */
 .save-state--saving i {
   background: var(--info);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--info) 18%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--info) 18%, transparent);
   animation: var(--motion-pulse-dot);
 }
 
@@ -37,4 +36,48 @@
   height: 26px;
   border-radius: var(--radius-xs);
   color: var(--text-muted);
+}
+
+.save-failure {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-md);
+}
+
+.save-failure__message {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 12.5px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+
+.save-failure__footer {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+}
+
+.save-failure__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-sm);
+}
+
+.save-failure__row--split {
+  justify-content: space-between;
+}
+
+.save-failure__group {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-sm);
+  margin-left: auto;
+}
+
+/* 三个解析动作在 400px 弹窗内一行放得下，不靠换行把主按钮单独挤到下一行。 */
+.save-failure .btn {
+  padding-inline: 14px;
 }

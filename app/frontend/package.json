@@ -19,7 +19,7 @@
     "@radix-ui/react-tooltip": "^1.4.4",
     "gsap": "3.15.1",
     "lucide-react": "1.91.0",
-    "md-blockkit": "0.2.2",
+    "md-blockkit": "0.2.3",
     "mygo-runtime": "1.0.0-beta.12",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"

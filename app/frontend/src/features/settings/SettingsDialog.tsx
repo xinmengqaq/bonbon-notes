@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react";
-import type { KeyboardEvent } from "react";
+import type { KeyboardEvent, ReactNode } from "react";
 import {
   BrandMark,
   Button,
+  Select,
   ConfirmDialog,
   Dialog,
   Icon,
@@ -13,6 +14,7 @@ import {
   animatePanelSwitch,
   animateSettingsEnter,
 } from "../../ui-kit/index.ts";
+import { fontGroups, type FontStore } from "./fonts.ts";
 import { SETTINGS_TRIGGER_ID } from "./SettingsButton.tsx";
 import type { SettingsState, SettingsStore, SettingsTab } from "./store.ts";
 import type {
@@ -26,9 +28,12 @@ import "./settings.css";
 
 export interface SettingsDialogProps {
   store: SettingsStore;
+  fonts: FontStore;
   appearance: AppearanceStore;
   /** 当前工作区完整路径；来自 boot store 的 ready 视图。 */
   rootPath: string;
+  /** 待恢复库根入口；由组合根从 boot 模块注入，设置自身不持有待恢复状态。 */
+  pendingRecovery?: ReactNode;
 }
 
 const TABS: readonly { id: SettingsTab; label: string }[] = [
@@ -48,7 +53,13 @@ const CODE_BLOCK_OPTIONS: readonly { id: CodeBlockMode; label: string }[] = [
 ];
 
 /** 设置弹窗：左侧分类，右侧内容；关闭后焦点由 Radix 还给齿轮按钮。 */
-export function SettingsDialog({ store, appearance, rootPath }: SettingsDialogProps) {
+export function SettingsDialog({
+  store,
+  fonts,
+  appearance,
+  rootPath,
+  pendingRecovery,
+}: SettingsDialogProps) {
   const state = useSyncExternalStore(store.subscribe, store.get, store.get);
   const appearanceState = useSyncExternalStore(
     appearance.subscribe,
@@ -187,6 +198,7 @@ export function SettingsDialog({ store, appearance, rootPath }: SettingsDialogPr
           >
             {state.tab === "appearance" ? (
               <AppearancePane
+                fonts={fonts}
                 state={appearanceState}
                 onSelectTheme={(next) => {
                   void appearance.selectTheme(next);
@@ -200,6 +212,7 @@ export function SettingsDialog({ store, appearance, rootPath }: SettingsDialogPr
               <WorkspacePane
                 state={state}
                 rootPath={rootPath}
+                recovery={pendingRecovery}
                 onChange={() => void store.changeWorkspace()}
                 onUnbind={() => store.requestUnbind()}
               />
@@ -240,10 +253,12 @@ export function SettingsDialog({ store, appearance, rootPath }: SettingsDialogPr
 }
 
 function AppearancePane({
+  fonts,
   state,
   onSelectTheme,
   onSelectCodeBlock,
 }: {
+  fonts: FontStore;
   state: AppearanceState;
   onSelectTheme: (theme: Theme) => void;
   onSelectCodeBlock: (mode: CodeBlockMode) => void;
@@ -294,6 +309,7 @@ function AppearancePane({
           })}
         </div>
       </fieldset>
+      <FontOptions store={fonts} />
       <div className="settings-row">
         <span className="settings__label" id="settings-code-block-label">
           代码块
@@ -343,11 +359,13 @@ function AppearancePane({
 function WorkspacePane({
   state,
   rootPath,
+  recovery,
   onChange,
   onUnbind,
 }: {
   state: SettingsState;
   rootPath: string;
+  recovery?: ReactNode;
   onChange: () => void;
   onUnbind: () => void;
 }) {
@@ -368,6 +386,9 @@ function WorkspacePane({
         <div data-motion-feedback>
           <InlineNotice tone="danger">{state.workspaceError}</InlineNotice>
         </div>
+      )}
+      {recovery === undefined || recovery === null ? null : (
+        <div className="settings__recovery">{recovery}</div>
       )}
     </div>
   );
@@ -478,5 +499,36 @@ function AboutPane({
         </div>
       )}
     </div>
+  );
+}
+
+function FontOptions({ store }: { store: FontStore }) {
+  const { fonts, ready, error } = useSyncExternalStore(store.subscribe, store.get);
+  useEffect(() => { void store.load(); }, [store]);
+  return (
+    <>
+      {fontGroups.map(({ key, label, choices }) => (
+        <div key={key} className="settings-row settings-font-row">
+          <label className="settings__label" htmlFor={`font-${key}`}>{label}</label>
+          <Select
+            id={`font-${key}`}
+            value={fonts[key]}
+            data-font-preview={fonts[key]}
+            disabled={!ready}
+            onChange={(event) => void store.select(key, event.currentTarget.value)}
+          >
+            {Object.entries(choices).map(([value, name]) => (
+              <option key={value} value={value} data-font-preview={value}>{name}</option>
+            ))}
+          </Select>
+        </div>
+      ))}
+      {error && (
+        <div className="settings-row">
+          <InlineNotice tone="danger">{error}</InlineNotice>
+          <Button variant="ghost" onClick={() => void store.load()}>重新读取</Button>
+        </div>
+      )}
+    </>
   );
 }

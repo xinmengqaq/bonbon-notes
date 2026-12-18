@@ -34,14 +34,12 @@ func codeOf(err error) errs.Code {
 		return errs.TitleEmpty
 	case errors.Is(err, note.ErrTitleTooLong):
 		return errs.TitleTooLong
-	case errors.Is(err, tags.ErrTooLong), errors.Is(err, tags.ErrInvalid):
+	case errors.Is(err, tags.ErrTooLong), errors.Is(err, tags.ErrInvalid), errors.Is(err, errMetaBodyRejected):
 		return errs.MetaInvalid
 	case errors.Is(err, media.ErrUnsupported):
 		return errs.ImageUnsupported
 	case errors.Is(err, media.ErrDecode), errors.Is(err, errBadImageData):
 		return errs.ImageDecodeFailed
-	case errors.Is(err, errAmbiguousID):
-		return errs.NoteCorrupted
 	case errors.Is(err, errExternallyChanged), errors.Is(err, txn.ErrTargetChanged):
 		return errs.ExternallyChanged
 	case errors.Is(err, errReadNote):
@@ -59,6 +57,8 @@ func codeOf(err error) errs.Code {
 		return errs.RootNotWritable
 	case errors.Is(err, boot.ErrCorrupted):
 		return errs.ConfigCorrupted
+	case errors.Is(err, boot.ErrBackupFailed), errors.Is(err, boot.ErrSaveConfig):
+		return errs.WriteFailed
 	case errors.Is(err, settings.ErrInvalidTheme), errors.Is(err, settings.ErrInvalidCodeBlock):
 		return errs.SettingsInvalid
 	case errors.Is(err, library.ErrUnavailable):

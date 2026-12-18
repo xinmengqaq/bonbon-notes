@@ -23,6 +23,9 @@ var ErrNotWritable = errors.New("boot: the folder cannot be written to")
 // ErrNotPending 表示想重试的根不在待恢复记录里。
 var ErrNotPending = errors.New("boot: the root is not waiting for recovery")
 
+// ErrSaveConfig 表示配置写入失败；与恢复失败一起返回时可用 errors.Is 分别辨别。
+var ErrSaveConfig = errors.New("boot: cannot save the config")
+
 // 测试可注入探测文件名与写步骤，验证独占创建、写失败与清理结果。
 var (
 	probeName = func() string {
@@ -177,7 +180,7 @@ func Use(appData, dir string) (Outcome, error) {
 			cfg = addPending(cfg, dir)
 			if serr := save(appData, cfg); serr != nil {
 				// 新 pending 没写进配置，不能拿它覆盖已持久化的可信列表。
-				return Outcome{Recovery: rec, Pending: before.Pending}, errors.Join(enableErr, fmt.Errorf("boot: save config: %w", serr))
+				return Outcome{Recovery: rec, Pending: before.Pending}, errors.Join(enableErr, fmt.Errorf("%w: save config: %w", ErrSaveConfig, serr))
 			}
 		}
 		return Outcome{Recovery: rec, Pending: cfg.Pending}, enableErr
@@ -186,7 +189,7 @@ func Use(appData, dir string) (Outcome, error) {
 	cfg = removePending(cfg, dir)
 	cfg.Root = dir
 	if serr := save(appData, cfg); serr != nil {
-		return Outcome{Recovery: rec, Pending: before.Pending}, serr
+		return Outcome{Recovery: rec, Pending: before.Pending}, fmt.Errorf("%w: save config: %w", ErrSaveConfig, serr)
 	}
 	return Outcome{Recovery: rec, Pending: cfg.Pending}, nil
 }
@@ -206,7 +209,7 @@ func Retry(appData, dir string) (Outcome, error) {
 			before := cfg
 			cfg = addPending(cfg, dir)
 			if serr := save(appData, cfg); serr != nil {
-				return Outcome{Recovery: rec, Pending: before.Pending}, errors.Join(enableErr, fmt.Errorf("boot: save config: %w", serr))
+				return Outcome{Recovery: rec, Pending: before.Pending}, errors.Join(enableErr, fmt.Errorf("%w: save config: %w", ErrSaveConfig, serr))
 			}
 		}
 		return Outcome{Recovery: rec, Pending: cfg.Pending}, enableErr
@@ -214,7 +217,7 @@ func Retry(appData, dir string) (Outcome, error) {
 	before := cfg
 	cfg = removePending(cfg, dir)
 	if serr := save(appData, cfg); serr != nil {
-		return Outcome{Recovery: rec, Pending: before.Pending}, serr
+		return Outcome{Recovery: rec, Pending: before.Pending}, fmt.Errorf("%w: save config: %w", ErrSaveConfig, serr)
 	}
 	return Outcome{Recovery: rec, Pending: cfg.Pending}, nil
 }
@@ -232,7 +235,7 @@ func Unbind(appData string) (Outcome, error) {
 	before := cfg
 	cfg.Root = ""
 	if serr := save(appData, cfg); serr != nil {
-		return Outcome{Pending: before.Pending}, fmt.Errorf("boot: save config: %w", serr)
+		return Outcome{Pending: before.Pending}, fmt.Errorf("%w: save config: %w", ErrSaveConfig, serr)
 	}
 	return Outcome{Pending: cfg.Pending}, nil
 }

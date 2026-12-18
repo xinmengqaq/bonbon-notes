@@ -60,11 +60,11 @@ func listed(t *testing.T, s *Service) []note.Note {
 	if !res.OK {
 		t.Fatalf("List() = %+v", res)
 	}
-	notes, isNotes := res.Data.([]note.Note)
-	if !isNotes {
-		t.Fatalf("data = %T, want []note.Note", res.Data)
+	data, isData := res.Data.(ListData)
+	if !isData {
+		t.Fatalf("data = %T, want ListData", res.Data)
 	}
-	return notes
+	return data.Notes
 }
 
 func findNote(t *testing.T, notes []note.Note, path string) note.Note {
@@ -99,7 +99,7 @@ func setupSave(t *testing.T) (*Service, string, note.Note) {
 
 func TestSaveBodyWritesAndReturnsTheNote(t *testing.T) {
 	s, root, n := setupSave(t)
-	res := s.SaveBody(SaveInput{ID: n.ID, Body: "\n新正文\n", BaseMTime: n.MTime})
+	res := s.SaveBody(SaveInput{ID: n.ID, Path: n.Path, Gen: genOf(s), Body: "\n新正文\n", BaseMTime: n.MTime})
 	if !res.OK {
 		t.Fatalf("SaveBody() = %+v", res)
 	}
@@ -148,13 +148,13 @@ func TestSaveBodyWritesAndReturnsTheNote(t *testing.T) {
 // 自动保存要连着存十几次：上次返回的 mtime 必须正好是下一次的 baseMtime。
 func TestSaveBodyAcceptsTheMTimeItReturned(t *testing.T) {
 	s, _, n := setupSave(t)
-	first := s.SaveBody(SaveInput{ID: n.ID, Body: "\n第一版\n", BaseMTime: n.MTime})
+	first := s.SaveBody(SaveInput{ID: n.ID, Path: n.Path, Gen: genOf(s), Body: "\n第一版\n", BaseMTime: n.MTime})
 	if !first.OK {
 		t.Fatalf("first SaveBody() = %+v", first)
 	}
 	saved := first.Data.(note.Note)
 
-	second := s.SaveBody(SaveInput{ID: n.ID, Body: "\n第二版\n", BaseMTime: saved.MTime})
+	second := s.SaveBody(SaveInput{ID: n.ID, Path: n.Path, Gen: genOf(s), Body: "\n第二版\n", BaseMTime: saved.MTime})
 	if !second.OK {
 		t.Errorf("second SaveBody() = %+v, want ok with the returned mtime", second)
 	}
@@ -165,7 +165,7 @@ func TestSaveBodyRefusesAnExternalChange(t *testing.T) {
 	path := filepath.Join(root, "notes", "三月.md")
 	before := readFile(t, path)
 
-	res := s.SaveBody(SaveInput{ID: n.ID, Body: "\n不该写\n", BaseMTime: n.MTime - 1000})
+	res := s.SaveBody(SaveInput{ID: n.ID, Path: n.Path, Gen: genOf(s), Body: "\n不该写\n", BaseMTime: n.MTime - 1000})
 	if res.OK || res.Code != 2004 || res.Op != "SaveBody" {
 		t.Errorf("SaveBody() = %+v, want 2004 ExternallyChanged", res)
 	}
@@ -182,7 +182,7 @@ func TestSaveBodyRefusesAReplacedFile(t *testing.T) {
 	setMTime(t, path, time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC))
 	before := readFile(t, path)
 
-	res := s.SaveBody(SaveInput{ID: n.ID, Body: "\n不该写\n", BaseMTime: n.MTime})
+	res := s.SaveBody(SaveInput{ID: n.ID, Path: n.Path, Gen: genOf(s), Body: "\n不该写\n", BaseMTime: n.MTime})
 	if res.OK || res.Code != 2004 {
 		t.Errorf("SaveBody() = %+v, want 2004 ExternallyChanged", res)
 	}
@@ -193,7 +193,7 @@ func TestSaveBodyRefusesAReplacedFile(t *testing.T) {
 
 func TestSaveBodyRejectsAnUnknownID(t *testing.T) {
 	s, _, _ := setupSave(t)
-	res := s.SaveBody(SaveInput{ID: "nope", Body: "x", BaseMTime: 1})
+	res := s.SaveBody(SaveInput{ID: "nope", Path: "nope.md", Body: "x", BaseMTime: 1, Gen: genOf(s)})
 	if res.OK || res.Code != 1001 {
 		t.Errorf("SaveBody() = %+v, want 1001 NoteNotFound", res)
 	}
@@ -203,7 +203,7 @@ func TestSaveBodyRefusesAnIndexFromAnotherRoot(t *testing.T) {
 	s, _, n := setupSave(t)
 	s.setRoot(t.TempDir())
 
-	res := s.SaveBody(SaveInput{ID: n.ID, Body: "x", BaseMTime: n.MTime})
+	res := s.SaveBody(SaveInput{ID: n.ID, Path: n.Path, Gen: genOf(s), Body: "x", BaseMTime: n.MTime})
 	if res.OK || res.Code != 1001 {
 		t.Errorf("SaveBody() = %+v, want 1001 after the root changed", res)
 	}
@@ -216,7 +216,7 @@ func TestSaveBodyOfADeletedFileIsNotFound(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	res := s.SaveBody(SaveInput{ID: n.ID, Body: "x", BaseMTime: n.MTime})
+	res := s.SaveBody(SaveInput{ID: n.ID, Path: n.Path, Gen: genOf(s), Body: "x", BaseMTime: n.MTime})
 	if res.OK || res.Code != 1001 {
 		t.Errorf("SaveBody() = %+v, want 1001", res)
 	}
@@ -227,26 +227,39 @@ func TestSaveBodyOfADeletedFileIsNotFound(t *testing.T) {
 
 func TestSaveBodyWithoutRootIsNotFound(t *testing.T) {
 	s := New(t.TempDir())
-	res := s.SaveBody(SaveInput{ID: "x", Body: "x"})
+	res := s.SaveBody(SaveInput{ID: "x", Path: "x.md", Body: "x", BaseMTime: 1, Gen: 1})
 	if res.OK || res.Code != 1001 {
 		t.Errorf("SaveBody() = %+v, want 1001 NoteNotFound", res)
 	}
 }
 
-func TestSaveBodyRefusesADuplicatedID(t *testing.T) {
+func TestSaveBodyTargetsOneOfDuplicateIDsByPath(t *testing.T) {
 	root := t.TempDir()
 	writeNote(t, root, "a.md", "---\nid: dup\n---\na\n")
 	writeNote(t, root, "b.md", "---\nid: dup\n---\nb\n")
 	s := startWith(t, root)
 	list := listed(t, s)
-	before := readFile(t, filepath.Join(root, "a.md"))
+	a := findNote(t, list, "a.md")
+	beforeB := readFile(t, filepath.Join(root, "b.md"))
 
-	res := s.SaveBody(SaveInput{ID: "dup", Body: "overwritten\n", BaseMTime: list[0].MTime})
-	if res.OK || res.Code != 2006 {
-		t.Errorf("SaveBody() = %+v, want 2006 NoteCorrupted", res)
+	res := s.SaveBody(saveOf(s, a, "overwritten\n"))
+	if !res.OK {
+		t.Fatalf("SaveBody() on an explicit duplicate path = %+v", res)
 	}
-	if after := readFile(t, filepath.Join(root, "a.md")); after != before {
-		t.Errorf("a.md was written: %q", after)
+	if got := findNote(t, listed(t, s), "a.md"); got.Body != "overwritten\n" {
+		t.Errorf("a.md = %+v, want the saved body", got)
+	}
+	if got := readFile(t, filepath.Join(root, "b.md")); got != beforeB {
+		t.Errorf("b.md was changed: %q", got)
+	}
+	wrongPath := saveOf(s, a, "x")
+	wrongPath.Path = "missing.md"
+	wrongID := saveOf(s, a, "x")
+	wrongID.ID = "other"
+	for name, in := range map[string]SaveInput{"wrong path": wrongPath, "wrong id": wrongID} {
+		if res := s.SaveBody(in); res.OK || res.Code != 1001 {
+			t.Errorf("%s: SaveBody() = %+v, want 1001", name, res)
+		}
 	}
 }
 
@@ -259,7 +272,7 @@ func TestSaveBodyWritesFrontmatterToAPlainFile(t *testing.T) {
 
 	s := startWith(t, root)
 	n := findNote(t, listed(t, s), "notes/随手记.md")
-	res := s.SaveBody(SaveInput{ID: n.ID, Body: "改过了。\n", BaseMTime: n.MTime})
+	res := s.SaveBody(SaveInput{ID: n.ID, Path: n.Path, Gen: genOf(s), Body: "改过了。\n", BaseMTime: n.MTime})
 	if !res.OK {
 		t.Fatalf("SaveBody() = %+v", res)
 	}
@@ -282,7 +295,7 @@ func TestSaveBodyWritesFrontmatterToAPlainFile(t *testing.T) {
 
 func TestSaveBodyShapeOnTheWire(t *testing.T) {
 	s, _, n := setupSave(t)
-	b, err := json.Marshal(s.SaveBody(SaveInput{ID: n.ID, Body: "\n新正文\n", BaseMTime: n.MTime}), jsontext.EscapeForJS(true))
+	b, err := json.Marshal(s.SaveBody(SaveInput{ID: n.ID, Path: n.Path, Gen: genOf(s), Body: "\n新正文\n", BaseMTime: n.MTime}), jsontext.EscapeForJS(true))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -319,7 +332,7 @@ func TestUpdateMetaRewritesTagsOnly(t *testing.T) {
 	s, root, n := setupSave(t)
 	tags := []string{"新标签"}
 
-	got := mustUpdateMeta(t, s, MetaInput{ID: n.ID, Tags: &tags})
+	got := mustUpdateMeta(t, s, MetaInput{ID: n.ID, Path: n.Path, BaseMTime: n.MTime, Gen: genOf(s), Tags: &tags})
 
 	if !slices.Equal(got.Tags, tags) {
 		t.Errorf("tags = %v", got.Tags)
@@ -361,7 +374,7 @@ func TestUpdateMetaClearsTagsWithAnEmptyList(t *testing.T) {
 	s, root, n := setupSave(t)
 	empty := []string{}
 
-	got := mustUpdateMeta(t, s, MetaInput{ID: n.ID, Tags: &empty})
+	got := mustUpdateMeta(t, s, MetaInput{ID: n.ID, Path: n.Path, BaseMTime: n.MTime, Gen: genOf(s), Tags: &empty})
 
 	if got.Tags == nil || len(got.Tags) != 0 {
 		t.Errorf("tags = %v, want an empty slice so the wire carries []", got.Tags)
@@ -384,7 +397,7 @@ func TestUpdateMetaCleansTags(t *testing.T) {
 	s, root, n := setupSave(t)
 	tagsIn := []string{" 新标签 ", "新标签", "家里", "", "  "}
 
-	got := mustUpdateMeta(t, s, MetaInput{ID: n.ID, Tags: &tagsIn})
+	got := mustUpdateMeta(t, s, MetaInput{ID: n.ID, Path: n.Path, BaseMTime: n.MTime, Gen: genOf(s), Tags: &tagsIn})
 
 	want := []string{"新标签", "家里"}
 	if !slices.Equal(got.Tags, want) {
@@ -414,7 +427,7 @@ func TestUpdateMetaRejectsBadTagsWithoutWriting(t *testing.T) {
 		"too long": {tags: long, detail: "24"},
 		"control":  {tags: control},
 	} {
-		res := s.UpdateMeta(MetaInput{ID: n.ID, Tags: &c.tags})
+		res := s.UpdateMeta(MetaInput{ID: n.ID, Path: n.Path, BaseMTime: n.MTime, Gen: genOf(s), Tags: &c.tags})
 		if res.OK || res.Code != 1004 || res.Op != "UpdateMeta" || res.Detail != c.detail {
 			t.Errorf("%s: UpdateMeta() = %+v, want 1004 with detail %q", name, res, c.detail)
 		}
@@ -428,7 +441,7 @@ func TestUpdateMetaClearsTagsWithWhitespaceOnly(t *testing.T) {
 	s, root, n := setupSave(t)
 	blank := []string{"  "}
 
-	got := mustUpdateMeta(t, s, MetaInput{ID: n.ID, Tags: &blank})
+	got := mustUpdateMeta(t, s, MetaInput{ID: n.ID, Path: n.Path, BaseMTime: n.MTime, Gen: genOf(s), Tags: &blank})
 
 	if got.Tags == nil || len(got.Tags) != 0 {
 		t.Errorf("tags = %v, want an empty slice so the wire carries []", got.Tags)
@@ -450,7 +463,7 @@ func TestUpdateMetaDoesNotWriteWhenOnlyWhitespaceChanged(t *testing.T) {
 	before := readFile(t, path)
 	tagsIn := []string{" 日记 ", " 家里 ", "日记"}
 
-	got := mustUpdateMeta(t, s, MetaInput{ID: n.ID, Tags: &tagsIn})
+	got := mustUpdateMeta(t, s, MetaInput{ID: n.ID, Path: n.Path, BaseMTime: n.MTime, Gen: genOf(s), Tags: &tagsIn})
 
 	if !slices.Equal(got.Tags, []string{"日记", "家里"}) {
 		t.Errorf("tags = %v, want the cleaned disk tags", got.Tags)
@@ -475,7 +488,7 @@ func TestUpdateMetaRenamesTheFileAndKeepsTheNote(t *testing.T) {
 	s, root, n := setupSave(t)
 	title := "四月"
 
-	got := mustUpdateMeta(t, s, MetaInput{ID: n.ID, Title: &title})
+	got := mustUpdateMeta(t, s, MetaInput{ID: n.ID, Path: n.Path, BaseMTime: n.MTime, Gen: genOf(s), Title: &title})
 
 	if got.Path != "notes/四月.md" || got.Title != "四月" {
 		t.Errorf("path/title = %q/%q", got.Path, got.Title)
@@ -505,7 +518,7 @@ func TestUpdateMetaRenamesTheFileAndKeepsTheNote(t *testing.T) {
 	assertDirsEmpty(t, root, library.StagedDir, library.JournalDir)
 
 	// 索引已经换成新路径：同一篇还能接着存正文，List 也只看得到新路径。
-	saved := s.SaveBody(SaveInput{ID: n.ID, Body: "\n改后正文\n", BaseMTime: got.MTime})
+	saved := s.SaveBody(SaveInput{ID: n.ID, Path: got.Path, Gen: genOf(s), Body: "\n改后正文\n", BaseMTime: got.MTime})
 	if !saved.OK {
 		t.Fatalf("SaveBody() after a rename = %+v", saved)
 	}
@@ -518,7 +531,7 @@ func TestUpdateMetaChangesTitleAndTagsAtOnce(t *testing.T) {
 	s, root, n := setupSave(t)
 	title, tags := "四月", []string{"春天"}
 
-	got := mustUpdateMeta(t, s, MetaInput{ID: n.ID, Title: &title, Tags: &tags})
+	got := mustUpdateMeta(t, s, MetaInput{ID: n.ID, Path: n.Path, BaseMTime: n.MTime, Gen: genOf(s), Title: &title, Tags: &tags})
 
 	if got.Path != "notes/四月.md" || !slices.Equal(got.Tags, tags) {
 		t.Errorf("path/tags = %q/%v", got.Path, got.Tags)
@@ -547,19 +560,22 @@ func TestUpdateMetaAddsANumberWhenTheNameIsTaken(t *testing.T) {
 	writeNote(t, root, "notes/APRIL.md", "---\nid: other-case\n---\n大小写重名\n")
 
 	title := "四月"
-	if got := mustUpdateMeta(t, s, MetaInput{ID: n.ID, Title: &title}); got.Path != "notes/四月 (2).md" {
+	got := mustUpdateMeta(t, s, MetaInput{ID: n.ID, Path: n.Path, BaseMTime: n.MTime, Gen: genOf(s), Title: &title})
+	if got.Path != "notes/四月 (2).md" {
 		t.Errorf("first collision = %q, want notes/四月 (2).md", got.Path)
 	}
 	// 大小写算同一个名字：APRIL.md 已经占了 april.md。
 	april := "april"
-	if got := mustUpdateMeta(t, s, MetaInput{ID: n.ID, Title: &april}); got.Path != "notes/april (2).md" {
+	got = mustUpdateMeta(t, s, MetaInput{ID: got.ID, Path: got.Path, BaseMTime: got.MTime, Gen: genOf(s), Title: &april})
+	if got.Path != "notes/april (2).md" {
 		t.Errorf("case-insensitive collision = %q, want notes/april (2).md", got.Path)
 	}
 	// 两篇都占着时再加一个 (3)。
 	writeNote(t, root, "notes/五月.md", "---\nid: may\n---\nm\n")
 	writeNote(t, root, "notes/五月 (2).md", "---\nid: may-2\n---\nm2\n")
 	may := "五月"
-	if got := mustUpdateMeta(t, s, MetaInput{ID: n.ID, Title: &may}); got.Path != "notes/五月 (3).md" {
+	got = mustUpdateMeta(t, s, MetaInput{ID: got.ID, Path: got.Path, BaseMTime: got.MTime, Gen: genOf(s), Title: &may})
+	if got.Path != "notes/五月 (3).md" {
 		t.Errorf("second collision = %q, want notes/五月 (3).md", got.Path)
 	}
 }
@@ -571,7 +587,7 @@ func TestUpdateMetaTreatsADirectoryAsANameTaken(t *testing.T) {
 	}
 
 	title := "四月"
-	if got := mustUpdateMeta(t, s, MetaInput{ID: n.ID, Title: &title}); got.Path != "notes/四月 (2).md" {
+	if got := mustUpdateMeta(t, s, MetaInput{ID: n.ID, Path: n.Path, BaseMTime: n.MTime, Gen: genOf(s), Title: &title}); got.Path != "notes/四月 (2).md" {
 		t.Errorf("path = %q, want notes/四月 (2).md", got.Path)
 	}
 	// 同名目录也是别人的东西，事务不能把它当旧文件挪走。
@@ -586,7 +602,7 @@ func TestUpdateMetaRejectsAnEmptyTitleWithoutWriting(t *testing.T) {
 	before := readFile(t, path)
 	title := "   "
 
-	res := s.UpdateMeta(MetaInput{ID: n.ID, Title: &title})
+	res := s.UpdateMeta(MetaInput{ID: n.ID, Path: n.Path, BaseMTime: n.MTime, Gen: genOf(s), Title: &title})
 
 	if res.OK || res.Code != 1002 || res.Op != "UpdateMeta" {
 		t.Errorf("UpdateMeta() = %+v, want 1002 TitleEmpty", res)
@@ -602,7 +618,7 @@ func TestUpdateMetaRejectsATooLongTitleWithoutWriting(t *testing.T) {
 	before := readFile(t, path)
 	title := strings.Repeat("字", note.MaxTitleLen+1)
 
-	res := s.UpdateMeta(MetaInput{ID: n.ID, Title: &title})
+	res := s.UpdateMeta(MetaInput{ID: n.ID, Path: n.Path, BaseMTime: n.MTime, Gen: genOf(s), Title: &title})
 
 	if res.OK || res.Code != 1003 || res.Detail != "80" {
 		t.Errorf("UpdateMeta() = %+v, want 1003 with detail 80", res)
@@ -617,11 +633,15 @@ func TestUpdateMetaWithoutAChangeWritesNothing(t *testing.T) {
 	path := filepath.Join(root, "notes", "三月.md")
 	before := readFile(t, path)
 	sameTitle, sameTags := n.Title, slices.Clone(n.Tags)
-
+	base := MetaInput{ID: n.ID, Path: n.Path, BaseMTime: n.MTime, Gen: genOf(s)}
+	sameTitleInput := base
+	sameTitleInput.Title = &sameTitle
+	sameTagsInput := base
+	sameTagsInput.Tags = &sameTags
 	for name, in := range map[string]MetaInput{
-		"no fields":  {ID: n.ID},
-		"same title": {ID: n.ID, Title: &sameTitle},
-		"same tags":  {ID: n.ID, Tags: &sameTags},
+		"no fields":  base,
+		"same title": sameTitleInput,
+		"same tags":  sameTagsInput,
 	} {
 		got := mustUpdateMeta(t, s, in)
 		if got.Path != n.Path || got.MTime != n.MTime || !got.Updated.Equal(n.Updated) {
@@ -650,7 +670,7 @@ func TestUpdateMetaIgnoresACaseOnlyTitleChange(t *testing.T) {
 	n := findNote(t, listed(t, s), "notes/Notes.md")
 
 	title := "notes"
-	got := mustUpdateMeta(t, s, MetaInput{ID: n.ID, Title: &title})
+	got := mustUpdateMeta(t, s, MetaInput{ID: n.ID, Path: n.Path, BaseMTime: n.MTime, Gen: genOf(s), Title: &title})
 
 	if got.Path != "notes/Notes.md" || got.Title != "Notes" {
 		t.Errorf("path/title = %q/%q, want the file left alone", got.Path, got.Title)
@@ -673,7 +693,7 @@ func TestUpdateMetaWritesTagsWhenOnlyTheTitleCaseChanged(t *testing.T) {
 	n := findNote(t, listed(t, s), "notes/Notes.md")
 
 	title, tags := "notes", []string{"新标签"}
-	got := mustUpdateMeta(t, s, MetaInput{ID: n.ID, Title: &title, Tags: &tags})
+	got := mustUpdateMeta(t, s, MetaInput{ID: n.ID, Path: n.Path, BaseMTime: n.MTime, Gen: genOf(s), Title: &title, Tags: &tags})
 
 	if got.Path != "notes/Notes.md" || !slices.Equal(got.Tags, tags) {
 		t.Errorf("path/tags = %q/%v", got.Path, got.Tags)
@@ -696,7 +716,7 @@ func TestUpdateMetaCleansTheFileName(t *testing.T) {
 	s, root, n := setupSave(t)
 	title := `问/号:测试*?`
 
-	got := mustUpdateMeta(t, s, MetaInput{ID: n.ID, Title: &title})
+	got := mustUpdateMeta(t, s, MetaInput{ID: n.ID, Path: n.Path, BaseMTime: n.MTime, Gen: genOf(s), Title: &title})
 
 	if got.Path != "notes/问-号-测试--.md" {
 		t.Errorf("path = %q", got.Path)
@@ -713,7 +733,7 @@ func TestUpdateMetaRefusesAReplacedFile(t *testing.T) {
 	before := readFile(t, path)
 	title := "四月"
 
-	res := s.UpdateMeta(MetaInput{ID: n.ID, Title: &title})
+	res := s.UpdateMeta(MetaInput{ID: n.ID, Path: n.Path, BaseMTime: n.MTime, Gen: genOf(s), Title: &title})
 
 	if res.OK || res.Code != 2004 {
 		t.Errorf("UpdateMeta() = %+v, want 2004 ExternallyChanged", res)
@@ -726,29 +746,44 @@ func TestUpdateMetaRefusesAReplacedFile(t *testing.T) {
 	}
 }
 
-func TestUpdateMetaRefusesADuplicatedID(t *testing.T) {
+func TestUpdateMetaTargetsOneOfDuplicateIDsByPath(t *testing.T) {
 	root := t.TempDir()
 	writeNote(t, root, "a.md", "---\nid: dup\n---\na\n")
 	writeNote(t, root, "b.md", "---\nid: dup\n---\nb\n")
 	s := startWith(t, root)
-	listed(t, s)
-	before := readFile(t, filepath.Join(root, "a.md"))
+	list := listed(t, s)
+	a := findNote(t, list, "a.md")
+	b := findNote(t, list, "b.md")
+	beforeB := readFile(t, filepath.Join(root, "b.md"))
 	title := "新名字"
 
-	res := s.UpdateMeta(MetaInput{ID: "dup", Title: &title})
-
-	if res.OK || res.Code != 2006 {
-		t.Errorf("UpdateMeta() = %+v, want 2006 NoteCorrupted", res)
+	got := mustUpdateMeta(t, s, MetaInput{ID: a.ID, Path: a.Path, BaseMTime: a.MTime, Gen: genOf(s), Title: &title})
+	if got.Path != "新名字.md" {
+		t.Fatalf("UpdateMeta() = %+v, want the renamed copy", got)
 	}
-	if readFile(t, filepath.Join(root, "a.md")) != before {
-		t.Error("a.md was written")
+	if readFile(t, filepath.Join(root, "b.md")) != beforeB {
+		t.Error("b.md was written")
+	}
+	paths, seen := snapshotServiceIndex(s)
+	if !slices.Contains(paths[a.ID], "新名字.md") || !slices.Contains(paths[a.ID], "b.md") || len(paths[a.ID]) != 2 {
+		t.Errorf("paths after renaming one duplicate = %v, want b.md and 新名字.md", paths)
+	}
+	if _, ok := seen["a.md"]; ok || seen["b.md"].ID != a.ID || seen["新名字.md"].ID != a.ID {
+		t.Errorf("seen after renaming one duplicate = %v", seen)
+	}
+	if res := s.SaveBody(saveOf(s, b, "\n幸存保存\n")); !res.OK {
+		t.Errorf("SaveBody(survivor) after renaming the other copy = %+v", res)
+	}
+	wrong := MetaInput{ID: a.ID, Path: "not-a.md", BaseMTime: a.MTime, Gen: genOf(s), Title: &title}
+	if res := s.UpdateMeta(wrong); res.OK || res.Code != 1001 {
+		t.Errorf("UpdateMeta(wrong path) = %+v, want 1001", res)
 	}
 }
 
 func TestUpdateMetaUnknownIDIsNotFound(t *testing.T) {
 	s, root, _ := setupSave(t)
 	title := "四月"
-	res := s.UpdateMeta(MetaInput{ID: "nope", Title: &title})
+	res := s.UpdateMeta(MetaInput{ID: "nope", Path: "nope.md", BaseMTime: 1, Gen: genOf(s), Title: &title})
 	if res.OK || res.Code != 1001 {
 		t.Errorf("UpdateMeta() = %+v, want 1001", res)
 	}
@@ -760,7 +795,7 @@ func TestUpdateMetaUnknownIDIsNotFound(t *testing.T) {
 func TestUpdateMetaWithoutRootIsNotFound(t *testing.T) {
 	s := New(t.TempDir())
 	title := "四月"
-	res := s.UpdateMeta(MetaInput{ID: "x", Title: &title})
+	res := s.UpdateMeta(MetaInput{ID: "x", Path: "x.md", BaseMTime: 1, Gen: 1, Title: &title})
 	if res.OK || res.Code != 1001 {
 		t.Errorf("UpdateMeta() = %+v, want 1001 NoteNotFound", res)
 	}
@@ -774,7 +809,7 @@ func TestUpdateMetaOfADeletedFileIsNotFound(t *testing.T) {
 	}
 	tags := []string{"x"}
 
-	res := s.UpdateMeta(MetaInput{ID: n.ID, Tags: &tags})
+	res := s.UpdateMeta(MetaInput{ID: n.ID, Path: n.Path, BaseMTime: n.MTime, Gen: genOf(s), Tags: &tags})
 
 	if res.OK || res.Code != 1001 {
 		t.Errorf("UpdateMeta() = %+v, want 1001", res)
@@ -787,7 +822,7 @@ func TestUpdateMetaOfADeletedFileIsNotFound(t *testing.T) {
 func TestUpdateMetaShapeOnTheWire(t *testing.T) {
 	s, _, n := setupSave(t)
 	title := "四月"
-	b, err := json.Marshal(s.UpdateMeta(MetaInput{ID: n.ID, Title: &title}), jsontext.EscapeForJS(true))
+	b, err := json.Marshal(s.UpdateMeta(MetaInput{ID: n.ID, Path: n.Path, BaseMTime: n.MTime, Gen: genOf(s), Title: &title}), jsontext.EscapeForJS(true))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -807,7 +842,7 @@ func TestUpdateMetaGivesAPlainFileFrontmatterWhenRenaming(t *testing.T) {
 	n := findNote(t, listed(t, s), "notes/随手记.md")
 
 	title := "新名字"
-	got := mustUpdateMeta(t, s, MetaInput{ID: n.ID, Title: &title})
+	got := mustUpdateMeta(t, s, MetaInput{ID: n.ID, Path: n.Path, BaseMTime: n.MTime, Gen: genOf(s), Title: &title})
 
 	if got.Path != "notes/新名字.md" || got.ID != n.ID || got.Body != "想到就写。\n" {
 		t.Errorf("got = %+v", got)

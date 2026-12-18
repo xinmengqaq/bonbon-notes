@@ -423,6 +423,11 @@ export function imageUrls(body: string): ImageUrl[] {
   return found;
 }
 
+/** 正文里是否有一处真实图片引用指向这个地址；供宿主判断预览引用时复用同一解析。 */
+export function bodyReferencesImage(body: string, url: string): boolean {
+  return imageUrls(body).some((item) => item.url === url);
+}
+
 /** 按图片 URL 改写正文；改写函数返回 null 时整体返回 null，调用方不能存半份。 */
 export function rewriteImageUrls(
   body: string,

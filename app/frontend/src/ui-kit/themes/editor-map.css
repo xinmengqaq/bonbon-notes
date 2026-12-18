@@ -43,7 +43,7 @@
   --mbk-color-border-strong: var(--border-strong);
   --mbk-color-focus-ring: color-mix(in srgb, var(--brand) 18%, transparent);
 
-  /* 代码块：外壳与文字随主题，语法 token 共用默认 */
+  /* 代码块：外壳、文字与语法 token 随主题 */
   --mbk-code-bg: var(--code-bg);
   --mbk-code-header-bg: var(--code-header-bg);
   --mbk-code-border: var(--code-border);

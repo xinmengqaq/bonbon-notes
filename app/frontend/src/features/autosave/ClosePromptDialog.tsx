@@ -14,7 +14,7 @@ export function ClosePromptDialog({ store }: { store: AutosaveStore }) {
       confirmLabel="重试"
       cancelLabel="取消"
       alternateAction={{
-        label: "仍然关闭",
+        label: "放弃修改并关闭",
         danger: true,
         onClick: () => store.answerClose("close"),
       }}
