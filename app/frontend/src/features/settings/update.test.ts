@@ -68,7 +68,7 @@ test("版本解析与比较：v 前缀、大小版本、预发布与非法输入
   assert.equal(compareVersions("1.2.3-beta.1+exp", "1.2.3-beta.1+exp.2"), 0);
   assert.equal(compareVersions("1.2.3+build", "1.2.4"), -1);
   assert.equal(compareVersions("bad", "0.1.0"), null);
-  assert.equal(APP_VERSION, "0.1.3");
+  assert.equal(APP_VERSION, "0.1.4");
 });
 
 test("仓库地址为空或不合法时直接失败，不发请求", async () => {

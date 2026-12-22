@@ -115,6 +115,11 @@
   background: color-mix(in srgb, var(--surface) 40%, transparent);
 }
 
+/* 未打开笔记时顶栏没有页签，窗口按钮仍贴窗口右上角。 */
+.shell__topbar > .window-controls {
+  margin-left: auto;
+}
+
 .shell__main {
   position: relative;
   z-index: 1;
