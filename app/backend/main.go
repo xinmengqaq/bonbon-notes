@@ -7,6 +7,7 @@ import (
 
 	"tangzhi/internal/logx"
 	"tangzhi/internal/service"
+	_ "tangzhi/locales"
 )
 
 const appName = "糖纸"

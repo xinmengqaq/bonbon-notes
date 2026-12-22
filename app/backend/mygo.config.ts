@@ -7,6 +7,8 @@ export default {
   slug: "tangzhi", // 文件名用的 ASCII 名：可执行文件、安装包
   identifier: "app.tangzhi.desktop",
   version: "0.1.4",
+  // 安装包与 Windows 文件属性的语言取 locales/；目前只有简体中文。
+  i18n: { dir: "locales", source: "zh-Hans" },
   // mygo dev 起 devCommand 并加载 devUrl；mygo build 跑 buildCommand 并把 frontendDist 打进包里。
   devUrl: "http://localhost:5173",
   devCommand: "cd ../frontend && npm run dev:web",
