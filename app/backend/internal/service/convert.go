@@ -23,6 +23,7 @@ func codeOf(err error) errs.Code {
 	var (
 		wrote   *atomic.Error
 		renamed *os.LinkError
+		taken   *nameTakenError
 	)
 	switch {
 	// 回滚失败意味着磁盘状态不确定：同一错误里还包着外部变更、读取或回收站失败时也报 2008。
@@ -36,6 +37,12 @@ func codeOf(err error) errs.Code {
 		return errs.TitleTooLong
 	case errors.Is(err, tags.ErrTooLong), errors.Is(err, tags.ErrInvalid), errors.Is(err, errMetaBodyRejected):
 		return errs.MetaInvalid
+	case errors.As(err, &taken):
+		return errs.NameTaken
+	case errors.Is(err, errUnsafeItem):
+		return errs.UnsafeItem
+	case errors.Is(err, media.ErrReferenceUnsafe):
+		return errs.UnsafeReference
 	case errors.Is(err, media.ErrUnsupported):
 		return errs.ImageUnsupported
 	case errors.Is(err, media.ErrDecode), errors.Is(err, errBadImageData):
@@ -83,13 +90,25 @@ func diskFull(err error) bool {
 	return errors.Is(err, syscall.ENOSPC) || errors.As(err, &n) && (n == 112 || n == 39)
 }
 
-// detailOf 给前端文案补参数；只放用户看得懂的数字，不把标题带给页面。
+// detailOf 给前端文案补参数；只放用户看得懂的数字或相对路径，不把标题带给页面。
 func detailOf(err error) string {
 	if errors.Is(err, note.ErrTitleTooLong) {
 		return strconv.Itoa(note.MaxTitleLen)
 	}
 	if errors.Is(err, tags.ErrTooLong) {
 		return strconv.Itoa(tags.MaxLen)
+	}
+	var restoreErr *restoreFailedError
+	if errors.As(err, &restoreErr) {
+		return restoreErr.detail
+	}
+	var takenErr *nameTakenError
+	if errors.As(err, &takenErr) {
+		return takenErr.path
+	}
+	var detailErr *detailError
+	if errors.As(err, &detailErr) {
+		return detailErr.detail
 	}
 	return ""
 }

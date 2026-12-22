@@ -68,6 +68,13 @@ type Service struct {
 	watchWG       sync.WaitGroup
 	watchDown     bool             // 上一轮扫描失败：持续失败只记一次，别每秒刷日志
 	emitChange    func(WatchEvent) // 测试替换成收集器；正常构建广播给页面
+	emitMedia     func(MediaEvent) // 外部图片出现/替换/删除的轻量失效通知
+
+	// mediaMu 只保护当前库的外部图片候选与基线；handlers 用短锁登记，读文件时不持有。
+	mediaMu   sync.Mutex
+	mediaRoot string
+	mediaGen  uint64
+	mediaSeen map[string]mediaSeenEntry
 }
 
 func New(appData string) *Service {
@@ -78,6 +85,7 @@ func New(appData string) *Service {
 		watcher:       watch.New(),
 		watchInterval: defaultWatchInterval,
 		emitChange:    broadcastWatchEvent,
+		emitMedia:     broadcastMediaEvent,
 	}
 }
 
@@ -106,6 +114,11 @@ func (s *Service) setRoot(root string) uint64 {
 	if root != "" {
 		s.root = &root
 	}
+	s.mediaMu.Lock()
+	s.mediaRoot = root
+	s.mediaGen = gen
+	s.mediaSeen = map[string]mediaSeenEntry{}
+	s.mediaMu.Unlock()
 	s.mu.Unlock()
 	// 基线跟着根换：旧库的文件删除、新库已有的文件都不能被当成外部改动。
 	if s.watcher != nil {

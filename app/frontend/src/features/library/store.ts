@@ -1,5 +1,8 @@
 import type { CacheChange, NoteCache } from "../../api/cache.ts";
-import type { Note } from "../../shared/types.ts";
+import type { Outcome } from "../../shared/call.ts";
+import { messageOf } from "../../shared/errors.ts";
+import type { ListFoldersData, Note } from "../../shared/types.ts";
+import { collectFolderPaths, expandAncestors, parentDirOf } from "./tree.ts";
 
 /** 目录里一行要显示的东西；摘要、日期、搜索文本都是算出来的，不落盘。 */
 export interface NoteRow {
@@ -25,19 +28,42 @@ export type LibraryView =
   | { status: "ready"; rows: NoteRow[] }
   | { status: "failed"; message: string };
 
-/** 原生右键菜单要交回页面的动作；在文件夹中显示由后端直接做，空串表示没选。 */
-export type NoteMenuAction = "edit" | "duplicate" | "delete";
-
-/** 只认三个已知动作；空串和以后新增的 Go 动作都不会误触发页面行为。 */
-export function noteMenuAction(data: unknown): NoteMenuAction | null {
-  return data === "edit" || data === "duplicate" || data === "delete" ? data : null;
+/** 一次定位请求：展开祖先并滚动到对应笔记行；seq 递增保证同一路径重复定位也会触发滚动。 */
+export interface LibraryReveal {
+  path: string;
+  seq: number;
 }
+
+/** 目录树在会话里的界面状态：折叠集合、最近一次定位请求与可信目录枚举的文件夹。 */
+export interface LibraryTreeState {
+  collapsed: ReadonlySet<string>;
+  reveal: LibraryReveal | null;
+  /** 可信目录枚举的文件夹（含空文件夹），与笔记路径派生的目录合并进同一棵树。 */
+  folders: readonly string[];
+}
+
+/** 取可信目录枚举；api/index.ts 传 api.listFolders，测试传假的。 */
+export type ListLibraryFolders = () => Promise<Outcome<ListFoldersData>>;
 
 export interface LibraryStore {
   get(): LibraryView;
+  /** 目录树的会话状态快照；只在折叠集合、定位请求或文件夹列表变化时换新对象。 */
+  treeState(): LibraryTreeState;
   load(): Promise<void>;
+  /** 重新取可信目录枚举；成功后更新文件夹，失败时按目录加载失败处理。 */
+  refreshFolders(): Promise<Outcome<void>>;
   /** 手动按最近更新重新排序；平时保存/自动保存不改变目录顺序。 */
   refreshOrder(): void;
+  /** 展开或折叠一个文件夹；只影响树的可见行，不改平铺顺序。 */
+  toggle(path: string): void;
+  /** 折叠树里的全部文件夹。 */
+  collapseAll(): void;
+  /** 展开树里的全部文件夹。 */
+  expandAll(): void;
+  /** 文件夹删除成功后立即从会话树里移除这些目录及其子目录与折叠状态，避免留下已删路径。 */
+  forgetFolders(paths: readonly string[]): void;
+  /** 展开目标笔记的祖先文件夹，并请求滚动到它所在的行。 */
+  reveal(path: string): void;
   subscribe(listener: () => void): () => void;
 }
 
@@ -88,6 +114,10 @@ function defaultDeriver(_path: string, body: string): BodyFields {
   return { excerpt: excerptOf(body), searchBody: body.toLowerCase() };
 }
 
+function sameFolderList(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && a.every((path, index) => path === b[index]);
+}
+
 /**
  * 目录状态。副本归 cache，这里只负责稳定顺序、算摘要、把载入结果翻成三种视图。
  * 首次载入按更新时间排；之后保存/自动保存只更新行内容不挪位置；
@@ -103,12 +133,46 @@ export function createLibraryStore(
   cache: NoteCache,
   now: () => Date = () => new Date(),
   deriveBody: BodyDeriver = defaultDeriver,
+  listFolders?: ListLibraryFolders,
 ): LibraryStore {
   let view: LibraryView = { status: "loading" };
   let order: string[] = [];
   let initialized = false;
   const listeners = new Set<() => void>();
   const bodyCache = new Map<string, BodyFields & { body: string }>();
+  // 展开状态只记折叠的路径：新出现的目录默认展开，首次载入自然全部展开；换库随新 store 清空。
+  let collapsed = new Set<string>();
+  let reveal: LibraryReveal | null = null;
+  let revealSeq = 0;
+  let folders: readonly string[] = [];
+  let folderRequestSeq = 0;
+  let folderAppliedSeq = 0;
+  let treeSnapshot: LibraryTreeState = { collapsed, reveal, folders };
+
+  function notify(): void {
+    for (const listener of listeners) {
+      listener();
+    }
+  }
+
+  async function requestFolders(): Promise<Outcome<readonly string[]> | null> {
+    if (listFolders === undefined) {
+      return null;
+    }
+    try {
+      const outcome = await listFolders();
+      if (!outcome.ok) {
+        return { ok: false, code: outcome.code, message: outcome.message };
+      }
+      const dirs = outcome.data?.dirs;
+      if (!Array.isArray(dirs)) {
+        return { ok: false, code: 0, message: messageOf(undefined) };
+      }
+      return { ok: true, data: [...dirs] };
+    } catch {
+      return { ok: false, code: 0, message: messageOf(undefined) };
+    }
+  }
 
   function bodyOf(note: Note): BodyFields {
     const cached = bodyCache.get(note.path);
@@ -150,9 +214,32 @@ export function createLibraryStore(
 
   function set(next: LibraryView): void {
     view = next;
-    for (const listener of listeners) {
-      listener();
+    notify();
+  }
+
+  function publishTree(nextCollapsed: Set<string>, nextReveal: LibraryReveal | null): void {
+    collapsed = nextCollapsed;
+    reveal = nextReveal;
+    treeSnapshot = { collapsed, reveal, folders };
+    notify();
+  }
+
+  function publishFolders(next: readonly string[]): void {
+    if (sameFolderList(folders, next)) {
+      return;
     }
+    folders = [...next];
+    treeSnapshot = { collapsed, reveal, folders };
+    notify();
+  }
+
+  function folderPaths(): string[] {
+    return view.status === "ready"
+      ? collectFolderPaths(
+          view.rows.map((row) => row.path),
+          folders,
+        )
+      : [];
   }
 
   function syncFromCache(change?: CacheChange): void {
@@ -163,9 +250,12 @@ export function createLibraryStore(
       order = sortPaths(notes);
       initialized = true;
     } else {
-      // 只有显式旧路径→新路径才保留原行位置；同 id 的其它路径绝不凭 id 配对。
-      const rename =
-        change?.kind === "move" && change.previousPath !== change.path
+      // 只有同一目录内的显式旧路径→新路径才保留原行位置；跨目录移动按新增放到目标目录笔记区最前。
+      // 同 id 的其它路径绝不凭 id 配对。
+      const moveSameDir =
+        change?.kind === "move" &&
+        change.previousPath !== change.path &&
+        parentDirOf(change.previousPath) === parentDirOf(change.path)
           ? { from: change.previousPath, to: change.path }
           : null;
       const kept: string[] = [];
@@ -177,16 +267,16 @@ export function createLibraryStore(
           continue;
         }
         if (
-          rename !== null &&
-          path === rename.from &&
-          byPath.has(rename.to) &&
-          !used.has(rename.to)
+          moveSameDir !== null &&
+          path === moveSameDir.from &&
+          byPath.has(moveSameDir.to) &&
+          !used.has(moveSameDir.to)
         ) {
-          kept.push(rename.to);
-          used.add(rename.to);
+          kept.push(moveSameDir.to);
+          used.add(moveSameDir.to);
         }
       }
-      // 新建/复制/外部新增或无法证明是改名的路径：放最前，彼此按更新时间倒序。
+      // 新建/复制/外部新增、跨目录移动或无法证明是改名的路径：放最前，彼此按更新时间倒序。
       const fresh = notes
         .filter((note) => !used.has(note.path))
         .sort(compareUpdated)
@@ -203,12 +293,55 @@ export function createLibraryStore(
       return view;
     },
 
+    treeState() {
+      return treeSnapshot;
+    },
+
     async load() {
       set({ status: "loading" });
-      const outcome = await cache.load();
+      const folderSeq = (folderRequestSeq += 1);
+      const [outcome, folderOutcome] = await Promise.all([cache.load(), requestFolders()]);
+      let folderFailure: string | null = null;
+      if (folderOutcome !== null) {
+        if (folderSeq < folderAppliedSeq) {
+          // 更新的文件夹请求已先落地；本次旧快照不能倒回去覆盖它。
+        } else {
+          folderAppliedSeq = folderSeq;
+          if (folderOutcome.ok) {
+            publishFolders(folderOutcome.data);
+          } else {
+            folderFailure = folderOutcome.message;
+          }
+        }
+      }
       if (!outcome.ok) {
         set({ status: "failed", message: outcome.message });
+      } else if (folderFailure !== null) {
+        set({ status: "failed", message: folderFailure });
       }
+    },
+
+    async refreshFolders() {
+      if (listFolders === undefined) {
+        return { ok: true, data: undefined };
+      }
+      const folderSeq = (folderRequestSeq += 1);
+      const outcome = await requestFolders();
+      if (outcome === null) {
+        return { ok: true, data: undefined };
+      }
+      if (folderSeq < folderAppliedSeq) {
+        // 更新的请求已经应用；旧结果不回写，状态以最新一次为准。
+        return { ok: true, data: undefined };
+      }
+      folderAppliedSeq = folderSeq;
+      if (!outcome.ok) {
+        // 目录加载失败沿用现有失败视图与重试，不继续展示可能过期的树。
+        set({ status: "failed", message: outcome.message });
+        return { ok: false, code: outcome.code, message: outcome.message };
+      }
+      publishFolders(outcome.data);
+      return { ok: true, data: undefined };
     },
 
     refreshOrder() {
@@ -220,6 +353,65 @@ export function createLibraryStore(
       const currentIndex = new Map(order.map((path, index) => [path, index] as const));
       order = sortPaths(notes, currentIndex);
       set({ status: "ready", rows: rowsOf(byPath) });
+    },
+
+    toggle(path) {
+      if (path === "" || view.status !== "ready") {
+        return;
+      }
+      const next = new Set(collapsed);
+      if (next.has(path)) {
+        next.delete(path);
+      } else {
+        next.add(path);
+      }
+      publishTree(next, reveal);
+    },
+
+    collapseAll() {
+      if (view.status !== "ready") {
+        return;
+      }
+      const all = new Set(folderPaths());
+      if (all.size === collapsed.size && [...all].every((path) => collapsed.has(path))) {
+        return;
+      }
+      publishTree(all, reveal);
+    },
+
+    expandAll() {
+      if (collapsed.size === 0) {
+        return;
+      }
+      publishTree(new Set(), reveal);
+    },
+
+    forgetFolders(paths) {
+      const removed = paths.filter((path) => path !== "");
+      if (removed.length === 0) {
+        return;
+      }
+      const within = (path: string): boolean =>
+        removed.some((folder) => path === folder || path.startsWith(`${folder}/`));
+      const nextFolders = folders.filter((path) => !within(path));
+      const nextCollapsed = [...collapsed].some(within)
+        ? new Set([...collapsed].filter((path) => !within(path)))
+        : collapsed;
+      if (nextFolders.length === folders.length && nextCollapsed === collapsed) {
+        return;
+      }
+      folders = nextFolders;
+      collapsed = nextCollapsed;
+      treeSnapshot = { collapsed, reveal, folders };
+      notify();
+    },
+
+    reveal(path) {
+      if (path === "") {
+        return;
+      }
+      revealSeq += 1;
+      publishTree(expandAncestors(collapsed, path), { path, seq: revealSeq });
     },
 
     subscribe(listener) {

@@ -9,5 +9,7 @@ export { Shell } from "./Shell.tsx";
 export type { ShellProps } from "./Shell.tsx";
 export { ToastHost } from "./ToastHost.tsx";
 export type { ToastHostProps } from "./ToastHost.tsx";
+export { WindowControls } from "./WindowControls.tsx";
+export type { WindowControlsProps } from "./WindowControls.tsx";
 export { TOAST_DURATION_MS, createToastStore } from "./toast.ts";
 export type { ToastItem, ToastStore, ToastStoreOptions, ToastTimers } from "./toast.ts";

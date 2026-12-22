@@ -145,6 +145,19 @@ func TestSaveBodyWritesAndReturnsTheNote(t *testing.T) {
 	}
 }
 
+// 保存后落盘的时间按这台机器的时区写、带偏移量；时钟带来的纳秒不写进文件。
+func TestSaveBodyWritesLocalTimeWithoutFractions(t *testing.T) {
+	s, root, n := setupSave(t)
+	s.now = func() time.Time { return savedAt.Add(52286100) }
+	if res := s.SaveBody(SaveInput{ID: n.ID, Path: n.Path, Gen: genOf(s), Body: "\n新正文\n", BaseMTime: n.MTime}); !res.OK {
+		t.Fatalf("SaveBody() = %+v", res)
+	}
+	want := "updated: " + savedAt.In(time.Local).Format("2006-01-02T15:04:05-07:00") + "\n"
+	if content := readFile(t, filepath.Join(root, "notes", "三月.md")); !strings.Contains(content, want) {
+		t.Errorf("on disk must contain %q:\n%s", want, content)
+	}
+}
+
 // 自动保存要连着存十几次：上次返回的 mtime 必须正好是下一次的 baseMtime。
 func TestSaveBodyAcceptsTheMTimeItReturned(t *testing.T) {
 	s, _, n := setupSave(t)

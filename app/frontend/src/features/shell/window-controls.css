@@ -1,0 +1,39 @@
+/* 自绘窗口按钮：和顶栏工具保持同一套圆角图标按钮语言，不跟随系统标题栏样式。 */
+.window-controls {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 2px;
+  padding: 0 8px 0 4px;
+  --app-region: no-drag;
+}
+
+.window-controls__btn.icon-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-xs);
+  color: var(--text-muted);
+}
+
+.window-controls__btn--close.icon-btn:not(:disabled):hover {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.window-controls__btn--close.icon-btn:not(:disabled):active {
+  background: color-mix(in srgb, var(--danger) 20%, var(--surface));
+  color: var(--danger);
+}
+
+:root[data-mygo-window-inactive] .window-controls {
+  opacity: 0.55;
+}
+
+/* 启动页没有 Shell 顶栏，窗口按钮覆盖在右上角。 */
+.window-controls--boot {
+  position: fixed;
+  z-index: 2;
+  top: 0;
+  right: 0;
+  height: 40px;
+}

@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createCache } from "../../api/cache.ts";
-import type { ListData, Note } from "../../shared/types.ts";
-import { buildRows, createLibraryStore, excerptOf, formatDay, noteMenuAction } from "./store.ts";
+import type { Outcome } from "../../shared/call.ts";
+import type { ListData, ListFoldersData, Note } from "../../shared/types.ts";
+import { buildRows, createLibraryStore, excerptOf, formatDay } from "./store.ts";
+import { buildTree } from "./tree.ts";
 
 const NOW = new Date(2026, 11, 20, 12, 0, 0);
 
@@ -78,15 +80,6 @@ function sampleNotes(): [Note, Note, Note] {
     }),
   ];
 }
-
-test("原生右键菜单只认三个页面动作，空串和未知值都不触发", () => {
-  assert.equal(noteMenuAction("edit"), "edit");
-  assert.equal(noteMenuAction("duplicate"), "duplicate");
-  assert.equal(noteMenuAction("delete"), "delete");
-  assert.equal(noteMenuAction(""), null);
-  assert.equal(noteMenuAction("show"), null);
-  assert.equal(noteMenuAction(undefined), null);
-});
 
 test("按更新时间倒序，坏时间排最后", () => {
   const rows = buildRows(
@@ -559,4 +552,216 @@ test("多次目录变化后与新建 store 重新加载同一库的结果一致�
   assert.deepEqual(store.get(), fresh.get());
   assert.deepEqual(cache.tagCandidates(), freshCache.tagCandidates());
   assert.deepEqual(cache.tagCandidates().map((candidate) => candidate.tag).sort(), ["改名标签", "新标签"]);
+});
+
+test("新路径在所在目录置顶，同目录改名不挪位", async () => {
+  const old = note({
+    id: "old",
+    path: "工作/旧.md",
+    updated: new Date(2026, 11, 10, 9, 0, 0).toISOString(),
+  });
+  const tail = note({
+    id: "tail",
+    path: "工作/后.md",
+    updated: new Date(2026, 11, 9, 9, 0, 0).toISOString(),
+  });
+  const root = note({
+    id: "root",
+    path: "根.md",
+    updated: new Date(2026, 11, 11, 9, 0, 0).toISOString(),
+  });
+  const cache = cacheOf([old, tail, root]);
+  const store = createLibraryStore(cache, () => NOW);
+  await store.load();
+
+  function notesInFolder(folder: string): string[] {
+    const view = store.get();
+    if (view.status !== "ready") {
+      throw new Error("view not ready");
+    }
+    return buildTree(view.rows, new Set())
+      .flatMap((row) => (row.kind === "note" ? [row.row.path] : []))
+      .filter((path) =>
+        folder === "" ? !path.includes("/") : path.startsWith(`${folder}/`),
+      );
+  }
+
+  assert.deepEqual(notesInFolder("工作"), ["工作/旧.md", "工作/后.md"]);
+
+  // 新笔记即使更新时间更早，也放在整库平铺顺序最前，即所在目录的笔记区最前。
+  cache.add(
+    note({
+      id: "fresh",
+      path: "工作/新.md",
+      updated: new Date(2026, 11, 1, 9, 0, 0).toISOString(),
+    }),
+  );
+  assert.equal(pathsOf(store)[0], "工作/新.md");
+  assert.deepEqual(notesInFolder("工作"), ["工作/新.md", "工作/旧.md", "工作/后.md"]);
+  assert.equal(notesInFolder("").includes("根.md"), true);
+
+  // 同目录显式改名只换路径，不改变它在目录笔记区里的相对位置。
+  cache.rename("工作/旧.md", {
+    ...old,
+    path: "工作/改名.md",
+    title: "改名",
+    updated: new Date(2026, 11, 15, 9, 0, 0).toISOString(),
+  });
+  assert.deepEqual(notesInFolder("工作"), ["工作/新.md", "工作/改名.md", "工作/后.md"]);
+  assert.equal(notesInFolder("工作").includes("工作/旧.md"), false);
+
+  // 跨目录移动按新路径放到目标目录笔记区最前（即使更新时间比目标目录已有笔记早）。
+  cache.rename("工作/改名.md", {
+    ...old,
+    path: "学习/改名.md",
+    title: "改名",
+    updated: new Date(2026, 10, 1, 9, 0, 0).toISOString(),
+  });
+  assert.equal(notesInFolder("工作").includes("工作/改名.md"), false);
+  assert.equal(notesInFolder("学习")[0], "学习/改名.md");
+});
+
+test("load 并入可信目录枚举：空文件夹进树、没有数量，全部折叠包含空文件夹", async () => {
+  const cache = cacheOf([note({ id: "a", path: "work/一.md" })]);
+  const store = createLibraryStore(cache, () => NOW, undefined, async () => ({
+    ok: true,
+    data: { dirs: ["work", "work/empty", "archive"] },
+  }));
+  await store.load();
+
+  const view = store.get();
+  assert.equal(view.status, "ready");
+  assert.deepEqual([...store.treeState().folders].sort(), ["archive", "work", "work/empty"]);
+  if (view.status !== "ready") {
+    throw new Error("view not ready");
+  }
+  const rows = buildTree(view.rows, new Set(), store.treeState().folders);
+  assert.equal(
+    rows.some((row) => row.kind === "folder" && row.path === "work/empty"),
+    true,
+  );
+  // 笔记的平铺顺序与排序规则不受文件夹列表影响。
+  assert.deepEqual(
+    view.rows.map((row) => row.path),
+    ["work/一.md"],
+  );
+
+  store.collapseAll();
+  assert.deepEqual([...store.treeState().collapsed].sort(), ["archive", "work", "work/empty"]);
+});
+
+test("refreshFolders 成功更新文件夹并通知；列表未变不通知；失败按目录加载失败展示", async () => {
+  let dirs = ["work"];
+  let outcome: Outcome<ListFoldersData> = { ok: true, data: { dirs } };
+  let calls = 0;
+  const cache = cacheOf([note({ id: "a", path: "work/一.md" })]);
+  const store = createLibraryStore(cache, () => NOW, undefined, async () => {
+    calls += 1;
+    return outcome;
+  });
+  await store.load();
+  assert.equal(calls, 1);
+
+  let notified = 0;
+  store.subscribe(() => {
+    notified += 1;
+  });
+  assert.deepEqual(await store.refreshFolders(), { ok: true, data: undefined });
+  assert.equal(calls, 2);
+  assert.equal(notified, 0);
+
+  dirs = ["work", "新文件夹"];
+  outcome = { ok: true, data: { dirs } };
+  assert.deepEqual(await store.refreshFolders(), { ok: true, data: undefined });
+  assert.equal(calls, 3);
+  assert.equal(notified, 1);
+  assert.deepEqual([...store.treeState().folders], ["work", "新文件夹"]);
+
+  outcome = { ok: false, code: 2003, message: "读不到笔记文件夹，看看它还在不在原处" };
+  assert.deepEqual(await store.refreshFolders(), {
+    ok: false,
+    code: 2003,
+    message: "读不到笔记文件夹，看看它还在不在原处",
+  });
+  assert.deepEqual(store.get(), {
+    status: "failed",
+    message: "读不到笔记文件夹，看看它还在不在原处",
+  });
+
+  dirs = ["work", "新文件夹", "重试后有"];
+  outcome = { ok: true, data: { dirs } };
+  await store.load();
+  assert.equal(store.get().status, "ready");
+  assert.deepEqual([...store.treeState().folders], ["work", "新文件夹", "重试后有"]);
+});
+
+test("进库时文件夹枚举失败按目录加载失败展示，不伪造空树；重试成功后恢复", async () => {
+  let fail = true;
+  const cache = cacheOf([note({ id: "a", path: "work/一.md" })]);
+  const store = createLibraryStore(cache, () => NOW, undefined, async () =>
+    fail
+      ? { ok: false, code: 2003, message: "读不到笔记文件夹" }
+      : { ok: true, data: { dirs: ["work", "empty"] } },
+  );
+
+  await store.load();
+  assert.deepEqual(store.get(), { status: "failed", message: "读不到笔记文件夹" });
+
+  fail = false;
+  await store.load();
+  assert.equal(store.get().status, "ready");
+  assert.deepEqual([...store.treeState().folders], ["work", "empty"]);
+});
+
+test("forgetFolders 移除已删目录及其子目录与折叠状态，保留前缀相同的兄弟目录", async () => {
+  const cache = cacheOf([]);
+  const store = createLibraryStore(cache, () => NOW, undefined, async () => ({
+    ok: true,
+    data: { dirs: ["工作", "工作/会议", "工作/会议/子", "工作备份", "学习"] },
+  }));
+  await store.load();
+  store.collapseAll();
+  assert.deepEqual([...store.treeState().folders].sort(), [
+    "学习",
+    "工作",
+    "工作/会议",
+    "工作/会议/子",
+    "工作备份",
+  ]);
+
+  let notified = 0;
+  store.subscribe(() => {
+    notified += 1;
+  });
+  store.forgetFolders(["工作"]);
+  assert.deepEqual(store.treeState().folders, ["工作备份", "学习"]);
+  assert.deepEqual([...store.treeState().collapsed].sort(), ["学习", "工作备份"]);
+  assert.equal(store.treeState().folders.includes("工作/会议"), false);
+  assert.equal(notified, 1);
+
+  store.forgetFolders(["工作"]);
+  store.forgetFolders([]);
+  assert.equal(notified, 1);
+});
+
+test("并发 refreshFolders 以最新发起的请求为准，旧回包不覆盖新目录列表", async () => {
+  const gates: { resolve: (value: Outcome<ListFoldersData>) => void }[] = [];
+  const cache = cacheOf([]);
+  const store = createLibraryStore(cache, () => NOW, undefined, () =>
+    new Promise<Outcome<ListFoldersData>>((resolve) => {
+      gates.push({ resolve });
+    }),
+  );
+  const loading = store.load();
+  gates[0]!.resolve({ ok: true, data: { dirs: ["work"] } });
+  await loading;
+  const first = store.refreshFolders();
+  const second = store.refreshFolders();
+  gates[2]!.resolve({ ok: true, data: { dirs: ["work", "最新"] } });
+  assert.equal((await second).ok, true);
+  assert.deepEqual([...store.treeState().folders], ["work", "最新"]);
+
+  gates[1]!.resolve({ ok: true, data: { dirs: ["work", "旧"] } });
+  await first;
+  assert.deepEqual([...store.treeState().folders], ["work", "最新"]);
 });

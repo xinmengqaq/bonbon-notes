@@ -1,6 +1,6 @@
-import { useLayoutEffect, useRef, useSyncExternalStore } from "react";
+import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { DocumentEditor } from "md-blockkit";
-import type { ImageDraft } from "md-blockkit";
+import type { DocumentEditorHandle, ImageDraft } from "md-blockkit";
 import { noteKey, targetOfNote } from "../../shared/target.ts";
 import type { Note, NoteRef, NoteTarget } from "../../shared/types.ts";
 import {
@@ -11,7 +11,7 @@ import {
   animateWordCount,
 } from "../../ui-kit/index.ts";
 import type { EditorStore, WordCountSample } from "./store.ts";
-import { countChars, formatStamp, wordCountDirection } from "./store.ts";
+import { countBlocks, formatStamp, wordCountDirection } from "./store.ts";
 import type { createViewport } from "./viewport.ts";
 import "./editor.css";
 
@@ -32,6 +32,8 @@ export interface EditorPaneProps {
   onImageDraftCreate: (draft: ImageDraft) => void;
   /** 草稿不再需要时释放预览地址；这里只转交，不碰对象 URL。 */
   onImageDraftRelease: (previewUrl: string) => void;
+  /** 外部图片刷新遇到阅读模式的失败占位符时，临时借用编辑渲染露出重试按钮；不改用户模式。 */
+  retryEdit?: boolean;
 }
 
 /** 纸面与正文。整页只有一个 DocumentEditor 实例，切页签只换 value。 */
@@ -45,6 +47,7 @@ export function EditorPane({
   imageDrafts,
   onImageDraftCreate,
   onImageDraftRelease,
+  retryEdit = false,
 }: EditorPaneProps) {
   const ref: NoteRef = { id: note.id, path: note.path };
   const body = useSyncExternalStore(
@@ -54,8 +57,59 @@ export function EditorPane({
   );
   const mode = useSyncExternalStore(store.subscribe, store.mode, store.mode);
   const scrollArea = useRef<HTMLDivElement>(null);
+  const editorRef = useRef<DocumentEditorHandle>(null);
   const key = noteKey(ref);
   useLayoutEffect(() => viewport.attach(scrollArea.current!, key), [viewport, key]);
+  const syncWordCount = useCallback(() => {
+    const snapshot = editorRef.current?.getDocumentSnapshot();
+    if (snapshot === undefined) {
+      return;
+    }
+    store.setWordCount({ noteId: key, count: countBlocks(snapshot.blocks) });
+  }, [store, key]);
+  const pendingWordCountSync = useRef<{ frame: number; timer: number } | null>(null);
+  const cancelWordCountSync = useCallback(() => {
+    const pending = pendingWordCountSync.current;
+    if (pending === null) {
+      return;
+    }
+    if (pending.frame !== 0) {
+      window.cancelAnimationFrame(pending.frame);
+    }
+    if (pending.timer !== 0) {
+      window.clearTimeout(pending.timer);
+    }
+    pendingWordCountSync.current = null;
+  }, []);
+  /*
+   * 编辑器聚焦时外部 value 先挂起，失焦的动画帧里才真正应用；onEditorEvent 的外部 document 事件早于应用。
+   * 切篇和外部替换因此延后一帧读取，并在任务末尾再读一次快照，避免把上一篇字数写到新篇名下。
+   */
+  const scheduleWordCountSync = useCallback(() => {
+    cancelWordCountSync();
+    const pending = { frame: 0, timer: 0 };
+    pendingWordCountSync.current = pending;
+    pending.frame = window.requestAnimationFrame(() => {
+      syncWordCount();
+      pending.timer = window.setTimeout(() => {
+        if (pendingWordCountSync.current === pending) {
+          pendingWordCountSync.current = null;
+        }
+        syncWordCount();
+      }, 0);
+    });
+  }, [cancelWordCountSync, syncWordCount]);
+  const wordCountReady = useRef(false);
+  // 首次挂载直接写入首个样本；之后切篇和外部正文替换等编辑器应用 value 后再同步。
+  useLayoutEffect(() => {
+    if (!wordCountReady.current) {
+      wordCountReady.current = true;
+      syncWordCount();
+      return cancelWordCountSync;
+    }
+    scheduleWordCountSync();
+    return cancelWordCountSync;
+  }, [body, key, syncWordCount, scheduleWordCountSync, cancelWordCountSync]);
   const stamp = formatStamp(note.updated);
 
   return (
@@ -76,11 +130,21 @@ export function EditorPane({
 
         <div className="paper__editor">
           <DocumentEditor
+            ref={editorRef}
             className="paper__block-editor"
             value={body}
             onChange={(next) => onEdit(targetOfNote(note), next)}
+            onEditorEvent={(event) => {
+              if (event.type === "input" || (event.type === "document" && event.source !== "external")) {
+                syncWordCount();
+                return;
+              }
+              if (event.type === "blur" || (event.type === "document" && event.source === "external")) {
+                scheduleWordCountSync();
+              }
+            }}
             placeholder="写点什么…"
-            mode={mode}
+            mode={retryEdit ? "edit" : mode}
             colorSwatches={blossom ? blossomSwatches : undefined}
             minHeight={420}
             onSaveShortcut={onSaveShortcut}
@@ -114,18 +178,20 @@ export function ReadingToggle({ store }: { store: EditorStore }) {
 }
 
 /**
- * 页签右侧的字数；正文每变一次跟着重算，不让整个工作区跟着重画。
+ * 页签右侧的字数；EditorPane 用编辑器公开快照块树更新样本，这里只订阅显示，不让整个工作区跟着重画。
  * 同一篇里增加/减少时给数字一个方向不同的轻量动效；首次载入与切篇不播，
  * 连续输入按 WORD_COUNT_MERGE_MS 合并，只动 transform/opacity 不挤布局。
  */
-export function WordCount({ store, note }: { store: EditorStore; note: NoteRef | null }) {
-  const noteId = note === null ? "" : noteKey(note);
-  const body = useSyncExternalStore(
-    store.subscribe,
-    () => (note === null ? "" : store.bodyOf(note)),
-    () => (note === null ? "" : store.bodyOf(note)),
-  );
-  const count = countChars(body);
+export function WordCount({ store }: { store: EditorStore }) {
+  const [sample, setSample] = useState<WordCountSample | null>(() => store.wordCount());
+  // 布局阶段订阅：EditorPane 也在 layout effect 写入首个样本，避免首帧先显示 0。
+  useLayoutEffect(() => {
+    const sync = () => setSample(store.wordCount());
+    sync();
+    return store.subscribe(sync);
+  }, [store]);
+  const noteId = sample?.noteId ?? "";
+  const count = sample?.count ?? 0;
   const stroke = useRef<HTMLSpanElement>(null);
   const shown = useRef<WordCountSample | null>(null);
 

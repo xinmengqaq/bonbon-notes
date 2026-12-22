@@ -33,6 +33,11 @@
   padding: 11px 0 12px;
   border-right: 1px solid var(--border);
   background: var(--surface-glass);
+  --app-region: drag;
+}
+
+.shell__rail .icon-btn {
+  --app-region: no-drag;
 }
 
 .shell__brand {
@@ -102,6 +107,12 @@
   min-width: 0;
   border-bottom: 1px solid var(--border);
   background: color-mix(in srgb, var(--surface-glass) 80%, transparent);
+  --app-region: drag;
+}
+
+.shell__topbar--empty {
+  border-bottom-color: transparent;
+  background: color-mix(in srgb, var(--surface) 40%, transparent);
 }
 
 .shell__main {

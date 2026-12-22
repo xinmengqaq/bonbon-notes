@@ -29,17 +29,20 @@ type ImageInput struct {
 	Gen       uint64 `json:"gen"`
 }
 
-// MediaHandler 是页面取封面与插图的协议处理器。
+// MediaHandler 是页面取图片的协议处理器；搜索/封面等库内图片都可按安全规则取，用户自己的相对目录图片同样如此。
 // 写成包级函数：Service 的导出方法都会被绑给页面，别把 Handler 暴露成方法。
 func MediaHandler(s *Service) http.Handler {
-	return media.Handler(func() string {
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		if s.root == nil {
-			return ""
-		}
-		return *s.root
-	})
+	return media.HandlerWith(
+		func() (string, uint64) {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			if s.root == nil {
+				return "", 0
+			}
+			return *s.root, s.rootGen
+		},
+		s.observeMedia,
+	)
 }
 
 // saveImage 立刻落盘并返回相对路径：前端的 blob 预览地址刷新就丢，不能等保存定时器。

@@ -9,6 +9,7 @@ import type { AutosaveStore } from "./features/autosave/store.ts";
 import type { EditorStore } from "./features/editor/store.ts";
 import type { ImageStore, ImageUploadStatus } from "./features/image/store.ts";
 import type { NoteRef, NoteTarget } from "./shared/types.ts";
+import { mediaUrlMatches } from "./features/image/url.ts";
 
 export interface ImageUploadDeps {
   image: Pick<ImageStore, "upload" | "blockedReason" | "isDisposed">;
@@ -73,4 +74,84 @@ export function startImageCleanup(
   };
   sync();
   return editor.subscribe(sync);
+}
+
+const PLACEHOLDER_SELECTOR = ".block-editor__image-placeholder";
+const PLACEHOLDER_URL_SELECTOR = ".block-editor__image-placeholder-url";
+const PLACEHOLDER_ACTIONS_SELECTOR = ".block-editor__image-placeholder-actions";
+/** 仅加到 DOM src 上的刷新令牌：后端按路径取图忽略查询串，也不会写回正文。 */
+const MEDIA_REFRESH_PARAM = "_bonbon_media";
+
+let refreshSeq = 0;
+
+function mediaTokenOf(src: string): string | null {
+  const hashIndex = src.indexOf("#");
+  const beforeHash = hashIndex < 0 ? src : src.slice(0, hashIndex);
+  const queryIndex = beforeHash.indexOf("?");
+  if (queryIndex < 0) {
+    return null;
+  }
+  for (const part of beforeHash.slice(queryIndex + 1).split("&")) {
+    const equals = part.indexOf("=");
+    if (equals >= 0 && part.slice(0, equals) === MEDIA_REFRESH_PARAM) {
+      return part.slice(equals + 1);
+    }
+  }
+  return null;
+}
+
+/** 保留原查询串和片段，只替换内部刷新令牌，让浏览器重新按 ETag/no-cache 请求当前根下的图。 */
+function cacheBustedMediaUrl(src: string, token: number): string {
+  const hashIndex = src.indexOf("#");
+  const hash = hashIndex < 0 ? "" : src.slice(hashIndex);
+  const beforeHash = hashIndex < 0 ? src : src.slice(0, hashIndex);
+  const queryIndex = beforeHash.indexOf("?");
+  const path = queryIndex < 0 ? beforeHash : beforeHash.slice(0, queryIndex);
+  const query = queryIndex < 0 ? "" : beforeHash.slice(queryIndex + 1);
+  const params = query
+    .split("&")
+    .filter((part) => part !== "" && !part.startsWith(`${MEDIA_REFRESH_PARAM}=`));
+  params.push(`${MEDIA_REFRESH_PARAM}=${token}`);
+  return `${path}?${params.join("&")}${hash}`;
+}
+
+/**
+ * 外部图片变化后刷新当前页面里指向该库内路径的显示，不改编辑器正文、草稿基线或撤销历史。
+ * 能重试的失败占位符直接触发重试；没有重试按钮的占位符（阅读模式下隐藏）返回 true，
+ * 由调用方临时切到可重试的编辑渲染后再刷一次。刷新令牌只改 DOM src，不写回正文。
+ */
+export function refreshDisplayedMedia(
+  root: ParentNode | null,
+  path: string,
+  token = (refreshSeq += 1),
+): boolean {
+  if (root === null || path === "") {
+    return false;
+  }
+  let needsEdit = false;
+  for (const placeholder of root.querySelectorAll(PLACEHOLDER_SELECTOR)) {
+    const url = placeholder.querySelector(PLACEHOLDER_URL_SELECTOR)?.textContent;
+    if (typeof url !== "string" || url === "" || !mediaUrlMatches(url, path)) {
+      continue;
+    }
+    const actions = placeholder.querySelector(PLACEHOLDER_ACTIONS_SELECTOR);
+    if (actions === null) {
+      needsEdit = true;
+      continue;
+    }
+    // md-blockkit 0.2.4 有 url 时占位操作第一个按钮是重试；点击只重置失败状态，不改正文。
+    actions.querySelector("button")?.click();
+  }
+  for (const image of root.querySelectorAll("img")) {
+    const src = image.getAttribute("src");
+    if (
+      src === null ||
+      !mediaUrlMatches(src, path) ||
+      mediaTokenOf(src) === String(token)
+    ) {
+      continue;
+    }
+    image.setAttribute("src", cacheBustedMediaUrl(src, token));
+  }
+  return needsEdit;
 }

@@ -12,11 +12,13 @@ import (
 	"image/png"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"tangzhi/internal/library"
 	"tangzhi/internal/media"
@@ -695,28 +697,30 @@ func TestSaveImageWithoutRootIsNotFound(t *testing.T) {
 func TestMediaHandlerServesTheCurrentRoot(t *testing.T) {
 	root := t.TempDir()
 	s := startWith(t, root)
-	for rel, body := range map[string]string{
-		library.CoversDir + "/a.png":         "cover bytes",
-		library.LegacyCoversDir + "/old.png": "old cover bytes",
+	coverA := coverPNG(t, 2, 2, false)
+	coverOld := coverPNG(t, 3, 2, true)
+	for rel, body := range map[string][]byte{
+		library.CoversDir + "/a.png":         coverA,
+		library.LegacyCoversDir + "/old.png": coverOld,
 	} {
 		full := filepath.Join(root, filepath.FromSlash(rel))
 		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := writeBytes(full, []byte(body), 0o666); err != nil {
+		if err := writeBytes(full, body, 0o666); err != nil {
 			t.Fatal(err)
 		}
 	}
 	h := MediaHandler(s)
 
-	for target, body := range map[string]string{
-		"/.bonbon-notes/covers/a.png": "cover bytes",
-		"/covers/old.png":             "old cover bytes",
+	for target, body := range map[string][]byte{
+		"/.bonbon-notes/covers/a.png": coverA,
+		"/covers/old.png":             coverOld,
 	} {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, target, nil))
-		if rec.Code != http.StatusOK || rec.Body.String() != body {
-			t.Errorf("GET %s = %d %q, want 200 %q", target, rec.Code, rec.Body.String(), body)
+		if rec.Code != http.StatusOK || !bytes.Equal(rec.Body.Bytes(), body) {
+			t.Errorf("GET %s = %d %q, want 200 image bytes", target, rec.Code, rec.Body.String())
 		}
 	}
 
@@ -756,5 +760,175 @@ func TestMetaInputCoverShapeOnTheWire(t *testing.T) {
 	}
 	if string(b) != `{"id":"","body":"正文","path":"","baseMtime":0,"gen":0}` {
 		t.Errorf("wire with a body = %s", b)
+	}
+}
+
+func mediaPathTarget(rel string) string {
+	parts := strings.Split(rel, "/")
+	for i, part := range parts {
+		parts[i] = url.PathEscape(part)
+	}
+	return "/" + strings.Join(parts, "/")
+}
+
+func TestExternalMediaCandidatesEmitInvalidationByGeneration(t *testing.T) {
+	root := t.TempDir()
+	s := startWith(t, root)
+	gen := genOf(s)
+	var got []MediaEvent
+	s.emitMedia = func(ev MediaEvent) {
+		got = append(got, ev)
+	}
+	h := MediaHandler(s)
+	rel := "笔记/assets/图.png"
+	target := mediaPathTarget(rel)
+	full := filepath.Join(root, filepath.FromSlash(rel))
+
+	// 首次请求按需安全供图：文件不存在先 404，同时登记候选（含暂时不存在的路径）。
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, target, nil))
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("GET missing external image = %d, want 404", rec.Code)
+	}
+	s.pollWatch()
+	if len(got) != 0 {
+		t.Fatalf("media events before file exists = %+v, want none", got)
+	}
+
+	img := coverPNG(t, 2, 2, false)
+	if err := writeBytes(full, img, 0o666); err != nil {
+		t.Fatal(err)
+	}
+	s.pollWatch()
+	if len(got) != 1 || got[0] != (MediaEvent{Path: rel, Gen: gen}) {
+		t.Fatalf("media events after appear = %+v, want %s gen %d", got, rel, gen)
+	}
+	s.pollWatch()
+	if len(got) != 1 {
+		t.Fatalf("unchanged media emitted again: %+v", got)
+	}
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, target, nil))
+	if rec.Code != http.StatusOK || !bytes.Equal(rec.Body.Bytes(), img) {
+		t.Fatalf("GET appeared external image = %d %q", rec.Code, rec.Body.String())
+	}
+
+	// 替换（大小变化）与删除各发一次；删除后基线更新不再重复。
+	img2 := coverPNG(t, 3, 2, true)
+	if err := writeBytes(full, img2, 0o666); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(full, time.Unix(1700000000, 0), time.Unix(1700000000, 0)); err != nil {
+		t.Fatal(err)
+	}
+	s.pollWatch()
+	if len(got) != 2 || got[1] != (MediaEvent{Path: rel, Gen: gen}) {
+		t.Fatalf("media events after replace = %+v", got)
+	}
+	if err := os.Remove(full); err != nil {
+		t.Fatal(err)
+	}
+	s.pollWatch()
+	if len(got) != 3 || got[2] != (MediaEvent{Path: rel, Gen: gen}) {
+		t.Fatalf("media events after delete = %+v", got)
+	}
+	s.pollWatch()
+	if len(got) != 3 {
+		t.Fatalf("delete emitted twice: %+v", got)
+	}
+
+	// 内部媒体目录不登记外部候选。
+	internalRel := library.MediaDir + "/2026/internal.png"
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/"+internalRel, nil))
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("GET missing internal image = %d, want 404", rec.Code)
+	}
+	if err := writeBytes(filepath.Join(root, filepath.FromSlash(internalRel)), coverPNG(t, 2, 2, false), 0o666); err != nil {
+		t.Fatal(err)
+	}
+	s.pollWatch()
+	if len(got) != 3 {
+		t.Fatalf("internal media path tracked as external candidate: %+v", got)
+	}
+
+	// 换根后旧代际候选清空，旧路径变化不再发事件；旧观察也不能登记到新代际。
+	oldRel := "笔记/assets/old.png"
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, mediaPathTarget(oldRel), nil))
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("GET second missing external image = %d", rec.Code)
+	}
+	if err := writeBytes(filepath.Join(root, filepath.FromSlash(oldRel)), coverPNG(t, 2, 2, false), 0o666); err != nil {
+		t.Fatal(err)
+	}
+	rootB := t.TempDir()
+	s.setRoot(rootB)
+	newGen := genOf(s)
+	s.observeMedia(root, gen, "笔记/assets/stale.png", false, 0, 0)
+	s.pollWatch()
+	if len(got) != 3 {
+		t.Fatalf("old generation candidate emitted after root switch: %+v", got)
+	}
+	if newGen <= gen {
+		t.Fatalf("root switch did not advance generation: %d -> %d", gen, newGen)
+	}
+}
+
+func TestExternalMediaAliasCandidateEmitsRequestedPath(t *testing.T) {
+	root := t.TempDir()
+	assets := filepath.Join(root, "assets")
+	if err := os.MkdirAll(assets, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(assets, filepath.Join(root, "alias-assets")); err != nil {
+		t.Logf("symlink unavailable; skipping alias candidate subcase: %v", err)
+		return
+	}
+	s := startWith(t, root)
+	gen := genOf(s)
+	var got []MediaEvent
+	s.emitMedia = func(ev MediaEvent) {
+		got = append(got, ev)
+	}
+	h := MediaHandler(s)
+	rel := "alias-assets/later.png"
+	full := filepath.Join(assets, "later.png")
+
+	// 别名路径暂时不存在时登记候选，不因规范目标是 assets/ 而改写事件路径。
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/"+rel, nil))
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("GET missing alias = %d, want 404", rec.Code)
+	}
+	s.pollWatch()
+	if len(got) != 0 {
+		t.Fatalf("media events before alias target exists = %+v, want none", got)
+	}
+
+	img := coverPNG(t, 2, 2, false)
+	if err := writeBytes(full, img, 0o666); err != nil {
+		t.Fatal(err)
+	}
+	s.pollWatch()
+	if len(got) != 1 || got[0] != (MediaEvent{Path: rel, Gen: gen}) {
+		t.Fatalf("media events after alias target appears = %+v, want %s gen %d", got, rel, gen)
+	}
+
+	img2 := coverPNG(t, 3, 2, true)
+	if err := writeBytes(full, img2, 0o666); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(full, time.Unix(1700000000, 0), time.Unix(1700000000, 0)); err != nil {
+		t.Fatal(err)
+	}
+	s.pollWatch()
+	if len(got) != 2 || got[1] != (MediaEvent{Path: rel, Gen: gen}) {
+		t.Fatalf("media events after alias target replace = %+v, want %s gen %d", got, rel, gen)
+	}
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/"+rel, nil))
+	if rec.Code != http.StatusOK || !bytes.Equal(rec.Body.Bytes(), img2) {
+		t.Fatalf("GET replaced alias image = %d %q", rec.Code, rec.Body.String())
 	}
 }

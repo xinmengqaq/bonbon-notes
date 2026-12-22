@@ -8,6 +8,10 @@ const (
 	TitleEmpty   Code = 1002
 	TitleTooLong Code = 1003
 	MetaInvalid  Code = 1004
+	NameTaken    Code = 1005
+	UnsafeItem   Code = 1006
+	// UnsafeReference 表示笔记里的相对资源引用无法安全解析或重定位，或外部笔记引用了要移动/重命名的目录内资源；detail 是相关笔记的库根相对路径。
+	UnsafeReference Code = 1007
 
 	StoreNotWritable     Code = 2001
 	WriteFailed          Code = 2002

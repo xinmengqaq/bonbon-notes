@@ -4,9 +4,77 @@ import { bind, event } from "mygo-runtime";
 
 // ---- Types ----
 
+/** CopyItemsInput 是 CopyItems 的入参：目标目录、要复制的笔记或文件夹与发起时的库代际。 */
+export interface CopyItemsInput {
+  gen: number;
+  dest: string;
+  items: ItemTarget[];
+}
+
 /** CoverInput 是封面参数：Data 为空表示去掉封面，非空是 base64 或 data:image/...;base64,...。 */
 export interface CoverInput {
   data: string;
+}
+
+/**
+ * CreateFolderInput 是 CreateFolder 的入参：父目录（库根相对路径，空串或 "." 表示库根）、
+ * 新目录名称与发起时的库代际。
+ */
+export interface CreateFolderInput {
+  parent: string;
+  name: string;
+  gen: number;
+}
+
+/**
+ * CreateInInput 是 CreateIn 的入参：目标目录（库根相对路径，空串或 "." 表示库根）与新建笔记的字段。
+ * 校验与 Create 相同，只要求 Gen；Dir 必须存在且不是应用内部目录。
+ */
+export interface CreateInInput {
+  dir: string;
+  title?: string;
+  tags?: string[];
+  cover?: CoverInput;
+  body?: string;
+  gen: number;
+}
+
+/**
+ * DeleteItemTarget 是要删除的一个对象：笔记用 id、路径与发起时的版本证据；
+ * 文件夹用 kind="folder"、库根相对路径与确认时的内容指纹。
+ * 同一 id 不同 path 是两篇笔记；同一 id+path 的重复项由 DeleteItems 归并，证据不一致按目标失效拒绝。
+ */
+export interface DeleteItemTarget {
+  kind?: string;
+  id?: string;
+  path: string;
+  baseMtime?: number;
+  fingerprint?: string;
+}
+
+/**
+ * DeleteItemsInput 是 DeleteItems 的入参：发起时的库代际与要删除的笔记/文件夹目标证据。
+ * 文件夹项先处理；夹内笔记与子文件夹随最上层目录一起处理，不重复回收。
+ */
+export interface DeleteItemsInput {
+  gen: number;
+  items: DeleteItemTarget[];
+}
+
+/**
+ * DuplicateItemTarget 是一篇要复制的源笔记：id、路径与发起时的版本证据。
+ * 同一 id 不同 path 是两篇笔记；同一 id+path 的重复项证据一致时只复制一次。
+ */
+export interface DuplicateItemTarget {
+  id: string;
+  path: string;
+  baseMtime: number;
+}
+
+/** DuplicateItemsInput 是 DuplicateItems 的入参：发起时的库代际与源笔记目标证据。 */
+export interface DuplicateItemsInput {
+  gen: number;
+  items: DuplicateItemTarget[];
 }
 
 export interface Fonts {
@@ -20,6 +88,35 @@ export interface ImageInput {
   data: string;
   path: string;
   baseMtime: number;
+  gen: number;
+}
+
+/** InspectFolderInput 是 InspectFolder 的入参：库根相对目录路径与发起时的库代际。 */
+export interface InspectFolderInput {
+  path: string;
+  gen: number;
+}
+
+/**
+ * ItemTarget 是移动/复制/预检的一个对象：笔记带 id、路径与发起时的版本证据；
+ * 文件夹 kind="folder"，带库根相对路径与内容指纹证据（移动时必填，复制可省略）。
+ */
+export interface ItemTarget {
+  kind?: string;
+  id?: string;
+  path: string;
+  baseMtime?: number;
+  fingerprint?: string;
+}
+
+/** ListFoldersInput 是 ListFolders 的入参：只带发起时的库代际。 */
+export interface ListFoldersInput {
+  gen: number;
+}
+
+/** MediaEvent 是外部图片新增/替换/删除的轻量失效通知；Path 是库内相对路径，Gen 是所属库代际。 */
+export interface MediaEvent {
+  path: string;
   gen: number;
 }
 
@@ -37,6 +134,13 @@ export interface MetaInput {
   path: string;
   baseMtime: number;
   gen: number;
+}
+
+/** MoveItemsInput 是 MoveItems 的入参：目标目录、要移动的笔记或文件夹与发起时的库代际。 */
+export interface MoveItemsInput {
+  gen: number;
+  dest: string;
+  items: ItemTarget[];
 }
 
 export interface Note {
@@ -71,6 +175,30 @@ export interface NoteRefInput {
   gen: number;
 }
 
+/** OpenWorkspaceFolderInput 是 OpenWorkspaceFolder 的入参：只带发起时的库代际，不接收前端路径。 */
+export interface OpenWorkspaceFolderInput {
+  gen: number;
+}
+
+/**
+ * PrecheckItemsInput 是 PrecheckItems 的入参：操作类型 "move"/"copy"、目标目录（空串或 "." 为库根）、
+ * 来源对象与发起时的库代际。
+ */
+export interface PrecheckItemsInput {
+  gen: number;
+  op: string;
+  dest: string;
+  items: ItemTarget[];
+}
+
+/** RenameFolderInput 是 RenameFolder 的入参：库根相对目录路径、新名称、确认指纹与发起时的库代际。 */
+export interface RenameFolderInput {
+  path: string;
+  name: string;
+  fingerprint: string;
+  gen: number;
+}
+
 /**
  * Data 用 any：mygo 的生成器认不了泛型实例，前端在 shared/types.ts 手写形状。
  * 标签必须用 omitzero：JSON v2 的 omitempty 会把空数组 [] 一起省掉。
@@ -82,6 +210,12 @@ export interface Result {
   op?: string;
   /** 只放用户看得懂的：相对路径、文件名、数字 */
   detail?: string;
+}
+
+/** RevealItemInput 是 RevealItem 的入参：库根相对路径（库内已存在对象）与发起时的库代际。 */
+export interface RevealItemInput {
+  path: string;
+  gen: number;
 }
 
 /** SaveInput 是 SaveBody 的入参；Path/BaseMTime/Gen 是页面发起保存时手里那篇的目标证据。 */
@@ -136,10 +270,21 @@ export interface WatchEvent {
 
 export const Service = {
   bootState: bind<[], Result>("Service.BootState", () => []),
+  /** CopyItems 复制笔记与文件夹到目标目录：笔记新 id/标签/独立封面，文件夹完整暂存核对后一次发布，失败不留半成品。 */
+  copyItems: bind<[CopyItemsInput], Result>("Service.CopyItems", (in_: CopyItemsInput) => [in_]),
   /** Create 带封面时写封面 + 写 md 一次事务；没有封面仍是单文件原子写。 */
   create: bind<[MetaInput], Result>("Service.Create", (in_: MetaInput) => [in_]),
+  /** CreateFolder 在已有父目录下按名称新建一个空文件夹；名称走 C1 的 CleanTitle，重名返回 1005。 */
+  createFolder: bind<[CreateFolderInput], Result>("Service.CreateFolder", (in_: CreateFolderInput) => [in_]),
+  /** CreateIn 在指定目录新建笔记：校验、重名规则与 writeNew 流程同 Create，不改 Create 的入参和语义。 */
+  createIn: bind<[CreateInInput], Result>("Service.CreateIn", (in_: CreateInInput) => [in_]),
   /** Delete 走系统回收站；md 与自己的封面各走一次，失败时按设计回滚。 */
   delete: bind<[NoteRefInput], Result>("Service.Delete", (in_: NoteRefInput) => [in_]),
+  /**
+   * DeleteItems 批量删除笔记与文件夹，走系统回收站：锁内先全部核验，再逐项回收并复核；
+   * 文件夹回收一次后复核内容结构，成功后才清掉夹内笔记映射与监听基线；中途失败把已回收对象无覆盖放回。
+   */
+  deleteItems: bind<[DeleteItemsInput], Result>("Service.DeleteItems", (in_: DeleteItemsInput) => [in_]),
   /**
    * DownloadUpdate 先核对官方发布信息，再试镜像、回退直链下载安装包，过程中通过 update:progress 报告进度；
    * 主动取消返回无数据的成功结果。
@@ -147,23 +292,48 @@ export const Service = {
   downloadUpdate: bind<[UpdateDownloadInput], Result>("Service.DownloadUpdate", (in_: UpdateDownloadInput) => [in_]),
   /** Duplicate 复制正文、标签与独立的封面副本，写到源笔记所在的目录。 */
   duplicate: bind<[NoteRefInput], Result>("Service.Duplicate", (in_: NoteRefInput) => [in_]),
+  /**
+   * DuplicateItems 批量复制笔记：锁内先核验全部源目标，再逐篇生成新 id、标签与独立封面副本，
+   * 落在各自源笔记所在目录，全部新 md 与封面副本在同一个事务里提交；成功后才更新索引与监听基线。
+   */
+  duplicateItems: bind<[DuplicateItemsInput], Result>("Service.DuplicateItems", (in_: DuplicateItemsInput) => [in_]),
   /** GetFonts 读取独立于主题的字体偏好。 */
   getFonts: bind<[], Result>("Service.GetFonts", () => []),
   /** GetSettings 读用户级设置，缺失或损坏时返回默认值。 */
   getSettings: bind<[], Result>("Service.GetSettings", () => []),
+  /** InspectFolder 只读核对文件夹三类数量与内容指纹；锁内核对库根、代际与目录安全边界。 */
+  inspectFolder: bind<[InspectFolderInput], Result>("Service.InspectFolder", (in_: InspectFolderInput) => [in_]),
   list: bind<[], Result>("Service.List", () => []),
+  /** ListFolders 返回当前库的可信目录枚举；只读，不写盘。 */
+  listFolders: bind<[ListFoldersInput], Result>("Service.ListFolders", (in_: ListFoldersInput) => [in_]),
+  /**
+   * MoveItems 移动笔记与文件夹：锁内一次核验，笔记在事务里改路径，文件夹先改目录名再在事务里固定 id/改写引用；
+   * 全部成功后才更新索引与监听基线。
+   */
+  moveItems: bind<[MoveItemsInput], Result>("Service.MoveItems", (in_: MoveItemsInput) => [in_]),
   /** OpenExternal 只用系统浏览器打开 https://github.com/ 下的链接。 */
   openExternal: bind<[string], Result>("Service.OpenExternal", (url: string) => [url]),
   /** OpenNoteMenu 在右键处弹笔记的原生菜单，返回 edit / duplicate / delete，空串表示没选。 */
   openNoteMenu: bind<[NoteMenuInput], Result>("Service.OpenNoteMenu", (in_: NoteMenuInput) => [in_]),
   /** OpenUpdateInstaller 打开最近一次下载成功的安装包；不接收前端传路径，避免打开任意文件。 */
   openUpdateInstaller: bind<[], Result>("Service.OpenUpdateInstaller", () => []),
+  /** OpenWorkspaceFolder 用系统文件管理器打开当前库根目录；只读，不写盘。 */
+  openWorkspaceFolder: bind<[OpenWorkspaceFolderInput], Result>("Service.OpenWorkspaceFolder", (in_: OpenWorkspaceFolderInput) => [in_]),
   /** PickRoot 取消时返回 nil，不是失败。 */
   pickRoot: bind<[], Result>("Service.PickRoot", () => []),
   /** PlatformInfo 检测当前 Windows 版本与架构，用来在关于页显示并匹配安装包。 */
   platformInfo: bind<[], Result>("Service.PlatformInfo", () => []),
+  /** PrecheckItems 只读预检移动或复制：不写盘，列出重名冲突、无需移动、夹内/外部引用问题与归并后的数量。 */
+  precheckItems: bind<[PrecheckItemsInput], Result>("Service.PrecheckItems", (in_: PrecheckItemsInput) => [in_]),
+  /**
+   * RenameFolder 在同深度重命名文件夹：先核验确认指纹并固定夹内无显式 id 笔记的 id（同一事务），再改目录名；
+   * 有外部笔记引用夹内资源或目录不安全时整夹不动。
+   */
+  renameFolder: bind<[RenameFolderInput], Result>("Service.RenameFolder", (in_: RenameFolderInput) => [in_]),
   /** RetryPendingRoot 重试一个待恢复库根的恢复流程，不改变当前启用的库根。 */
   retryPendingRoot: bind<[string], Result>("Service.RetryPendingRoot", (path: string) => [path]),
+  /** RevealItem 在系统文件管理器中定位库内已存在对象；只读，不写盘。 */
+  revealItem: bind<[RevealItemInput], Result>("Service.RevealItem", (in_: RevealItemInput) => [in_]),
   /** SaveBody 是单文件原子写，不进事务：失败时原文件保持原样。 */
   saveBody: bind<[SaveInput], Result>("Service.SaveBody", (in_: SaveInput) => [in_]),
   /** SaveImage 立刻把正文插图落盘，返回相对路径；插图不进事务。 */
@@ -184,4 +354,5 @@ export const Service = {
 export const events = {
   updateProgress: event<UpdateProgress>("update:progress"),
   watchChange: event<WatchEvent>("watch:change"),
+  mediaChange: event<MediaEvent>("media:change"),
 } as const;

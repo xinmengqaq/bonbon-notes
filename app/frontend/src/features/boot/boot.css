@@ -6,6 +6,17 @@
   color: var(--text);
 }
 
+/* 启动页没有 Shell 顶栏，顶部留出与主窗口一致的 40px 拖动区。 */
+.boot__drag {
+  position: fixed;
+  z-index: 2;
+  top: 0;
+  right: 0;
+  left: 0;
+  height: 40px;
+  --app-region: drag;
+}
+
 /* 首启与启动失败共用一张居中的软卡片 */
 /* flex + 卡片 margin:auto：待恢复列表变长时仍能安全滚动，不裁掉顶部。 */
 .boot {
@@ -15,7 +26,7 @@
   align-items: center;
   justify-content: center;
   height: 100%;
-  padding: var(--space-lg);
+  padding: calc(var(--space-lg) + 40px) var(--space-lg) var(--space-lg);
   overflow-y: auto;
 }
 

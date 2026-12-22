@@ -1017,3 +1017,105 @@ test("首回包 2004 后目标已失效应结算缺失失败，不再重试", as
   });
   assert.equal(store.toDisk(`![图](${item.previewUrl})`), null);
 });
+
+test("外部图片显示与保存往返：保留原引用，内部引用仍是库根相对路径", () => {
+  const store = createImageStore({ saveImage: async () => OK, readBlob: async () => "QUJD" });
+  const body = [
+    "![内部](media/a.png)",
+    "![外图](./assets/冯·诺依曼体系结构.png)",
+    '<img src="assets/图 1.png?raw=1#f">',
+    "![越界](../../outside.png)",
+  ].join("\n");
+  const shown = store.toDisplay(body, "笔记/01-存储程序原理.md");
+  assert.equal(
+    shown,
+    [
+      "![内部](http://media.localhost/media/a.png)",
+      "![外图](http://media.localhost/%E7%AC%94%E8%AE%B0/assets/%E5%86%AF%C2%B7%E8%AF%BA%E4%BE%9D%E6%9B%BC%E4%BD%93%E7%B3%BB%E7%BB%93%E6%9E%84.png)",
+      '<img src="http://media.localhost/%E7%AC%94%E8%AE%B0/assets/%E5%9B%BE%201.png?raw=1#f">',
+      "![越界](../../outside.png)",
+    ].join("\n"),
+  );
+  assert.equal(store.toDisk(shown, "笔记/01-存储程序原理.md"), body);
+});
+
+test("逆映射按笔记路径隔离，改名迁移、旧路径与销毁后不外泄", () => {
+  const store = createImageStore({ saveImage: async () => OK, readBlob: async () => "QUJD" });
+  const original = "![外图](./assets/a.png)";
+  const shown = store.toDisplay(original, "笔记/a.md");
+  assert.equal(shown, "![外图](http://media.localhost/%E7%AC%94%E8%AE%B0/assets/a.png)");
+  // 映射缺省：按传入笔记目录兜底算相对路径（编码安全，不带 ./ 归一）。
+  assert.equal(store.toDisk(shown, "笔记/b.md"), "![外图](assets/a.png)");
+  assert.equal(store.toDisk(shown, "根.md"), "![外图](%E7%AC%94%E8%AE%B0/assets/a.png)");
+
+  store.retarget(
+    { id: "n1", path: "笔记/a.md" },
+    { id: "n1", path: "笔记/b.md", baseMtime: 222 },
+  );
+  assert.equal(store.toDisk(shown, "笔记/b.md"), original);
+  assert.equal(store.toDisk(shown, "笔记/a.md"), "![外图](assets/a.png)");
+
+  store.dispose();
+  assert.equal(store.toDisk(shown, "笔记/b.md"), "![外图](assets/a.png)");
+});
+
+test("forgetPath 只清指定笔记的逆映射，其他路径不受影响", () => {
+  const store = createImageStore({ saveImage: async () => OK, readBlob: async () => "QUJD" });
+  const originalA = "![a](./assets/a.png)";
+  const originalB = "![b](./assets/b.png)";
+  const shownA = store.toDisplay(originalA, "笔记/a.md");
+  const shownB = store.toDisplay(originalB, "笔记/b.md");
+  store.forgetPath("笔记/a.md");
+  assert.equal(store.toDisk(shownA, "笔记/a.md"), "![a](assets/a.png)");
+  assert.equal(store.toDisk(shownB, "笔记/b.md"), originalB);
+});
+
+test("同一显示地址复制粘贴多次复用同一原引用，不按出现顺序丢失", () => {
+  const store = createImageStore({ saveImage: async () => OK, readBlob: async () => "QUJD" });
+  const original = "![原](./assets/a.png)";
+  const shown = store.toDisplay(original, "笔记/a.md");
+  const display = "http://media.localhost/%E7%AC%94%E8%AE%B0/assets/a.png";
+  const duplicated = `${shown}\n![复制](${display})`;
+  assert.equal(
+    store.toDisk(duplicated, "笔记/a.md"),
+    "![原](./assets/a.png)\n![复制](./assets/a.png)",
+  );
+  store.dispose();
+});
+
+test("同一显示地址的不同原写法按出现顺序精确保留，额外复制粘贴复用最后一个原引用", () => {
+  const store = createImageStore({ saveImage: async () => OK, readBlob: async () => "QUJD" });
+  const original = "![a](./assets/x.png)\n![b](assets/x.png)";
+  const shown = store.toDisplay(original, "笔记/a.md");
+  assert.equal(store.toDisk(shown, "笔记/a.md"), original);
+
+  const display = "http://media.localhost/%E7%AC%94%E8%AE%B0/assets/x.png";
+  const duplicated = `${shown}\n![c](${display})`;
+  assert.equal(
+    store.toDisk(duplicated, "笔记/a.md"),
+    `${original}\n![c](assets/x.png)`,
+  );
+  store.dispose();
+});
+
+test("缺原引用映射时回退路径编码安全：中文/空格/百分号只编码一次，字面 %252E%252E 不穿越", () => {
+  const store = createImageStore({ saveImage: async () => OK, readBlob: async () => "QUJD" });
+  const raw = "![图](assets/%E5%9B%9B%20%E6%9C%88.png?raw=1#f)";
+  const shown = store.toDisplay(raw, "笔记/a.md");
+  store.forgetPath("笔记/a.md");
+  assert.equal(store.toDisk(shown, "笔记/a.md"), raw);
+
+  const literal = "![图](assets/%2520.png)";
+  const shownLiteral = store.toDisplay(literal, "笔记/a.md");
+  assert.equal(
+    shownLiteral,
+    "![图](http://media.localhost/%E7%AC%94%E8%AE%B0/assets/%2520.png)",
+  );
+  assert.equal(store.toDisk(shownLiteral, "笔记/a.md"), literal);
+
+  const dots = "![图](assets/%252E%252E/x.png)";
+  const shownDots = store.toDisplay(dots, "笔记/sub/a.md");
+  store.forgetPath("笔记/sub/a.md");
+  assert.equal(store.toDisk(shownDots, "笔记/sub/a.md"), dots);
+  store.dispose();
+});

@@ -44,6 +44,7 @@ const CLOSED = {
   open: false,
   mode: "edit",
   target: null,
+  dir: null,
   title: "",
   tags: [],
   tagDraft: "",
@@ -65,6 +66,7 @@ test("打开时用当前副本预填标题、标签气泡、封面，并捕获�
     open: true,
     mode: "edit",
     target: { id: "n1", path: "四月.md", baseMtime: 111 },
+    dir: null,
     title: "四月",
     tags: ["日记", "家里"],
     tagDraft: "",
@@ -86,6 +88,7 @@ test("打开新建：标题、标签、草稿、封面都是空的，模式是 c
     open: true,
     mode: "create",
     target: null,
+    dir: "",
     title: "",
     tags: [],
     tagDraft: "",
@@ -572,4 +575,105 @@ test("读图还没回来就换了另一篇：结果不落进新表单", async ()
   assert.equal(store.get().coverData, null);
   assert.equal(store.get().coverPreview, null);
   assert.equal(store.get().error, null);
+});
+
+test("新建位置：openCreate(dir) 带来目标目录，setDir 可改；编辑模式不能改位置", () => {
+  const store = createFormStore(unusedCreate, unusedSaveMeta);
+  store.openCreate("工作/会议记录");
+  assert.equal(store.get().dir, "工作/会议记录");
+
+  store.setDir("学习");
+  assert.equal(store.get().dir, "学习");
+
+  store.close();
+  store.open(note(), target());
+  store.setDir("工作");
+  assert.equal(store.get().dir, null);
+});
+
+test("跨目录多选（dir=null）时未选位置不能提交，也不会默认写成根目录", async () => {
+  let calls = 0;
+  const store = createFormStore(async () => {
+    calls += 1;
+    return { ok: true, data: note() };
+  }, unusedSaveMeta);
+
+  store.openCreate(null);
+  store.setTitle("不知道该放哪");
+  assert.equal(await store.submit(), null);
+  assert.equal(calls, 0);
+  assert.equal(store.get().open, true);
+  assert.equal(store.get().pending, false);
+  assert.equal(store.get().dir, null);
+});
+
+test("新建提交把目标目录作为第二参数发给 Create；根目录为 空串", async () => {
+  const calls: { input: { title: string; tags: string[] }; dir: string }[] = [];
+  const store = createFormStore(async (input, dir) => {
+    calls.push({ input, dir });
+    return { ok: true, data: note({ id: "n2", path: `${dir === "" ? "" : `${dir}/`}新.md` }) };
+  }, unusedSaveMeta);
+
+  store.openCreate("工作/会议记录");
+  store.setTitle("新篇");
+  await store.submit();
+  assert.deepEqual(calls, [{ input: { title: "新篇", tags: [] }, dir: "工作/会议记录" }]);
+
+  store.openCreate();
+  store.setTitle("根篇");
+  await store.submit();
+  assert.deepEqual(calls.at(-1), { input: { title: "根篇", tags: [] }, dir: "" });
+});
+
+test("新建失败保持打开并保留位置、标题与标签；1001 显示在位置字段下，改位置清掉", async () => {
+  const store = createFormStore(async () => ({
+    ok: false,
+    code: 1001,
+    message: "这篇笔记已经不在文件夹里了",
+  }), unusedSaveMeta);
+
+  store.openCreate("已被删除的文件夹");
+  store.setTitle("保留的标题");
+  store.setTagDraft("保留的标签");
+  store.addTag();
+  const result = await store.submit();
+
+  assert.equal(result, null);
+  assert.equal(store.get().open, true);
+  assert.equal(store.get().pending, false);
+  assert.equal(store.get().dir, "已被删除的文件夹");
+  assert.equal(store.get().title, "保留的标题");
+  assert.deepEqual(store.get().tags, ["保留的标签"]);
+  assert.equal(store.get().error, "这篇笔记已经不在文件夹里了");
+  assert.equal(store.get().errorField, "location");
+
+  store.setDir("工作");
+  assert.equal(store.get().dir, "工作");
+  assert.equal(store.get().error, null);
+  assert.equal(store.get().errorField, null);
+});
+
+test("新建提交中不能改位置；编辑失败 1001 仍放表单底部而非位置字段", async () => {
+  const gate = deferred<Outcome<Note>>();
+  let calls = 0;
+  const createStore = createFormStore(() => {
+    calls += 1;
+    return gate.promise;
+  }, unusedSaveMeta);
+  createStore.openCreate("工作");
+  const pending = createStore.submit();
+  createStore.setDir("学习");
+  assert.equal(createStore.get().dir, "工作");
+  gate.resolve({ ok: true, data: note() });
+  await pending;
+  assert.equal(calls, 1);
+
+  const editStore = createFormStore(unusedCreate, async () => ({
+    ok: false,
+    code: 1001,
+    message: "这篇笔记已经不在文件夹里了",
+  }));
+  editStore.open(note(), target());
+  await editStore.submit();
+  assert.equal(editStore.get().errorField, null);
 });

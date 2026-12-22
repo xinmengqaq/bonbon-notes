@@ -1,6 +1,6 @@
 import { createElement } from "react";
 import type { AriaAttributes } from "react";
-import { ChevronRight, ChevronsDownUp, ChevronsUpDown, ListTree, BookOpen, CircleAlert, Cloud, Ellipsis, FileText, Leaf, Pencil, Plus, RefreshCw, Save, Search, Settings, X } from "lucide-react";
+import { ArrowRight, ChevronRight, ChevronsDownUp, ChevronsUpDown, ClipboardPaste, ListChecks, ListTree, BookOpen, CircleAlert, Cloud, Copy, Ellipsis, File, FileText, Folder, FolderOpen, Leaf, Link, Minus, Pencil, Plus, RefreshCw, Save, Scissors, Search, Settings, Square, Trash2, X } from "lucide-react";
 
 /*
  * 图标白名单：features/ 只认这里的名字，不直接 import lucide-react。
@@ -33,15 +33,27 @@ function GitHubMark({ size = 24, ...rest }: GlyphProps) {
 
 const GLYPHS = {
   outline: ListTree,
+  arrowRight: ArrowRight,
   chevron: ChevronRight,
   collapse: ChevronsDownUp,
   expand: ChevronsUpDown,
   close: X,
   cloud: Cloud,
+  copy: Copy,
+  minimize: Minus,
+  maximize: Square,
+  restore: Copy,
+  paste: ClipboardPaste,
+  scissors: Scissors,
+  selectAll: ListChecks,
   edit: Pencil,
+  file: File,
+  folder: Folder,
+  folderOpen: FolderOpen,
   github: GitHubMark,
   leaf: Leaf,
   library: BookOpen,
+  link: Link,
   more: Ellipsis,
   note: FileText,
   plus: Plus,
@@ -50,6 +62,7 @@ const GLYPHS = {
   save: Save,
   search: Search,
   settings: Settings,
+  trash: Trash2,
   warning: CircleAlert,
 } as const;
 

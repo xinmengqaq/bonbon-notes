@@ -155,7 +155,7 @@ func (s *Service) create(in MetaInput) (any, error) {
 		return nil, err
 	}
 	at := s.now()
-	n := note.Note{Meta: note.Meta{ID: id, Tags: cleaned, Created: at.UTC(), Updated: at.UTC()}, Body: body}
+	n := note.Note{Meta: note.Meta{ID: id, Tags: cleaned, Created: at, Updated: at}, Body: body}
 	var cover *media.File
 	if coverSrc != nil {
 		f, err := media.Prepare(media.Cover, id, coverSrc, at)
@@ -201,7 +201,7 @@ func (s *Service) duplicate(in NoteRefInput) (any, error) {
 	if tagsCopy == nil {
 		tagsCopy = []string{}
 	}
-	at := s.now().UTC()
+	at := s.now()
 	n := note.Note{
 		Meta: note.Meta{ID: newID, Tags: tagsCopy, Created: at, Updated: at},
 		Body: src.Body,

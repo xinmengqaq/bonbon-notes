@@ -12,9 +12,11 @@ import (
 	"image/png"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -377,7 +379,7 @@ func newRoot(t *testing.T) string {
 	if err := os.MkdirAll(filepath.Join(root, "covers"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root, "covers", "a.png"), []byte("cover bytes"), 0o666); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "covers", "a.png"), pngBytes(t, 2, 2, false), 0o666); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.MkdirAll(filepath.Join(root, "notes"), 0o755); err != nil {
@@ -400,7 +402,7 @@ func serve(t *testing.T, h http.Handler, target string) *httptest.ResponseRecord
 	return rec
 }
 
-func TestHandlerServesOnlyCoversAndMedia(t *testing.T) {
+func TestHandlerServesOnlySafeLibraryImagesAndRejectsNonImages(t *testing.T) {
 	root := newRoot(t)
 	h := Handler(func() string { return root })
 
@@ -408,8 +410,15 @@ func TestHandlerServesOnlyCoversAndMedia(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET /covers/a.png = %d", rec.Code)
 	}
-	if rec.Body.String() != "cover bytes" {
-		t.Errorf("body = %q", rec.Body.String())
+	wantCover, err := os.ReadFile(filepath.Join(root, "covers", "a.png"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(rec.Body.Bytes(), wantCover) {
+		t.Errorf("body = %q, want the cover bytes", rec.Body.String())
+	}
+	if rec.Header().Get("X-Content-Type-Options") != "nosniff" {
+		t.Errorf("X-Content-Type-Options = %q, want nosniff", rec.Header().Get("X-Content-Type-Options"))
 	}
 	if ct := rec.Header().Get("Content-Type"); ct != "image/png" {
 		t.Errorf("content type = %q", ct)
@@ -439,22 +448,24 @@ func TestHandlerServesNewLayoutPathsAndRejectsEscape(t *testing.T) {
 	root := newRoot(t)
 	newCover := filepath.Join(root, filepath.FromSlash(library.CoversDir), "new.png")
 	newMedia := filepath.Join(root, filepath.FromSlash(library.MediaDir), "2026", "pic.png")
-	for path, body := range map[string]string{newCover: "new cover bytes", newMedia: "new media bytes"} {
+	coverBytes := pngBytes(t, 3, 2, true)
+	mediaBytes := pngBytes(t, 2, 3, false)
+	for path, body := range map[string][]byte{newCover: coverBytes, newMedia: mediaBytes} {
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.WriteFile(path, []byte(body), 0o666); err != nil {
+		if err := os.WriteFile(path, body, 0o666); err != nil {
 			t.Fatal(err)
 		}
 	}
 	h := Handler(func() string { return root })
-	for target, body := range map[string]string{
-		"/.bonbon-notes/covers/new.png":     "new cover bytes",
-		"/.bonbon-notes/media/2026/pic.png": "new media bytes",
+	for target, body := range map[string][]byte{
+		"/.bonbon-notes/covers/new.png":     coverBytes,
+		"/.bonbon-notes/media/2026/pic.png": mediaBytes,
 	} {
 		rec := serve(t, h, target)
-		if rec.Code != http.StatusOK || rec.Body.String() != body {
-			t.Errorf("GET %s = %d %q, want 200 %q", target, rec.Code, rec.Body.String(), body)
+		if rec.Code != http.StatusOK || !bytes.Equal(rec.Body.Bytes(), body) {
+			t.Errorf("GET %s = %d %q, want 200 image bytes", target, rec.Code, rec.Body.String())
 		}
 	}
 	for _, target := range []string{
@@ -506,5 +517,371 @@ func TestHandlerRejectsOtherMethods(t *testing.T) {
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusMethodNotAllowed {
 		t.Errorf("POST = %d, want 405", rec.Code)
+	}
+}
+
+func escapedPath(rel string) string {
+	parts := strings.Split(rel, "/")
+	for i, part := range parts {
+		parts[i] = url.PathEscape(part)
+	}
+	return "/" + strings.Join(parts, "/")
+}
+
+func writeImage(t *testing.T, root, rel string, data []byte) string {
+	t.Helper()
+	full := filepath.Join(root, filepath.FromSlash(rel))
+	if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(full, data, 0o666); err != nil {
+		t.Fatal(err)
+	}
+	return full
+}
+
+// symlinkOrLog 在主机不允许创建符号链接时只跳过依赖链接的子用例，非链接安全断言仍照常执行。
+func symlinkOrLog(t *testing.T, target, link string) bool {
+	t.Helper()
+	if err := os.Symlink(target, link); err != nil {
+		t.Logf("symlink %s unavailable; skipping symlink subcase: %v", link, err)
+		return false
+	}
+	return true
+}
+
+func TestHandlerServesAnySafeLibraryImageByContent(t *testing.T) {
+	root := t.TempDir()
+	img := pngBytes(t, 3, 2, true)
+	writeImage(t, root, "笔记/assets/冯·诺依曼体系结构.png", img)
+	writeImage(t, root, "笔记/note.md", []byte("# secret"))
+	writeImage(t, root, "assets/fake.png", []byte("not an image"))
+	h := Handler(func() string { return root })
+
+	rec := serve(t, h, escapedPath("笔记/assets/冯·诺依曼体系结构.png"))
+	if rec.Code != http.StatusOK || !bytes.Equal(rec.Body.Bytes(), img) {
+		t.Fatalf("GET library image = %d %q, want 200 png bytes", rec.Code, rec.Body.String())
+	}
+	if got := rec.Header().Get("Content-Type"); got != "image/png" {
+		t.Errorf("Content-Type = %q, want image/png", got)
+	}
+	if got := rec.Header().Get("X-Content-Type-Options"); got != "nosniff" {
+		t.Errorf("X-Content-Type-Options = %q, want nosniff", got)
+	}
+	if rec.Header().Get("ETag") == "" || rec.Header().Get("Cache-Control") != "no-cache" {
+		t.Errorf("headers = %v, want ETag and Cache-Control: no-cache", rec.Header())
+	}
+
+	for _, rel := range []string{"笔记/note.md", "assets/fake.png", "笔记/assets/missing.png"} {
+		if r := serve(t, h, escapedPath(rel)); r.Code != http.StatusNotFound {
+			t.Errorf("GET %s = %d, want 404", rel, r.Code)
+		}
+	}
+
+	// Range 与条件请求仍由同一实现处理。
+	rangeReq := httptest.NewRequest(http.MethodGet, escapedPath("笔记/assets/冯·诺依曼体系结构.png"), nil)
+	rangeReq.Header.Set("Range", "bytes=0-3")
+	rangeRec := httptest.NewRecorder()
+	h.ServeHTTP(rangeRec, rangeReq)
+	if rangeRec.Code != http.StatusPartialContent || !bytes.Equal(rangeRec.Body.Bytes(), img[:4]) {
+		t.Errorf("range GET = %d %q, want 206 first four bytes", rangeRec.Code, rangeRec.Body.String())
+	}
+}
+
+func TestHandlerRejectsStateDirectoriesAndEscapes(t *testing.T) {
+	root := t.TempDir()
+	img := pngBytes(t, 2, 2, false)
+	writeImage(t, root, "ok.png", img)
+	denied := []string{
+		".bonbon-notes/journal/ledger.png",
+		".bonbon-notes/staged/stage.png",
+		".journal/old.png",
+		".staged/old.png",
+		".git/objects/pack.png",
+		"notes/.git/x.png",
+	}
+	for _, rel := range denied {
+		writeImage(t, root, rel, img)
+	}
+	h := Handler(func() string { return root })
+	for _, rel := range denied {
+		if r := serve(t, h, escapedPath(rel)); r.Code != http.StatusNotFound {
+			t.Errorf("GET %s = %d, want 404", rel, r.Code)
+		}
+	}
+	if r := serve(t, h, "/.bonbon-notes/staged"); r.Code != http.StatusNotFound {
+		t.Errorf("GET staged dir = %d, want 404", r.Code)
+	}
+	if state, ok := Inspect(root, ".bonbon-notes/journal/ledger.png"); ok || state.Exists {
+		t.Errorf("Inspect(journal) = %+v, %v; want rejected", state, ok)
+	}
+	if state, ok := Inspect(root, "ok.png"); !ok || !state.Exists {
+		t.Errorf("Inspect(ok.png) = %+v, %v; want existing", state, ok)
+	}
+	for _, target := range []string{
+		"/.git./objects/pack.png",
+		"/.bonbon-notes/staged./stage.png",
+		"/.bonbon-notes/journal./ledger.png",
+		"/.git%20/objects/pack.png",
+	} {
+		if r := serve(t, h, target); r.Code != http.StatusNotFound {
+			t.Errorf("GET trailing-dot/space alias %s = %d, want 404", target, r.Code)
+		}
+	}
+
+	for _, target := range []string{
+		"/../ok.png",
+		"/%2e%2e/ok.png",
+		"/notes/%2e%2e/ok.png",
+		"/%2fok.png",
+		"//ok.png",
+		"/notes//ok.png",
+		"/notes/./ok.png",
+		"/notes/..",
+		"/",
+	} {
+		if r := serve(t, h, target); r.Code != http.StatusNotFound {
+			t.Errorf("GET %s = %d, want 404", target, r.Code)
+		}
+	}
+
+	// 符号链接指向库外：安全校验解析真实路径后拒绝；库内的链接仍按内容放行。
+	outside := t.TempDir()
+	secret := writeImage(t, outside, "secret.png", img)
+	if symlinkOrLog(t, outside, filepath.Join(root, "outside-link")) {
+		if r := serve(t, h, "/outside-link/secret.png"); r.Code != http.StatusNotFound {
+			t.Errorf("GET escaping directory symlink = %d, want 404", r.Code)
+		}
+	}
+	if symlinkOrLog(t, secret, filepath.Join(root, "escape.png")) {
+		if r := serve(t, h, "/escape.png"); r.Code != http.StatusNotFound {
+			t.Errorf("GET escaping file symlink = %d, want 404", r.Code)
+		}
+	}
+	inside := writeImage(t, root, "inside.png", img)
+	if symlinkOrLog(t, inside, filepath.Join(root, "link-inside.png")) {
+		if r := serve(t, h, "/link-inside.png"); r.Code != http.StatusOK {
+			t.Errorf("GET inside symlink = %d, want 200", r.Code)
+		}
+	}
+
+	// 库内符号链接别名指向被拒目录时，解析后的真实相对路径仍需被拒绝。
+	if symlinkOrLog(t, filepath.Join(root, ".git"), filepath.Join(root, "alias-git")) {
+		if r := serve(t, h, "/alias-git/objects/pack.png"); r.Code != http.StatusNotFound {
+			t.Errorf("GET git alias = %d, want 404", r.Code)
+		}
+	}
+	if symlinkOrLog(t, filepath.Join(root, ".bonbon-notes", "staged"), filepath.Join(root, "alias-staged")) {
+		for _, target := range []string{"/alias-staged/stage.png", "/alias-staged/missing.png"} {
+			if r := serve(t, h, target); r.Code != http.StatusNotFound {
+				t.Errorf("GET staged alias %s = %d, want 404", target, r.Code)
+			}
+		}
+	}
+	if symlinkOrLog(
+		t,
+		filepath.Join(root, ".bonbon-notes", "staged", "stage.png"),
+		filepath.Join(root, "alias-cover.png"),
+	) {
+		if r := serve(t, h, "/alias-cover.png"); r.Code != http.StatusNotFound {
+			t.Errorf("GET staged file alias = %d, want 404", r.Code)
+		}
+	}
+}
+
+func TestHandlerWithObservesRequestPathsAndCanonicalSafety(t *testing.T) {
+	root := t.TempDir()
+	img := pngBytes(t, 2, 2, false)
+	writeImage(t, root, ".git/secret.png", img)
+	writeImage(t, root, ".bonbon-notes/staged/stage.png", img)
+	writeImage(t, root, filepath.Join(library.MediaDir, "2026", "a.png"), img)
+	writeImage(t, root, "assets/ok.png", img)
+	type obs struct {
+		rel    string
+		exists bool
+	}
+	var seen []obs
+	h := HandlerWith(
+		func() (string, uint64) { return root, 1 },
+		func(_ string, _ uint64, rel string, exists bool, _, _ int64) {
+			seen = append(seen, obs{rel, exists})
+		},
+	)
+
+	// 不依赖符号链接的核心安全断言始终执行；请求路径保持调用方传入的相对路径。
+	for _, target := range []string{
+		"/.git./secret.png",
+		"/.bonbon-notes/staged./stage.png",
+		"/media/2026/missing.png",
+		"/.bonbon-notes/media/2026/missing.png",
+	} {
+		if r := serve(t, h, target); r.Code != http.StatusNotFound {
+			t.Errorf("GET rejected/internal %s = %d, want 404", target, r.Code)
+		}
+	}
+	if len(seen) != 0 {
+		t.Fatalf("observed rejected/internal paths: %+v", seen)
+	}
+	if r := serve(t, h, "/assets/ok.png"); r.Code != http.StatusOK {
+		t.Fatalf("GET external = %d, want 200", r.Code)
+	}
+	if r := serve(t, h, "/assets/missing.png"); r.Code != http.StatusNotFound {
+		t.Fatalf("GET missing external = %d, want 404", r.Code)
+	}
+	want := []obs{{"assets/ok.png", true}, {"assets/missing.png", false}}
+	if len(seen) != len(want) || seen[0] != want[0] || seen[1] != want[1] {
+		t.Fatalf("observed = %+v, want %+v", seen, want)
+	}
+
+	// 别名请求的观察路径保留别名原路径；规范路径仍复核拒绝目录、内部媒体与库根。
+	if !symlinkOrLog(t, filepath.Join(root, ".git"), filepath.Join(root, "alias-git")) ||
+		!symlinkOrLog(t, filepath.Join(root, ".bonbon-notes", "staged"), filepath.Join(root, "alias-staged")) ||
+		!symlinkOrLog(t, filepath.Join(root, filepath.FromSlash(library.MediaDir)), filepath.Join(root, "alias-media")) ||
+		!symlinkOrLog(t, filepath.Join(root, "assets"), filepath.Join(root, "alias-assets")) {
+		return
+	}
+	for _, target := range []string{
+		"/alias-git/secret.png",
+		"/alias-staged/stage.png",
+		"/alias-staged/missing.png",
+		"/alias-media/2026/missing.png",
+	} {
+		if r := serve(t, h, target); r.Code != http.StatusNotFound {
+			t.Errorf("GET rejected alias %s = %d, want 404", target, r.Code)
+		}
+	}
+	if len(seen) != 2 {
+		t.Fatalf("observed rejected/internal alias paths: %+v", seen)
+	}
+	if r := serve(t, h, "/alias-media/2026/a.png"); r.Code != http.StatusOK {
+		t.Fatalf("GET internal alias = %d, want 200", r.Code)
+	}
+	if len(seen) != 2 {
+		t.Fatalf("observed internal alias path: %+v", seen)
+	}
+	if r := serve(t, h, "/alias-assets/ok.png"); r.Code != http.StatusOK {
+		t.Fatalf("GET alias external = %d, want 200", r.Code)
+	}
+	if r := serve(t, h, "/alias-assets/missing.png"); r.Code != http.StatusNotFound {
+		t.Fatalf("GET missing through alias = %d, want 404", r.Code)
+	}
+	if r := serve(t, h, "/alias-assets/later.png"); r.Code != http.StatusNotFound {
+		t.Fatalf("GET later missing through alias = %d, want 404", r.Code)
+	}
+	want = append(want,
+		obs{"alias-assets/ok.png", true},
+		obs{"alias-assets/missing.png", false},
+		obs{"alias-assets/later.png", false},
+	)
+	if len(seen) != len(want) || seen[2] != want[2] || seen[3] != want[3] || seen[4] != want[4] {
+		t.Fatalf("observed aliases = %+v, want %+v", seen, want)
+	}
+	writeImage(t, root, "assets/later.png", img)
+	state, ok := Inspect(root, "alias-assets/later.png")
+	if !ok || !state.Exists {
+		t.Errorf("Inspect later alias = %+v, %v; want existing", state, ok)
+	}
+}
+
+func TestHandlerObservesWindowsCaseRequestPath(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("case-insensitive request path behavior is Windows-only")
+	}
+	root := t.TempDir()
+	img := pngBytes(t, 2, 2, false)
+	writeImage(t, root, "assets/图.png", img)
+	type obs struct {
+		rel    string
+		exists bool
+	}
+	var seen []obs
+	h := HandlerWith(
+		func() (string, uint64) { return root, 1 },
+		func(_ string, _ uint64, rel string, exists bool, _, _ int64) {
+			seen = append(seen, obs{rel, exists})
+		},
+	)
+	if r := serve(t, h, escapedPath("ASSETS/图.png")); r.Code != http.StatusOK {
+		t.Fatalf("GET mixed-case path = %d, want 200", r.Code)
+	}
+	if len(seen) != 1 || seen[0] != (obs{"ASSETS/图.png", true}) {
+		t.Fatalf("observed mixed-case path = %+v, want request spelling", seen)
+	}
+	if r := serve(t, h, escapedPath("ASSETS/missing.png")); r.Code != http.StatusNotFound {
+		t.Fatalf("GET mixed-case missing = %d, want 404", r.Code)
+	}
+	if len(seen) != 2 || seen[1] != (obs{"ASSETS/missing.png", false}) {
+		t.Fatalf("observed mixed-case missing = %+v, want request spelling", seen)
+	}
+	writeImage(t, root, "assets/missing.png", img)
+	state, ok := Inspect(root, "ASSETS/missing.png")
+	if !ok || !state.Exists {
+		t.Errorf("Inspect mixed-case appeared = %+v, %v; want existing", state, ok)
+	}
+}
+
+func TestHandlerWithObservesExternalPathsAndRejectsStaleRoot(t *testing.T) {
+	rootA, rootB := t.TempDir(), t.TempDir()
+	imgA := pngBytes(t, 2, 2, false)
+	imgB := pngBytes(t, 3, 3, true)
+	if err := os.WriteFile(filepath.Join(rootA, "a.png"), imgA, 0o666); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(rootB, "a.png"), imgB, 0o666); err != nil {
+		t.Fatal(err)
+	}
+	var root, gen = rootA, uint64(1)
+	type obs struct {
+		root   string
+		gen    uint64
+		rel    string
+		exists bool
+	}
+	var seen []obs
+	h := HandlerWith(
+		func() (string, uint64) { return root, gen },
+		func(r string, g uint64, rel string, exists bool, mtime, size int64) {
+			seen = append(seen, obs{r, g, rel, exists})
+		},
+	)
+	if rec := serve(t, h, "/a.png"); rec.Code != http.StatusOK || !bytes.Equal(rec.Body.Bytes(), imgA) {
+		t.Fatalf("GET A /a.png = %d", rec.Code)
+	}
+	if len(seen) != 1 || seen[0] != (obs{rootA, 1, "a.png", true}) {
+		t.Fatalf("observed = %+v, want root A gen 1 exists", seen)
+	}
+	if rec := serve(t, h, "/missing.png"); rec.Code != http.StatusNotFound {
+		t.Fatalf("GET missing = %d, want 404", rec.Code)
+	}
+	if len(seen) != 2 || seen[1] != (obs{rootA, 1, "missing.png", false}) {
+		t.Fatalf("observed missing = %+v", seen[1])
+	}
+	// 内部媒体目录不登记为外部候选。
+	if rec := serve(t, h, "/media/2026/a.png"); rec.Code != http.StatusNotFound {
+		t.Fatalf("GET internal missing = %d", rec.Code)
+	}
+	if len(seen) != 2 {
+		t.Fatalf("observed internal path: %+v", seen)
+	}
+
+	root, gen = rootB, 2
+	if rec := serve(t, h, "/a.png"); rec.Code != http.StatusOK || !bytes.Equal(rec.Body.Bytes(), imgB) {
+		t.Fatalf("GET B /a.png = %d", rec.Code)
+	}
+	if len(seen) != 3 || seen[2] != (obs{rootB, 2, "a.png", true}) {
+		t.Fatalf("observed after switch = %+v", seen)
+	}
+
+	// 回调返回的根在请求中途变了：旧根不能被读取/返回。
+	calls := 0
+	stale := HandlerWith(func() (string, uint64) {
+		calls++
+		if calls == 1 {
+			return rootA, 1
+		}
+		return rootB, 2
+	}, nil)
+	if rec := serve(t, stale, "/a.png"); rec.Code != http.StatusNotFound {
+		t.Errorf("GET with root changing mid-request = %d, want 404", rec.Code)
 	}
 }

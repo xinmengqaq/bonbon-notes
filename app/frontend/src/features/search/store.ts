@@ -99,7 +99,7 @@ function timeOf(iso: string): number {
 /**
  * 按搜索相关性排序；空查询（或只有空白）原样返回传入顺序，
  * 所以目录无搜索词时的「最近更新」顺序与手动刷新排序行为不受影响。
- * 不修改传入数组，不持有副本、不调后端。
+ * orderRows 不修改传入数组，不持有副本、不调后端。
  */
 export function orderRows<T extends SearchRow>(rows: readonly T[], query: string): T[] {
   const needle = query.trim().toLowerCase();

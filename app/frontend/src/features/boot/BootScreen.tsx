@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef } from "react";
+import type { ReactNode } from "react";
 import { BrandMark, Button, InlineNotice, animateBootCard } from "../../ui-kit/index.ts";
 import { messageOf } from "../../shared/errors.ts";
 import { PendingRecoveryPanel } from "./PendingRecoveryPanel.tsx";
@@ -12,10 +13,12 @@ export interface BootScreenProps {
   onRetry: () => void;
   /** 重试某一个待恢复库根；只由 picking 画面的待恢复面板触发。 */
   onRetryPending: (path: string) => void;
+  /** 窗口按钮槽位；由根层注入，启动页不认识外壳实现。 */
+  windowControls?: ReactNode;
 }
 
 /** 首启、启动中、启动失败三个整屏状态；只负责画，选夹与重试交给调用方。 */
-export function BootScreen({ screen, onPick, onRetry, onRetryPending }: BootScreenProps) {
+export function BootScreen({ screen, onPick, onRetry, onRetryPending, windowControls }: BootScreenProps) {
   const card = useRef<HTMLDivElement | null>(null);
   useLayoutEffect(() => {
     if (screen.status !== "loading" && card.current !== null) {
@@ -23,11 +26,19 @@ export function BootScreen({ screen, onPick, onRetry, onRetryPending }: BootScre
     }
   }, [screen.status]);
 
+  const chrome = (
+    <>
+      <div className="boot__drag" aria-hidden="true" />
+      {windowControls}
+    </>
+  );
+
   switch (screen.status) {
     case "loading":
       return (
         <main className="app">
           <div className="wash" aria-hidden="true" />
+          {chrome}
           <div className="boot">
             <div
               className="boot__card boot__card--loading"
@@ -48,6 +59,7 @@ export function BootScreen({ screen, onPick, onRetry, onRetryPending }: BootScre
       return (
         <main className="app">
           <div className="wash" aria-hidden="true" />
+          {chrome}
           <div className="boot">
             <div className="boot__card" ref={card}>
               <BrandMark size={36} className="boot__brand" />
@@ -72,6 +84,7 @@ export function BootScreen({ screen, onPick, onRetry, onRetryPending }: BootScre
       return (
         <main className="app">
           <div className="wash" aria-hidden="true" />
+          {chrome}
           <div className="boot">
             <div className="boot__card" ref={card}>
               <BrandMark size={36} className="boot__brand" />

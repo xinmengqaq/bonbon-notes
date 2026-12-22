@@ -1,5 +1,5 @@
 import { noteOf } from "../shared/note.ts";
-import type { Note, NoteRef } from "../shared/types.ts";
+import type { MediaEvent, Note, NoteRef } from "../shared/types.ts";
 import type { NoteCache } from "./cache.ts";
 
 /** 后端 watch 事件里的一条变化。 */
@@ -36,6 +36,8 @@ export interface EventDeps {
    * 只把最新磁盘侧笔记（消失时为 null）交给根层留存为冲突线索。
    */
   onDraftConflict?(ref: NoteRef, disk: Note | null): void;
+  /** 每条属于当前库代际的 watch 事件到达后调用（无论副本是否变化）；根层据此重取目录列表。 */
+  onEvent?(): void;
 }
 
 export interface Events {
@@ -47,6 +49,37 @@ export interface Events {
     hasDraft: (ref: NoteRef) => boolean,
     onDraftConflict?: (ref: NoteRef, disk: Note | null) => void,
   ): AppliedChange | null;
+}
+
+/** 外部图片失效通知的订阅器；只接受当前会话代际与合法库内相对路径。 */
+export interface MediaEvents {
+  start(listener: (event: MediaEvent) => void): () => void;
+}
+
+/** 内部媒体前缀不会走外部失效通知；前端再拒一次，避免异常载荷让内部路径被当外部候选刷新。 */
+const INTERNAL_MEDIA_PREFIXES = ["media", "covers", ".bonbon-notes/media", ".bonbon-notes/covers"];
+
+/** 检查外部媒体事件的路径是库内相对路径（不猜路径、不接受越界、协议地址或内部媒体前缀）。 */
+function isLibraryPath(path: string): boolean {
+  if (path === "" || path.includes("\\") || path.startsWith("/")) {
+    return false;
+  }
+  for (let index = 0; index < path.length; index += 1) {
+    const code = path.charCodeAt(index);
+    if (code < 0x20 || code === 0x7f) {
+      return false;
+    }
+  }
+  if (/^[a-z][a-z0-9+.-]*:/i.test(path)) {
+    return false;
+  }
+  if (!path.split("/").every((segment) => segment !== "" && segment !== "." && segment !== "..")) {
+    return false;
+  }
+  const lower = path.toLowerCase();
+  return !INTERNAL_MEDIA_PREFIXES.some(
+    (prefix) => lower === prefix || lower.startsWith(`${prefix}/`),
+  );
 }
 
 function isGen(value: unknown): value is number {
@@ -210,10 +243,45 @@ export function createEvents<T = unknown>(
 
     start(deps) {
       return source.on((payload) => {
+        if (deps.onEvent !== undefined) {
+          const raw = payload !== null && typeof payload === "object"
+            ? (payload as { gen?: unknown }).gen
+            : undefined;
+          if (isGen(raw) && raw === currentGen()) {
+            deps.onEvent();
+          }
+        }
         const change = apply(payload, deps.hasDraft, deps.onDraftConflict);
         if (change !== null) {
           deps.onApplied(change);
         }
+      });
+    },
+  };
+}
+
+/**
+ * 外部图片失效事件的订阅：只交给页面当前代际的合法库内相对路径；
+ * 换库、解绑或旧会话的迟到事件直接丢弃，不改副本、草稿或撤销历史。
+ */
+export function createMediaEvents<T = unknown>(
+  source: EventSource<T>,
+  currentGen: () => number,
+): MediaEvents {
+  return {
+    start(listener) {
+      return source.on((payload) => {
+        if (payload === null || typeof payload !== "object") {
+          return;
+        }
+        const raw = payload as { path?: unknown; gen?: unknown };
+        if (!isGen(raw.gen) || raw.gen !== currentGen()) {
+          return;
+        }
+        if (typeof raw.path !== "string" || !isLibraryPath(raw.path)) {
+          return;
+        }
+        listener({ path: raw.path, gen: raw.gen });
       });
     },
   };

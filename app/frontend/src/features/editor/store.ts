@@ -1,4 +1,4 @@
-import type { EditorMode } from "md-blockkit";
+import type { EditorDocumentBlock, EditorMode } from "md-blockkit";
 import type { NoteCache } from "../../api/cache.ts";
 import { noteKey } from "../../shared/target.ts";
 import type { NoteRef } from "../../shared/types.ts";
@@ -18,6 +18,9 @@ export interface EditorStore {
   rename(previous: NoteRef, next: NoteRef): void;
   /** 任一页签的未保存正文是否还引用这个地址；切换页签时预览地址不能提前回收。 */
   usesImage(url: string): boolean;
+  /** 当前编辑器实例已提交文档的字数样本；由 EditorPane 用编辑器公开快照更新。 */
+  wordCount(): WordCountSample | null;
+  setWordCount(sample: WordCountSample): void;
   subscribe(listener: () => void): () => void;
 }
 
@@ -35,6 +38,7 @@ export function createEditorStore(
   const drafts = new Map<string, string>();
   const listeners = new Set<() => void>();
   let mode: EditorMode = "edit";
+  let wordCountSample: WordCountSample | null = null;
 
   const notify = (): void => {
     for (const listener of listeners) {
@@ -103,6 +107,22 @@ export function createEditorStore(
       return false;
     },
 
+    wordCount() {
+      return wordCountSample;
+    },
+
+    setWordCount(sample) {
+      if (
+        wordCountSample !== null &&
+        wordCountSample.noteId === sample.noteId &&
+        wordCountSample.count === sample.count
+      ) {
+        return;
+      }
+      wordCountSample = sample;
+      notify();
+    },
+
     subscribe(listener) {
       listeners.add(listener);
       return () => {
@@ -112,20 +132,20 @@ export function createEditorStore(
   };
 }
 
-/** 页签上的字数：去掉 Markdown 记号和空白后的字符数。 */
-export function countChars(body: string): number {
-  const text = body
-    .replace(/```[\s\S]*?```/g, " ")
-    .replace(/~~~[\s\S]*?~~~/g, " ")
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, " ")
-    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
-    .replace(/^\s{0,3}#{1,6}\s+/gm, "")
-    .replace(/^\s{0,3}>\s?/gm, "")
-    .replace(/^\s{0,3}(?:[-*+]|\d+[.)])\s+/gm, "")
-    .replace(/<[^>]+>/g, " ")
-    .replace(/[*_~`|]/g, "")
-    .replace(/\s+/g, "");
-  return Array.from(text).length;
+/**
+ * 文档纯文本块树的字数：代码块、图片、分割线不计，其余块取 text；
+ * details 的 text 已合并摘要与子块，不再遍历 children 重复计数。
+ * 去掉所有空白后按 Unicode 码点计数，和界面显示的「字」一致。
+ */
+export function countBlocks(blocks: readonly EditorDocumentBlock[]): number {
+  let total = 0;
+  for (const block of blocks) {
+    if (block.type === "code" || block.type === "image" || block.type === "divider") {
+      continue;
+    }
+    total += Array.from(block.text.replace(/\s+/g, "")).length;
+  }
+  return total;
 }
 
 export interface WordCountSample {

@@ -10,6 +10,11 @@
   gap: 6px;
 }
 
+.form__group .ui-select {
+  display: flex;
+  width: 100%;
+}
+
 .form__actions {
   display: flex;
   justify-content: flex-end;

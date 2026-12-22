@@ -19,7 +19,7 @@ export interface InlineNoticeProps {
 
 /**
  * 常驻的行内 / 页面状态文字：字段错误、设置内状态、启动失败统一走这里。
- * 需要用户决定的事不归它，用 ConfirmDialog；会自己消失的一次性结果用 Toast。
+ * 需要用户决定的事不归 InlineNotice，用 ConfirmDialog；会自己消失的一次性结果用 Toast。
  */
 export function InlineNotice({
   children,

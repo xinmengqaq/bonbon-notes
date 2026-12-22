@@ -3,16 +3,18 @@
   flex-direction: column;
   height: 100%;
   min-height: 0;
-  padding: 14px 11px 8px;
+  padding: 0 11px 8px;
 }
 
+/* 顶部 padding 放进标题行，标题行从窗口上沿开始，整条作为窗口拖动区。 */
 .library__head {
   display: flex;
   flex: 0 0 auto;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 0 4px 11px;
+  padding: 14px 4px 11px;
+  --app-region: drag;
 }
 
 .library__title {
@@ -33,9 +35,11 @@
   flex: 0 0 auto;
   align-items: center;
   gap: 6px;
+  --app-region: no-drag;
 }
 
-.library__sort {
+.library__sort,
+.library__fold {
   width: 29px;
   height: 29px;
   border-radius: 9px;
@@ -44,12 +48,14 @@
   color: var(--text-muted);
 }
 
-.library__sort:not(:disabled):hover {
+.library__sort:not(:disabled):hover,
+.library__fold:not(:disabled):hover {
   background: var(--surface-sunken);
   color: var(--text);
 }
 
-.library__sort:not(:disabled):active {
+.library__sort:not(:disabled):active,
+.library__fold:not(:disabled):active {
   background: color-mix(in srgb, var(--surface-sunken) 70%, var(--border-strong));
   color: var(--brand-solid);
 }
@@ -79,6 +85,11 @@
   color: var(--surface);
 }
 
+.library__new[data-state="open"] {
+  background: var(--brand);
+  color: var(--surface);
+}
+
 .library__en {
   color: var(--text-faint);
   font-family: var(--font-sans);
@@ -89,11 +100,42 @@
   text-transform: uppercase;
 }
 
+/* 新建文件夹弹窗：位置下拉撑满，字段与操作行沿用表单节奏。 */
+.folder-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.folder-dialog__group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.folder-dialog__group .ui-select {
+  display: flex;
+  width: 100%;
+}
+
+.folder-dialog__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-sm);
+  margin-top: 2px;
+}
+
 .library__body {
+  display: flex;
   flex: 1;
+  flex-direction: column;
   min-height: 0;
   padding: 0 1px 6px;
   overflow-y: auto;
+}
+
+.library__body > * {
+  flex: 0 0 auto;
 }
 
 .library__body:focus-visible {
@@ -102,23 +144,218 @@
   border-radius: var(--radius-sm);
 }
 
+/* 批量操作进行中：列表只读、不响应指针，避免在确认快照之外改选择或重复触发。 */
+.library__body[data-busy="true"] .library__rows {
+  opacity: 0.72;
+  pointer-events: none;
+  transition: var(--motion-transition-fade);
+}
+
 .library__rows {
   display: flex;
   flex-direction: column;
   gap: 1px;
 }
 
-/* 一行目录项：点开这一篇；代码里数据行挂在最外层，staggerRows 靠它 */
+/* 列表末尾的根目录投放区：填满下方空白，拖拽悬停时高亮，不写说明文字。 */
+.library__root-drop {
+  flex: 1 0 44px;
+  min-height: 44px;
+  margin-top: 2px;
+  border-radius: var(--radius-sm);
+  transition: var(--motion-transition-surface);
+}
+
+.library__root-drop[data-drop] {
+  background: var(--brand-soft);
+  box-shadow: inset 0 0 0 1px var(--brand);
+}
+
+/* 目录树层级缩进：最多 3 档、每档 14px；根目录与筛选结果不缩进。 */
+.library__rows [data-indent="1"] {
+  margin-left: 14px;
+}
+
+.library__rows [data-indent="2"] {
+  margin-left: 28px;
+}
+
+.library__rows [data-indent="3"] {
+  margin-left: 42px;
+}
+
+/* 文件夹行：紧凑单行；单击行只选中，单击左侧箭头才展开折叠；数据行挂在最外层。 */
+.folder-row {
+  position: relative;
+}
+
+.folder-row__toggle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 1;
+  display: grid;
+  width: 24px;
+  padding: 0;
+  place-items: center;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-faint);
+  cursor: pointer;
+  transition: var(--motion-transition-control);
+}
+
+.folder-row__toggle:hover {
+  color: var(--text);
+}
+
+.folder-row__toggle:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: -2px;
+}
+
+.folder-row__button {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+  min-height: 28px;
+  padding: 3px 10px 3px 28px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: var(--motion-transition-control);
+}
+
+.folder-row:hover .folder-row__button {
+  background: color-mix(in srgb, var(--surface) 78%, transparent);
+}
+
+.folder-row__button[data-selected="true"] {
+  background: var(--brand-soft);
+}
+
+.folder-row:hover .folder-row__button[data-selected="true"] {
+  background: color-mix(in srgb, var(--brand-soft) 82%, var(--border-strong));
+}
+
+/* 拖拽悬停文件夹：背景高亮并加一圈内描边；剪切待移动行降低透明度。 */
+.folder-row .folder-row__button[data-drop],
+.folder-row:hover .folder-row__button[data-drop] {
+  background: var(--brand-soft);
+  box-shadow: inset 0 0 0 1px var(--brand);
+}
+
+.folder-row__button[data-cut="true"] {
+  opacity: 0.5;
+}
+
+.folder-row__button:focus-visible,
+.folder-row__button[data-focus-ring="true"]:focus {
+  outline: 2px solid var(--brand);
+  outline-offset: 1px;
+}
+
+.folder-row__chevron {
+  display: grid;
+  width: 20px;
+  height: 20px;
+  place-items: center;
+  color: inherit;
+  line-height: 0;
+}
+
+.folder-row__chevron svg {
+  transition: transform var(--motion-duration-fast) var(--motion-ease-standard);
+}
+
+.folder-row__toggle[aria-expanded="true"] .folder-row__chevron svg {
+  transform: rotate(90deg);
+}
+
+.folder-row__icon {
+  display: grid;
+  flex: 0 0 auto;
+  place-items: center;
+  color: var(--text-faint);
+  line-height: 0;
+}
+
+.folder-row__name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.5;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 文件夹行内重命名：输入框占据名称位置，错误显示在字段下方且不关闭编辑。 */
+.folder-row__edit {
+  display: flex;
+  gap: 5px;
+  align-items: flex-start;
+  width: 100%;
+  min-width: 0;
+  min-height: 28px;
+  padding: 3px 10px 3px 28px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+}
+
+.folder-row__edit[data-selected="true"] {
+  background: var(--brand-soft);
+}
+
+.folder-row__edit .folder-row__icon {
+  height: 28px;
+}
+
+.folder-row__edit-body {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.folder-row__rename-input.field__input {
+  height: 28px;
+  padding: 0 8px;
+  border-radius: var(--radius-xs);
+  font-size: 12px;
+}
+
+.folder-row__rename-error {
+  color: var(--danger);
+  font-size: 11px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+/* 笔记行：普通行不加底色；靠固定图标列、缩进、衬线标题与文件夹行区分 */
 .note-row {
   position: relative;
 }
 
 .note {
-  display: grid;
-  grid-template-columns: 32px minmax(0, 1fr);
-  gap: 9px;
+  display: flex;
+  align-items: center;
   width: 100%;
-  padding: 8px 34px 8px 8px;
+  min-width: 0;
+  min-height: 28px;
+  padding: 3px 30px 3px 26px;
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -129,12 +366,21 @@
   transition: var(--motion-transition-control);
 }
 
-/* 选中行保持选中底色，不被悬停盖掉。 */
+/* 普通行悬停用中性表面色；选中底色只属于选中态，不被悬停盖掉。 */
 .note:not(.note--on):hover {
   background: color-mix(in srgb, var(--surface) 78%, transparent);
 }
 
-.note:focus-visible {
+.note[data-selected="true"] {
+  background: var(--brand-soft);
+}
+
+.note[data-selected="true"]:hover {
+  background: color-mix(in srgb, var(--brand-soft) 82%, var(--border-strong));
+}
+
+.note:focus-visible,
+.note[data-focus-ring="true"]:focus {
   outline: 2px solid var(--brand);
   outline-offset: 1px;
 }
@@ -144,19 +390,26 @@
   background: var(--surface);
 }
 
-.note__title {
-  transition: color var(--motion-duration-fast) var(--motion-ease-standard);
+/* 当前打开的笔记同时被选中：保留原标识（品牌色标题与描边），底色用选中色。 */
+.note--on[data-selected="true"] {
+  border-color: var(--brand);
+  background: var(--brand-soft);
 }
 
-.note--on .note__title {
-  color: var(--brand-solid);
+.note--on[data-selected="true"]:hover {
+  background: color-mix(in srgb, var(--brand-soft) 82%, var(--border-strong));
+}
+
+/* 剪切待移动的顶层笔记行：降低透明度表示等待移动。 */
+.note[data-cut="true"] {
+  opacity: 0.5;
 }
 
 /* 行尾的更多：悬停、键盘进入这一行或菜单展开时才出现 */
 .note-row__more {
   position: absolute;
-  top: 7px;
-  right: 7px;
+  top: 2px;
+  right: 2px;
   width: 24px;
   height: 24px;
   opacity: 0;
@@ -171,47 +424,80 @@
   pointer-events: auto;
 }
 
-.note__cover {
+/* 固定图标列：小封面，没有封面或加载失败时退回更醒目的 note 图标。 */
+.note__thumb {
+  display: grid;
   flex: 0 0 auto;
-  width: 32px;
-  height: 32px;
+  width: 20px;
+  height: 20px;
+  margin-right: 6px;
+  place-items: center;
+  color: var(--text-muted);
+  line-height: 0;
+}
+
+.note__thumb[data-cover="true"] {
   overflow: hidden;
-  border-radius: var(--radius-xs);
+  border-radius: var(--radius-2xs);
   background: var(--surface-sunken);
   box-shadow: inset 0 0 0 1px var(--border);
 }
 
-.note__cover-img {
+.note__thumb-img {
   display: block;
   width: 100%;
   height: 100%;
   object-fit: cover;
 }
 
-.note__cover-img[data-broken="true"] {
-  display: none;
-}
-
-.note__main {
-  display: block;
-  min-width: 0;
-}
-
-.note__top {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
-}
-
 .note__title {
+  flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
   color: var(--text);
   font-family: var(--font-serif);
-  font-size: 12.5px;
-  font-weight: 600;
+  font-size: 13.5px;
+  font-weight: 700;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: color var(--motion-duration-fast) var(--motion-ease-standard);
+}
+
+.note--on .note__title {
+  color: var(--brand-solid);
+}
+
+/* 行尾信息：筛选目录提示与日期靠右对齐；空间不够时先截断目录提示，日期始终保留。 */
+.note__meta {
+  display: flex;
+  flex: 1 2 auto;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 7px;
+  min-width: 0;
+  margin-left: 8px;
+}
+
+.note__folder {
+  display: inline-flex;
+  flex: 0 2 auto;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 120px;
+  color: var(--text-faint);
+  font-size: 9.5px;
   line-height: 1.5;
+}
+
+.note__folder > svg {
+  flex: 0 0 auto;
+}
+
+.note__folder-path {
+  min-width: 0;
+  overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -219,26 +505,9 @@
 .note__day {
   flex: 0 0 auto;
   color: var(--text-faint);
-  font-size: 9px;
+  font-size: 9.5px;
   font-variant-numeric: tabular-nums;
-  line-height: 1.6;
-}
-
-.note__excerpt {
-  display: block;
-  margin-top: 1px;
-  overflow: hidden;
-  color: var(--text-muted);
-  font-size: 10.5px;
-  line-height: 1.6;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.note__tags {
-  display: flex;
-  gap: 4px;
-  margin-top: 4px;
+  line-height: 1.5;
 }
 
 .library__skeleton {
@@ -248,29 +517,24 @@
 }
 
 .skeleton {
-  display: grid;
-  grid-template-columns: 32px minmax(0, 1fr);
-  gap: 9px;
-  padding: 8px;
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  min-height: 28px;
+  padding: 3px 10px;
 }
 
 .skeleton__cover {
-  width: 32px;
-  height: 32px;
-  border-radius: var(--radius-xs);
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  border-radius: var(--radius-2xs);
   background: var(--surface-sunken);
   animation: var(--motion-pulse-soft);
 }
 
-.skeleton__lines {
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-  padding-top: 5px;
-}
-
 .skeleton__line {
-  width: 82%;
+  flex: 0 0 auto;
   height: 8px;
   border-radius: var(--radius-full);
   background: var(--surface-sunken);
@@ -278,6 +542,11 @@
 }
 
 .skeleton__line--title {
-  width: 52%;
+  width: 42%;
   height: 9px;
+  margin-right: auto;
+}
+
+.skeleton__line--meta {
+  width: 18%;
 }

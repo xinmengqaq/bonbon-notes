@@ -1,6 +1,6 @@
 /*
  * 动作表：按字符串 id 登记与分发，供当前页面动作与未来 E2 原生菜单复用。
- * 这里只登记和调用，不承载业务规则；确认、弹窗与失败提示由调用方/UI 决定。
+ * actions.ts 只登记和调用，不承载业务规则；确认、弹窗与失败提示由调用方/UI 决定。
  */
 
 export interface ActionDefinition<Context = unknown> {

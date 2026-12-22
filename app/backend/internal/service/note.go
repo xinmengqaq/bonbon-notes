@@ -251,7 +251,7 @@ func (s *Service) saveBody(in SaveInput) (any, error) {
 
 	n := loaded.note
 	n.Body = in.Body
-	n.Updated = s.now().UTC()
+	n.Updated = s.now()
 	out, err := note.Render(n)
 	if err != nil {
 		return nil, err
@@ -446,7 +446,7 @@ func (s *Service) updateMeta(in MetaInput) (any, error) {
 				n.Cover = coverPut.Rel
 			}
 		}
-		n.Updated = s.now().UTC()
+		n.Updated = s.now()
 		out, err := note.Render(n)
 		if err != nil {
 			return nil, err
@@ -520,7 +520,7 @@ func (s *Service) updateMeta(in MetaInput) (any, error) {
 func (s *Service) saveTagsOnly(root, rel, id string, loaded loadedNote, newTags []string) (any, error) {
 	n := loaded.note
 	n.Tags = newTags
-	n.Updated = s.now().UTC()
+	n.Updated = s.now()
 	out, err := note.Render(n)
 	if err != nil {
 		return nil, err

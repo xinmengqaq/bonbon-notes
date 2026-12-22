@@ -4,7 +4,7 @@ import type { NoteRefInput, MetaInput, SaveInput } from "../generated/mygo.ts";
 import type { Outcome } from "../shared/call.ts";
 import { noteKey, parseNoteKey, targetOfNote } from "../shared/target.ts";
 import type { Note, NoteTarget } from "../shared/types.ts";
-import { createNoteActions, openNoteMenuAction, removeNote } from "../app-actions.ts";
+import { createNoteActions, removeNote, runLibraryMenuAction } from "../app-actions.ts";
 import { createAutosaveStore } from "../features/autosave/store.ts";
 import { createEditorStore } from "../features/editor/store.ts";
 import { createFormStore } from "../features/form/store.ts";
@@ -12,6 +12,7 @@ import { createWorkspaceStore } from "../features/workspace/store.ts";
 import { createCache } from "./cache.ts";
 import { createMutations } from "./mutation.ts";
 import type { MutationRequests } from "./mutation.ts";
+import type { SelectionItem } from "../features/library/selection.ts";
 
 function note(overrides: Partial<Note> = {}): Note {
   return {
@@ -1172,7 +1173,7 @@ test("真实模块组合：删除确认捕获旧目标，自动保存成功后�
   assert.equal(left, 1);
 });
 
-test("真实模块组合：菜单动作捕获旧目标，自动保存成功后编辑/复制/删除及原生菜单都使用新目标", async () => {
+test("真实模块组合：菜单动作捕获旧目标，自动保存成功后编辑/复制到剪贴板/删除及目录菜单都使用新目标", async () => {
   const initial = note({ mtime: 111, body: "旧正文" });
   const { cache } = await loadedCache([initial]);
   let disk = note({ mtime: 111, body: "旧正文" });
@@ -1235,21 +1236,23 @@ test("真实模块组合：菜单动作捕获旧目标，自动保存成功后�
   await actions.table.run("delete", { target: captured });
   assert.deepEqual(requested, [freshTarget]);
 
-  let menuSeen: NoteTarget | null = null;
-  await openNoteMenuAction(captured, 1, 2, {
-    api: {
-      openNoteMenu: async (givenTarget) => {
-        menuSeen = givenTarget;
-        return { ok: true, data: "duplicate" };
+  const copied: (readonly SelectionItem[])[] = [];
+  await runLibraryMenuAction(
+    "copy",
+    { kind: "note", target: captured },
+    {
+      api: {
+        revealItem: async () => ({ ok: true, data: null }),
+        openWorkspaceFolder: async () => ({ ok: true, data: null }),
       },
-      resolveTarget: mutations.resolveTarget,
+      actions: actions.table,
+      reportFailure: (title) => failures.push(title),
+      writeClipboard: async () => {},
+      requestCopy: (items) => copied.push(items),
     },
-    actions: actions.table,
-    reportFailure: (title) => failures.push(title),
-  });
-  assert.deepEqual(menuSeen, freshTarget);
-  assert.equal(seenDuplicates.length, 2);
-  assert.equal(seenDuplicates[1]?.baseMtime, 222);
+  );
+  assert.equal(seenDuplicates.length, 1);
+  assert.deepEqual(copied, [[{ kind: "note", id: "n1", path: "一.md" }]]);
   assert.deepEqual(failures, []);
 });
 

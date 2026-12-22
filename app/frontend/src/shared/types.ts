@@ -74,6 +74,12 @@ export interface WatchEvent {
   previousPath?: string;
 }
 
+/** 对应 internal/service/watch.go 的 MediaEvent：外部图片新增/替换/删除的轻量失效通知。 */
+export interface MediaEvent {
+  path: string;
+  gen: number;
+}
+
 /** 笔记的物理身份：id 确认 frontmatter，path 选中同一 id 多份中的具体文件。 */
 export interface NoteRef {
   id: string;
@@ -83,6 +89,194 @@ export interface NoteRef {
 /** 动作发起时捕获的目标快照；写请求的版本与代际由捕获的 baseMtime 和所属会话生成。 */
 export interface NoteTarget extends NoteRef {
   baseMtime: number;
+}
+
+/** 对应 internal/service/folders.go 的 RevealItemInput：库根相对路径（库内已存在对象）与发起时库代际。 */
+export interface RevealItemInput {
+  path: string;
+  gen: number;
+}
+
+/** 对应 internal/service/folders.go 的 OpenWorkspaceFolderInput：只带发起时库代际，不接收路径。 */
+export interface OpenWorkspaceFolderInput {
+  gen: number;
+}
+
+/** 对应 internal/service/folders.go 的 ListFoldersInput：只带发起时库代际。 */
+export interface ListFoldersInput {
+  gen: number;
+}
+
+/** 对应 internal/service/folders.go 的 ListFoldersData：库根相对目录列表（不含库根自身）。 */
+export interface ListFoldersData {
+  dirs: string[];
+}
+
+/** 对应 internal/service/folders.go 的 CreateFolderInput：父目录（空串表示库根）、名称与库代际。 */
+export interface CreateFolderInput {
+  parent: string;
+  name: string;
+  gen: number;
+}
+
+/** 对应 internal/service/folders.go 的 CreateFolderData：按磁盘实际大小写返回的新目录相对路径。 */
+export interface CreateFolderData {
+  path: string;
+}
+
+/** 对应 internal/service/items.go 的 CreateInInput：目标目录与新建笔记的字段。 */
+export interface CreateInInput {
+  dir: string;
+  title?: string;
+  tags?: string[];
+  cover?: { data: string };
+  body?: string;
+  gen: number;
+}
+
+/** 对应 internal/service/folders.go 的 InspectFolderInput：库根相对目录路径与发起时库代际。 */
+export interface InspectFolderInput {
+  path: string;
+  gen: number;
+}
+
+/** 对应 internal/service/folders.go 的 InspectFolderData：递归包含的三类数量与确认时内容指纹。 */
+export interface InspectFolderData {
+  notes: number;
+  otherFiles: number;
+  subfolders: number;
+  fingerprint: string;
+}
+
+/** 对应 internal/service/items.go 的 DeleteItemTarget：笔记目标证据，或 kind 为 folder 的目录与确认时指纹。 */
+export interface DeleteItemTarget {
+  kind?: "folder";
+  id?: string;
+  path: string;
+  baseMtime?: number;
+  fingerprint?: string;
+}
+
+/** 对应 internal/service/items.go 的 DeleteItemsInput：一次批量删除的库代际与笔记/文件夹目标证据。 */
+export interface DeleteItemsInput {
+  gen: number;
+  items: DeleteItemTarget[];
+}
+
+/** 对应 internal/service/items.go 的 DeletedItem：已移入回收站的笔记，或 kind 为 folder 的目录（id 为空）。 */
+export interface DeletedItem {
+  id: string;
+  path: string;
+  kind?: "folder";
+}
+
+/** 对应 internal/service/items.go 的 DeleteItemsData：按处理顺序去重后的已删对象（文件夹在前，笔记在后）。 */
+export interface DeleteItemsData {
+  deleted: DeletedItem[];
+}
+
+/** 对应 internal/service/items.go 的 DuplicateItemsInput：一次批量复制的库代际与源笔记目标证据。 */
+export interface DuplicateItemsInput {
+  gen: number;
+  items: NoteTarget[];
+}
+
+/** 对应 internal/service/items.go 的 DuplicateItemsData：按请求顺序返回的每篇新建副本。 */
+export interface DuplicateItemsData {
+  notes: Note[];
+}
+
+/** 对应 internal/service/items_transfer.go 的 ItemTarget：笔记带 id/path/baseMtime；文件夹 kind 为 folder，带 path，移动时还须带指纹。 */
+export interface ItemTarget {
+  kind?: "folder";
+  id?: string;
+  path: string;
+  baseMtime?: number;
+  fingerprint?: string;
+}
+
+/** 对应 internal/service/items_transfer.go 的 PrecheckItemsInput：操作类型 move/copy、目标目录与来源对象。 */
+export interface PrecheckItemsInput {
+  gen: number;
+  op: string;
+  dest: string;
+  items: ItemTarget[];
+}
+
+/** 对应 internal/service/items_transfer.go 的 PrecheckItem：一个归并顶层对象的预计落位、冲突、数量、文件夹指纹与未解析引用。 */
+export interface PrecheckItem {
+  kind: string;
+  id?: string;
+  path: string;
+  target: string;
+  noop?: boolean;
+  conflict?: boolean;
+  notes: number;
+  otherFiles?: number;
+  subfolders?: number;
+  fingerprint?: string;
+  unresolved?: string[];
+}
+
+/** 对应 internal/service/items_transfer.go 的 PrecheckItemsData。 */
+export interface PrecheckItemsData {
+  items: PrecheckItem[];
+  conflicts?: string[];
+  referencedBy?: string[];
+}
+
+/** 对应 internal/service/items_move_plan.go 的 MoveItemsInput：目标目录、要移动的笔记或文件夹与库代际。 */
+export interface MoveItemsInput {
+  gen: number;
+  dest: string;
+  items: ItemTarget[];
+}
+
+/** 对应 internal/service/items_move_plan.go 的 MovedItem：笔记带更新后的 Note，文件夹不带；NoOp 表示原位置无需移动。 */
+export interface MovedItem {
+  kind: string;
+  id?: string;
+  from: string;
+  to: string;
+  noop?: boolean;
+  note?: Note;
+}
+
+/** 对应 internal/service/items_move_plan.go 的 MoveItemsData。 */
+export interface MoveItemsData {
+  moved: MovedItem[];
+}
+
+/** 对应 internal/service/items_copy.go 的 CopyItemsInput：目标目录、要复制的笔记或文件夹与库代际。 */
+export interface CopyItemsInput {
+  gen: number;
+  dest: string;
+  items: ItemTarget[];
+}
+
+/** 对应 internal/service/items_copy.go 的 CopiedFolder：新建文件夹副本的源与目标相对路径。 */
+export interface CopiedFolder {
+  from: string;
+  to: string;
+}
+
+/** 对应 internal/service/items_copy.go 的 CopyItemsData。 */
+export interface CopyItemsData {
+  folders?: CopiedFolder[];
+  notes: Note[];
+}
+
+/** 对应 internal/service/folders.go 的 RenameFolderInput：文件夹相对路径、新名称、确认指纹与库代际。 */
+export interface RenameFolderInput {
+  path: string;
+  name: string;
+  fingerprint: string;
+  gen: number;
+}
+
+/** 对应 internal/service/folders.go 的 RenameFolderData：文件夹及每篇夹内笔记的旧/新路径。 */
+export interface RenameFolderData {
+  moved: MovedItem[];
 }
 
 /** 全库标签候选：篇数 + 第一次出现顺序由数据层统一派生，排序与固定归 S4。 */

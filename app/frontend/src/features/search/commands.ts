@@ -1,6 +1,6 @@
 /*
- * 命令面板的匹配与排序（S3 纯函数）：只接受命令元数据与笔记标题摘要，
- * 不 import 其他 feature、不持有副本、不调后端。面板与根层只调用这里。
+ * 命令面板的匹配与排序（S3 纯函数）：commands.ts 只接受命令元数据与笔记标题摘要，
+ * 不 import 其他 feature、不持有副本、不调后端；面板与根层只调用这里。
  */
 
 export interface PaletteCommand {

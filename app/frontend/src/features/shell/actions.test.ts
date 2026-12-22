@@ -25,7 +25,7 @@ test("异步动作等待完成后才返回", async () => {
   const table = createActionTable<number>([
     {
       id: "duplicate",
-      label: "复制一份",
+      label: "复制",
       run: async (count) => {
         await Promise.resolve();
         calls.push(`count:${count}`);
@@ -40,7 +40,7 @@ test("异步动作等待完成后才返回", async () => {
 test("菜单项按给定顺序取已登记动作，未登记跳过", () => {
   const table = createActionTable([
     { id: "edit", label: "编辑", run: () => {} },
-    { id: "duplicate", label: "复制一份", run: () => {} },
+    { id: "duplicate", label: "复制", run: () => {} },
     { id: "delete", label: "删除", run: () => {} },
   ]);
 

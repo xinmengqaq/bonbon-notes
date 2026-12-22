@@ -1,8 +1,17 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { Note, NoteTarget } from "../../shared/types.ts";
-import { Button, Dialog, Field, InlineNotice, TagInput } from "../../ui-kit/index.ts";
+import { Button, Dialog, Field, InlineNotice, Select, TagInput } from "../../ui-kit/index.ts";
 import type { FormStore } from "./store.ts";
 import "./form.css";
+
+/** 位置下拉的选项：value 为库根相对目录（"" 为根目录），label 为显示名。 */
+export interface LocationChoice {
+  value: string;
+  label: string;
+}
+
+/** 未选位置时下拉框的占位值；库内相对路径不允许控制字符，不会与真实目录冲突。 */
+const NO_LOCATION = "\u0000";
 
 export interface NoteDialogClosed {
   mode: "create" | "edit";
@@ -19,6 +28,8 @@ export interface NoteDialogProps {
   coverUrl: (cover: string) => string;
   /** 整库已有标签候选；编辑标签时始终用全库，不随目录搜索或筛选缩窄。 */
   tagCandidates?: string[];
+  /** 新建时位置下拉的已有文件夹与根目录；由根层从可信目录枚举组合。 */
+  locations: readonly LocationChoice[];
   /** 新建成功后才调用：打开新页签并切过去；编辑成功不调用。 */
   onCreated?: (note: Note) => void;
   /** 编辑成功且路径可能变化时调用：根层按捕获的旧目标迁移页签、草稿与自动保存目标。 */
@@ -32,6 +43,7 @@ export function NoteDialog({
   store,
   coverUrl,
   tagCandidates = [],
+  locations,
   onCreated,
   onEdited,
   onClosed,
@@ -48,6 +60,12 @@ export function NoteDialog({
     trigger: null,
   });
   const creating = state.mode === "create";
+  const locationOptions =
+    state.dir !== null &&
+    state.dir !== "" &&
+    !locations.some((choice) => choice.value === state.dir)
+      ? [{ value: state.dir, label: state.dir.split("/").join(" / ") }, ...locations]
+      : locations;
   const preview =
     state.coverPreview ??
     (state.cover !== "" && state.coverData !== "" ? coverUrl(state.cover) : null);
@@ -108,6 +126,32 @@ export function NoteDialog({
           void submit();
         }}
       >
+        {creating ? (
+          <div className="form__group">
+            <label className="field">
+              <span className="field__label">位置</span>
+              <Select
+                value={state.dir ?? NO_LOCATION}
+                aria-invalid={state.errorField === "location" ? true : undefined}
+                disabled={state.pending}
+                onChange={(event) => store.setDir(event.target.value)}
+              >
+                {state.dir === null ? (
+                  <option value={NO_LOCATION} disabled>
+                    选择位置
+                  </option>
+                ) : null}
+                {locationOptions.map((choice) => (
+                  <option key={choice.value} value={choice.value}>
+                    {choice.label}
+                  </option>
+                ))}
+              </Select>
+            </label>
+            {state.errorField === "location" ? errorNotice(true) : null}
+          </div>
+        ) : null}
+
         <div className="form__group">
           <Field
             label="标题"
@@ -202,7 +246,11 @@ export function NoteDialog({
           >
             取消
           </Button>
-          <Button variant="primary" type="submit" disabled={state.pending}>
+          <Button
+            variant="primary"
+            type="submit"
+            disabled={state.pending || (creating && state.dir === null)}
+          >
             {state.pending ? (creating ? "新建中…" : "保存中…") : creating ? "新建" : "保存"}
           </Button>
         </div>

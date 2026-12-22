@@ -3,6 +3,8 @@ import type { AutosaveStore } from "./features/autosave/store.ts";
 import type { EditorStore } from "./features/editor/store.ts";
 import type { ImageStore } from "./features/image/store.ts";
 import type { WorkspaceStore } from "./features/workspace/store.ts";
+import { remapDisplayedMediaPaths } from "./features/image/url.ts";
+import type { MediaPathMove } from "./features/image/url.ts";
 import { noteKey, targetOfNote } from "./shared/target.ts";
 import type { NoteRef, NoteTarget } from "./shared/types.ts";
 
@@ -15,10 +17,12 @@ export interface ExternalChangeDeps {
   >;
   editor: Pick<EditorStore, "hasDraft" | "setBody" | "forget" | "rename">;
   image: Pick<ImageStore, "toDisplay"> &
-    Partial<Pick<ImageStore, "cancelTarget" | "retarget">>;
+    Partial<Pick<ImageStore, "cancelTarget" | "retarget" | "forgetPath">>;
   workspace: Pick<WorkspaceStore, "get" | "close" | "rename">;
   leaveEditor(): void;
   prepareBody(ref: NoteRef): void;
+  /** 每条当前代际的 watch 事件之后通知根层重取目录列表（外部空文件夹变化本身不产生事件）。 */
+  onWatchEvent?: () => void;
 }
 
 /**
@@ -39,6 +43,7 @@ export function startExternalChanges(deps: ExternalChangeDeps): () => void {
       }
       deps.autosave.observeExternal(ref, disk);
     },
+    ...(deps.onWatchEvent === undefined ? {} : { onEvent: deps.onWatchEvent }),
   });
 }
 
@@ -81,11 +86,40 @@ export function migrateTargetPath(
   deps.image?.retarget?.(previous, next);
 }
 
+export interface DraftImageRemapDeps {
+  workspace: Pick<WorkspaceStore, "get">;
+  editor: Pick<EditorStore, "hasDraft" | "bodyOf" | "setBody">;
+}
+
+/**
+ * 文件夹移动/重命名后同步已打开草稿里指向夹内资源的显示地址；
+ * 只改协议地址、不动正文内容，未打开的笔记由新路径重新显示。
+ */
+export function remapOpenDraftImages(
+  moves: readonly MediaPathMove[],
+  deps: DraftImageRemapDeps,
+): void {
+  if (moves.length === 0) {
+    return;
+  }
+  for (const tab of deps.workspace.get().tabs) {
+    if (!deps.editor.hasDraft(tab)) {
+      continue;
+    }
+    const body = deps.editor.bodyOf(tab);
+    const next = remapDisplayedMediaPaths(body, moves);
+    if (next !== body) {
+      deps.editor.setBody(tab, next);
+    }
+  }
+}
+
 function applyChange(change: AppliedChange, deps: ExternalChangeDeps): void {
   if (change.kind === "removed") {
     const ref: NoteRef = { id: change.id, path: change.path };
     deps.autosave.forget(noteKey(ref));
     deps.image.cancelTarget?.(ref);
+    deps.image.forgetPath?.(ref.path);
     deps.editor.forget(ref);
     closeTarget(ref, deps);
     return;
@@ -124,7 +158,7 @@ function applyChange(change: AppliedChange, deps: ExternalChangeDeps): void {
     return;
   }
   if (hasOpenTab(ref, deps) || deps.editor.hasDraft(ref)) {
-    deps.editor.setBody(ref, deps.image.toDisplay(note.body));
+    deps.editor.setBody(ref, deps.image.toDisplay(note.body, note.path));
   }
   deps.autosave.acceptExternal(target, note.body);
 }
@@ -143,7 +177,7 @@ function applyRenameWithBody(
     return;
   }
   if (hasOpenTab(next, deps) || deps.editor.hasDraft(next)) {
-    deps.editor.setBody(next, deps.image.toDisplay(body));
+    deps.editor.setBody(next, deps.image.toDisplay(body, target.path));
   }
   deps.autosave.acceptExternal(target, body);
 }

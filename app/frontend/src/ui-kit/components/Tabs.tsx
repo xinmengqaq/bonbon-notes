@@ -38,7 +38,7 @@ export interface TabsProps {
 
 /**
  * 通用页签栏：原生 role=tablist，每个页签是一个按钮，关闭按钮在页签内独立存在，
- * 不出现按钮套按钮。方向键 / Home / End 切换页签；滚动定位、新页签入场与动效都走集中管理。
+ * Tabs 不出现按钮套按钮。方向键 / Home / End 切换页签；滚动定位、新页签入场与动效都走集中管理。
  * 页签内容与保存状态等业务信息由调用方通过 TabEntry 传入。
  */
 export function Tabs({

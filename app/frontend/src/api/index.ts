@@ -2,7 +2,16 @@ import type { Fonts } from "../generated/mygo.ts";
 import { Service, events as mygoEvents } from "../generated/mygo.ts";
 import { call } from "../shared/call.ts";
 import type { Outcome } from "../shared/call.ts";
-import { messageOf } from "../shared/errors.ts";
+import {
+  copyItemsMessageOf,
+  directoryMessageOf,
+  duplicateItemsMessageOf,
+  folderDeleteMessageOf,
+  messageOf,
+  moveItemsMessageOf,
+  precheckItemsMessageOf,
+  renameFolderMessageOf,
+} from "../shared/errors.ts";
 import type {
   BootState,
   ListData,
@@ -15,7 +24,8 @@ import type {
   UpdateProgress,
 } from "../shared/types.ts";
 import { createCache } from "./cache.ts";
-import { createEvents } from "./events.ts";
+import { createDirectory } from "./directory.ts";
+import { createEvents, createMediaEvents } from "./events.ts";
 import { createMutations } from "./mutation.ts";
 import type { MutationHooks } from "./mutation.ts";
 
@@ -61,6 +71,34 @@ export function createApi(initialGen = 0, hooks: MutationHooks = {}) {
   // 外部事件先使对应身份的旧路径本地映射失效；即使事件只留下草稿冲突线索、不改副本也生效。
   const events = createEvents(cache, mygoEvents.watchChange, () => gen, (id, paths) =>
     mutations.invalidateTargets(id, paths),
+  );
+  const mediaEvents = createMediaEvents(mygoEvents.mediaChange, () => gen);
+  const directory = createDirectory(
+    {
+      revealItem: (input) => call<unknown>(Service.revealItem(input)),
+      openWorkspaceFolder: (input) => call<unknown>(Service.openWorkspaceFolder(input)),
+      listFolders: (input) => call<unknown>(Service.listFolders(input)),
+      createFolder: (input) => call<unknown>(Service.createFolder(input)),
+      createIn: (input) => call<unknown>(Service.createIn(input)),
+      inspectFolder: (input) =>
+        call<unknown>(Service.inspectFolder(input), folderDeleteMessageOf),
+      // 删除用目录操作文案：2008 的 detail 要带出没能放回原处的相对路径。
+      deleteItems: (input) => call<unknown>(Service.deleteItems(input), directoryMessageOf),
+      // 批量复制用目录操作文案：2007 表示全部回退可重试，2008 带回滚失败的恢复提示。
+      duplicateItems: (input) =>
+        call<unknown>(Service.duplicateItems(input), duplicateItemsMessageOf),
+      precheckItems: (input) =>
+        call<unknown>(Service.precheckItems(input), precheckItemsMessageOf),
+      moveItems: (input) => call<unknown>(Service.moveItems(input), moveItemsMessageOf),
+      copyItems: (input) => call<unknown>(Service.copyItems(input), copyItemsMessageOf),
+      renameFolder: (input) =>
+        call<unknown>(Service.renameFolder(input), renameFolderMessageOf),
+    },
+    {
+      cache,
+      invalidateTargets: (paths) => mutations.invalidateTargets(undefined, paths),
+    },
+    () => gen,
   );
 
   return {
@@ -123,6 +161,8 @@ export function createApi(initialGen = 0, hooks: MutationHooks = {}) {
     cache,
     /** 外部改动事件：订阅后按规则更新副本，再交给 app 同步编辑器与页签。 */
     events,
+    /** 外部图片出现/替换/删除的轻量失效通知：只刷新对应图片显示，不改正文与草稿。 */
+    mediaEvents,
     /** 本地成功写过的目标映射：旧表单/确认/菜单目标发请求前据此解析最新本地版本。 */
     resolveTarget: mutations.resolveTarget,
     /** 外部事件/重载/放弃后清掉对应旧路径的本地成功映射。 */
@@ -133,7 +173,7 @@ export function createApi(initialGen = 0, hooks: MutationHooks = {}) {
     updateMeta: mutations.updateMeta,
     /** 新建：成功后把新笔记按路径插进副本。 */
     create: mutations.create,
-    /** 复制一份：成功后把响应里的副本按路径插进副本。 */
+    /** 复制：成功后把响应里的副本按路径插进副本。 */
     duplicate: mutations.duplicate,
     /** 删除：和这一目标的保存排队，成功后只移除指定路径。 */
     remove: mutations.remove,
@@ -166,6 +206,30 @@ export function createApi(initialGen = 0, hooks: MutationHooks = {}) {
       }
       return outcome;
     },
+    /** 在系统文件管理器中定位库内对象；只读，按会话代际拒绝迟到回包。 */
+    revealItem: directory.revealItem,
+    /** 打开当前库根目录；只读，按会话代际拒绝迟到回包。 */
+    openWorkspaceFolder: directory.openWorkspaceFolder,
+    /** 可信目录枚举（含空文件夹）；只读，按会话代际拒绝迟到回包。 */
+    listFolders: directory.listFolders,
+    /** 新建空文件夹；成功后返回实际创建的相对路径，由根层重取目录列表。 */
+    createFolder: directory.createFolder,
+    /** 在指定目录新建笔记；成功后按响应加入副本。 */
+    createIn: directory.createIn,
+    /** 读取文件夹三类数量与内容指纹；只读，按会话代际拒绝迟到回包。 */
+    inspectFolder: directory.inspectFolder,
+    /** 批量删除笔记或文件夹：一次提交，成功后按返回的已删列表更新副本与本地目标映射。 */
+    deleteItems: directory.deleteItems,
+    /** 批量复制：一次提交，成功后按返回的新副本插入副本并失效对应目标映射。 */
+    duplicateItems: directory.duplicateItems,
+    /** 只读预检移动或复制：捕获库代际并校验响应，不碰副本。 */
+    precheckItems: directory.precheckItems,
+    /** 移动笔记或文件夹：一次提交，成功后按返回的旧/新路径迁移副本与本地目标映射。 */
+    moveItems: directory.moveItems,
+    /** 复制笔记或文件夹：一次提交，成功后把新笔记按路径插入副本并失效目标映射。 */
+    copyItems: directory.copyItems,
+    /** 重命名文件夹：成功后按返回的夹内笔记旧/新路径迁移副本与本地目标映射。 */
+    renameFolder: directory.renameFolder,
     /** 原生右键菜单：返回 edit / duplicate / delete，空串表示没选、没有页面动作。 */
     openNoteMenu: async (
       target: NoteTarget,

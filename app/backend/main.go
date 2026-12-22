@@ -37,8 +37,12 @@ func main() {
 			MinWidth:        900,
 			MinHeight:       600,
 			BackgroundColor: "#FAF7F4", // 与 ui-kit tokens.css 的 --bg 一致，否则启动会白闪
-			URL:             "/",
-			StateKey:        "main",
+			// 隐藏系统标题栏和窗口按钮，由页面绘制顶栏与按钮；保留上边缘调整大小、阴影和圆角。
+			TitleBarStyle:     mygo.TitleBarHidden,
+			TitleBarHeight:    40,
+			HideWindowButtons: true,
+			URL:               "/",
+			StateKey:          "main",
 		})
 		win.OnClose(newCloser(win).handleClose)
 	})

@@ -58,8 +58,8 @@ func Render(n Note) ([]byte, error) {
 	if n.Cover != "" {
 		m["cover"] = n.Cover
 	}
-	m["created"] = n.Created.UTC()
-	m["updated"] = n.Updated.UTC()
+	m["created"] = stamp(n.Created)
+	m["updated"] = stamp(n.Updated)
 	if len(n.Tags) > 0 {
 		m["tags"] = n.Tags
 	}
@@ -79,6 +79,13 @@ func Render(n Note) ([]byte, error) {
 	b.WriteString(fence + "\n")
 	b.WriteString(n.Body)
 	return b.Bytes(), nil
+}
+
+// stamp 是 frontmatter 里 created / updated 的写法：本地时区带偏移量，精确到秒。
+// 读这篇 md 的人和别的软件不换算 UTC，所以偏移量必须写出来；不足一秒的部分来自文件系统时钟，
+// Parse 读回后不参与任何判断，写出来只是噪声。
+func stamp(t time.Time) time.Time {
+	return t.Local().Truncate(time.Second)
 }
 
 func otherKeys(meta string) (map[string]any, bool) {

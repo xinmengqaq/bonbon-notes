@@ -90,7 +90,7 @@ export function createViewport() {
       follow();
     }
 
-    // shortcut: 0.2.3 无标题 API；正式接口可用后替换此处，不解析 Markdown。
+    // shortcut: 0.2.4 的 getDocumentSnapshot 只有纯文本块树，没有 DOM 节点和坐标；正式接口可用后替换此处，不解析 Markdown。
     function measure() {
       cancelAnimationFrame(frame);
       frame = 0;

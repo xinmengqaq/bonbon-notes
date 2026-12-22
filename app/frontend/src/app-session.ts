@@ -15,7 +15,11 @@ import { createFormStore } from "./features/form/store.ts";
 import { createImageStore } from "./features/image/store.ts";
 import { bodyReferencesImage } from "./features/image/url.ts";
 import type { ImageStore } from "./features/image/store.ts";
+import { createFolderDialogStore } from "./features/library/folderDialog.ts";
+import { createFolderPickerStore } from "./features/library/folderPicker.ts";
+import { createClipboardStore } from "./features/library/clipboard.ts";
 import { createLibraryStore } from "./features/library/store.ts";
+import { createSelectionStore } from "./features/library/selection.ts";
 import { createSearchStore } from "./features/search/store.ts";
 import { createFontStore } from "./features/settings/fonts.ts";
 import { createAppearanceStore } from "./features/settings/appearance.ts";
@@ -107,10 +111,19 @@ export function createSession(gen = 0) {
       autosaveRef?.reportConflict(target, 2004, disk);
     },
   });
-  const library = createLibraryStore(api.cache);
+  const library = createLibraryStore(api.cache, undefined, undefined, api.listFolders);
+  const selection = createSelectionStore();
+  const clipboard = createClipboardStore();
   const search = createSearchStore();
   const tagFilter = createTagFilterStore();
-  const form = createFormStore(api.create, api.updateMeta, undefined, api.resolveTarget);
+  const form = createFormStore(
+    (input, dir) => (dir === "" ? api.create(input) : api.createIn(dir, input)),
+    api.updateMeta,
+    undefined,
+    api.resolveTarget,
+  );
+  const folderDialog = createFolderDialogStore(api.createFolder);
+  const folderPicker = createFolderPickerStore(api.createFolder);
   const editor = createEditorStore(api.cache, bodyReferencesImage);
   const image = createImageStore({
     saveImage: api.saveImage,
@@ -133,7 +146,7 @@ export function createSession(gen = 0) {
     // 落到磁盘的正文总是相对路径：上传没完成时 toDisk 给 null，自动保存就等一等。
     draftOf: (key) => {
       const ref = parseNoteKey(key);
-      return ref === null ? null : image.toDisk(editor.bodyOf(ref));
+      return ref === null ? null : image.toDisk(editor.bodyOf(ref), ref.path);
     },
     blockedReasonOf: (key) => {
       const ref = parseNoteKey(key);
@@ -189,7 +202,7 @@ export function createSession(gen = 0) {
       editor.rename(prevRef, nextRef);
       workspace.open(nextRef);
       if (!editor.hasDraft(nextRef)) {
-        editor.setBody(nextRef, image.toDisplay(created.body));
+        editor.setBody(nextRef, image.toDisplay(created.body, nextRef.path));
       }
     },
     applyReloaded: (previous, note) => {
@@ -198,8 +211,9 @@ export function createSession(gen = 0) {
       if (prevRef.id !== nextRef.id || prevRef.path !== nextRef.path) {
         workspace.rename(prevRef, nextRef);
         editor.rename(prevRef, nextRef);
+        image.forgetPath(prevRef.path);
       }
-      editor.setBody(nextRef, image.toDisplay(note.body));
+      editor.setBody(nextRef, image.toDisplay(note.body, nextRef.path));
     },
     applyDiscarded: (previous, latest) => {
       const prevRef = { id: previous.id, path: previous.path };
@@ -208,6 +222,7 @@ export function createSession(gen = 0) {
       api.invalidateTargets(previous.id);
       if (latest === null) {
         // 文件已不存在：清掉副本/草稿/页签，不能从旧确认副本回填旧正文。
+        image.forgetPath(prevRef.path);
         api.cache.remove(prevRef.path, prevRef.id);
         editor.forget(prevRef);
         workspace.close(noteKey(prevRef));
@@ -216,6 +231,7 @@ export function createSession(gen = 0) {
       const nextRef = { id: latest.id, path: latest.path };
       if (nextRef.id !== prevRef.id || nextRef.path !== prevRef.path) {
         image.cancelTarget(nextRef);
+        image.forgetPath(prevRef.path);
       }
       api.cache.add(latest);
       if (nextRef.id !== prevRef.id || nextRef.path !== prevRef.path) {
@@ -224,7 +240,7 @@ export function createSession(gen = 0) {
         editor.rename(prevRef, nextRef);
       }
       editor.forget(nextRef);
-      editor.setBody(nextRef, image.toDisplay(latest.body));
+      editor.setBody(nextRef, image.toDisplay(latest.body, nextRef.path));
     },
     locateDraft: (key) => {
       const ref = parseNoteKey(key);
@@ -237,13 +253,27 @@ export function createSession(gen = 0) {
       }
       workspace.open(ref);
       if (!editor.hasDraft(ref)) {
-        editor.setBody(ref, image.toDisplay(note.body));
+        editor.setBody(ref, image.toDisplay(note.body, note.path));
       }
       return true;
     },
   });
   autosaveRef = autosave;
-  return { api, library, search, tagFilter, form, editor, image, workspace, autosave };
+  return {
+    api,
+    library,
+    selection,
+    clipboard,
+    search,
+    tagFilter,
+    form,
+    folderDialog,
+    folderPicker,
+    editor,
+    image,
+    workspace,
+    autosave,
+  };
 }
 
 /** 跨工作区保留的控制面：启动状态、用户级外观偏好与设置弹窗。 */

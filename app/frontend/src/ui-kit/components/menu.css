@@ -16,6 +16,62 @@
   outline: none;
 }
 
+/* 指针模式不画触发按钮：把菜单定位在右键坐标上的 1px 隐藏锚点。 */
+.menu__anchor {
+  position: fixed;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.menu__title {
+  padding: 4px 10px 6px;
+  overflow: hidden;
+  color: var(--text-faint);
+  font-size: 10px;
+  line-height: 1.5;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.menu__separator {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--border);
+}
+
+.menu__icon {
+  display: grid;
+  flex: 0 0 auto;
+  width: 14px;
+  height: 14px;
+  place-items: center;
+  color: var(--text-muted);
+  line-height: 0;
+}
+
+.menu__item[data-highlighted] .menu__icon,
+.menu__item:focus .menu__icon {
+  color: var(--text);
+}
+
+.menu__label {
+  display: block;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.menu__shortcut {
+  flex: 0 0 auto;
+  color: var(--text-faint);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
 .menu__item {
   display: flex;
   align-items: center;

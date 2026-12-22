@@ -161,7 +161,7 @@
     color: var(--sakura);
     background: var(--petals);
   }
-  /* 0.2.3 将嵌套项平铺为带 margin-left 的同级 li。 */
+  /* 0.2.4 仍将嵌套项平铺为带 margin-left 的同级 li。 */
   & ul.block-editor__list:not(.block-editor__list--task-list) li[style*="margin-left: 24px"]::before {
     background: var(--grape);
     clip-path: polygon(50% 0, 95% 50%, 50% 100%, 5% 50%);

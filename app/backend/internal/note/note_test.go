@@ -235,6 +235,31 @@ func TestRenderGivesAFileWithoutFrontmatterOne(t *testing.T) {
 	}
 }
 
+// md 是给人和别的软件读的：时间按这台机器的时区写、带偏移量、不带小数。
+func TestRenderWritesLocalTimeToTheSecond(t *testing.T) {
+	previous := time.Local
+	time.Local = time.FixedZone("UTC+8", 8*60*60)
+	defer func() { time.Local = previous }()
+
+	// 老版本写的 Z 时间和带纳秒的 updated，都要换成本地写法。
+	n := Parse("notes/a.md", []byte("---\nid: abc\ncreated: 2026-12-01T09:00:00Z\nupdated: 2026-12-01T09:00:00Z\n---\n正文\n"), mod)
+	n.Updated = time.Date(2026, 12, 19, 12, 31, 40, 52286100, time.UTC)
+
+	out, err := Render(n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"created: 2026-12-01T17:00:00+08:00\n", "updated: 2026-12-19T20:31:40+08:00\n"} {
+		if !strings.Contains(string(out), want) {
+			t.Errorf("Render() must write %q:\n%s", want, out)
+		}
+	}
+	again := Parse("notes/a.md", out, mod)
+	if !again.Created.Equal(n.Created) || !again.Updated.Equal(n.Updated.Truncate(time.Second)) {
+		t.Errorf("created/updated = %v/%v, want the same moments", again.Created, again.Updated)
+	}
+}
+
 func TestRenderKeepsABrokenFrontmatterAsBody(t *testing.T) {
 	src := "---\nid: [unclosed\n---\n正文\n"
 	n := Parse("notes/坏掉.md", []byte(src), mod)

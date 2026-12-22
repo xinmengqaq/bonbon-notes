@@ -2,12 +2,15 @@ import type { Outcome } from "../../shared/call.ts";
 import { messageOf } from "../../shared/errors.ts";
 import type { Note, NoteTarget } from "../../shared/types.ts";
 
-/** 新建一篇；标题、标签与封面一次发给 Create，id 与库代际由 api 生成。 */
-export type CreateNote = (input: {
-  title: string;
-  tags: string[];
-  cover?: { data: string };
-}) => Promise<Outcome<Note>>;
+/** 新建一篇；标题、标签、封面与目标目录（"" 为根目录）一次发出，id 与库代际由 api 生成。 */
+export type CreateNote = (
+  input: {
+    title: string;
+    tags: string[];
+    cover?: { data: string };
+  },
+  dir: string,
+) => Promise<Outcome<Note>>;
 
 /** 表单提交的标题、标签与封面一次发给 UpdateMeta；目标证据来自打开表单时捕获的快照。 */
 export type SaveMeta = (target: NoteTarget, input: {
@@ -32,6 +35,8 @@ export interface FormState {
   mode: "create" | "edit";
   /** 正在编辑的目标证据；新建与关闭时为 null。 */
   target: NoteTarget | null;
+  /** 新建时的目标目录（库根相对路径，"" 为根目录）；跨目录选择未定时为 null，编辑与关闭也为 null。 */
+  dir: string | null;
   title: string;
   tags: string[];
   /** 标签输入框里还没变成气泡的那段文字。 */
@@ -45,15 +50,17 @@ export interface FormState {
   pending: boolean;
   error: string | null;
   /** 后端错误该显示在哪个字段下；null 放表单底部。 */
-  errorField: "title" | "tags" | "cover" | null;
+  errorField: "title" | "tags" | "cover" | "location" | null;
 }
 
 export interface FormStore {
   get(): FormState;
   /** 用当前副本预填并捕获打开时的目标快照；提交中不接受新的打开请求。 */
   open(note: Note, target: NoteTarget): void;
-  /** 打开空白表单新建一篇；提交中不接受。 */
-  openCreate(): void;
+  /** 打开空白表单新建一篇；dir 为目标目录（"" 为根目录），null 表示跨目录选择必须先选位置。 */
+  openCreate(dir?: string | null): void;
+  /** 新建时切换目标目录；未选位置（null）时不能提交。 */
+  setDir(dir: string): void;
   setTitle(title: string): void;
   setTagDraft(text: string): void;
   /** 把 draft 变成一个标签；空串和完全相同的标签都不加。 */
@@ -73,6 +80,7 @@ const CLOSED: FormState = {
   open: false,
   mode: "edit",
   target: null,
+  dir: null,
   title: "",
   tags: [],
   tagDraft: "",
@@ -84,15 +92,18 @@ const CLOSED: FormState = {
   errorField: null,
 };
 
-/** 1002/1003 是标题的问题，1004 是标签的问题，两个图片错误都在封面下。 */
-function fieldOf(code: number): FormState["errorField"] {
+/** 1002/1003 是标题的问题，1004 是标签的问题，两个图片错误都在封面下；新建时 1001 是目标目录失效。 */
+function fieldOf(code: number, mode: FormState["mode"]): FormState["errorField"] {
   if (code === 3001 || code === 3003) {
     return "cover";
   }
   if (code === 1002 || code === 1003) {
     return "title";
   }
-  return code === 1004 ? "tags" : null;
+  if (code === 1004) {
+    return "tags";
+  }
+  return mode === "create" && code === 1001 ? "location" : null;
 }
 
 /** FileReader 读成 data URL；测试注入假的，不碰浏览器 API。 */
@@ -156,6 +167,7 @@ export function createFormStore(
         open: true,
         mode: "edit",
         target: { ...target },
+        dir: null,
         title: note.title,
         tags: [...note.tags],
         tagDraft: "",
@@ -168,7 +180,7 @@ export function createFormStore(
       });
     },
 
-    openCreate() {
+    openCreate(dir = "") {
       if (state.pending) {
         return;
       }
@@ -179,6 +191,7 @@ export function createFormStore(
         open: true,
         mode: "create",
         target: null,
+        dir,
         title: "",
         tags: [],
         tagDraft: "",
@@ -189,6 +202,13 @@ export function createFormStore(
         error: null,
         errorField: null,
       });
+    },
+
+    setDir(dir) {
+      if (state.mode !== "create" || state.pending || state.dir === dir) {
+        return;
+      }
+      set({ ...state, dir, error: null, errorField: null });
     },
 
     setTitle(title) {
@@ -288,6 +308,11 @@ export function createFormStore(
         return null;
       }
       const mode = state.mode;
+      const dir = state.dir;
+      // 跨目录多选必须先选位置：没有明确位置时不发请求，也不默认写成根目录。
+      if (mode === "create" && dir === null) {
+        return null;
+      }
       // 没按回车就点保存的草稿也带上：用户已经写下的标签不能因为少按一次回车丢掉。
       const draft = state.tagDraft.trim();
       const tags =
@@ -321,10 +346,11 @@ export function createFormStore(
       const previousTarget = mode === "edit" && target !== null ? resolveTarget(target) : null;
       let outcome: Outcome<Note>;
       try {
-        outcome =
-          mode === "create"
-            ? await create(withCover({ title: state.title, tags }))
-            : await saveMeta(previousTarget!, withCover({ title: state.title, tags }));
+        if (mode === "create") {
+          outcome = await create(withCover({ title: state.title, tags }), dir ?? "");
+        } else {
+          outcome = await saveMeta(previousTarget!, withCover({ title: state.title, tags }));
+        }
       } catch {
         outcome = { ok: false, code: 0, message: messageOf(undefined) };
       }
@@ -340,7 +366,12 @@ export function createFormStore(
           previousTarget: mode === "edit" ? previousTarget : null,
         };
       }
-      set({ ...state, pending: false, error: outcome.message, errorField: fieldOf(outcome.code) });
+      set({
+        ...state,
+        pending: false,
+        error: outcome.message,
+        errorField: fieldOf(outcome.code, mode),
+      });
       return null;
     },
 

@@ -15,7 +15,7 @@ export interface ToastHostProps {
 
 /**
  * Toast 的唯一宿主：启动页与进库后都挂这一个，由 shell 统一承载提示队列。
- * 不放进 .shell 里，避免被外壳的 isolation 形成独立层叠上下文。
+ * ToastHost 不放进 .shell 里，避免被外壳的 isolation 形成独立层叠上下文。
  * 同文案合并/计时重置与队列切换只改文字不重播入场；真正出现/消失才有进出场。
  */
 export function ToastHost({ store }: ToastHostProps) {

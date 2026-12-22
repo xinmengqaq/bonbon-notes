@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { Note, NoteRef } from "../shared/types.ts";
+import type { MediaEvent, Note, NoteRef } from "../shared/types.ts";
 import { createCache } from "./cache.ts";
-import { createEvents } from "./events.ts";
+import { createEvents, createMediaEvents } from "./events.ts";
 import type { AppliedChange, EventSource } from "./events.ts";
 
 function note(overrides: Partial<Note> = {}): Note {
@@ -360,4 +360,81 @@ test("形状不对或代际不合法的事件直接忽略，不抛异常、不�
   assert.equal(h.cache.get("一.md")?.body, "旧正文");
   assert.equal(h.cache.get("二.md"), undefined);
   assert.equal(h.applied.length, 0);
+});
+
+test("媒体失效事件只接受当前库代际和合法库内相对路径", () => {
+  const source = fakeSource();
+  const gen = genHolder();
+  const events = createMediaEvents(source, gen.get);
+  const got: MediaEvent[] = [];
+  const off = events.start((event) => got.push(event));
+
+  source.emit({ path: "笔记/assets/图.png", gen: 1 });
+  for (const payload of [
+    { path: "笔记/assets/图.png", gen: 2 },
+    { path: "/abs.png", gen: 1 },
+    { path: "../a.png", gen: 1 },
+    { path: "a//b.png", gen: 1 },
+    { path: "a\b.png", gen: 1 },
+    { path: "https://example.com/a.png", gen: 1 },
+    { path: "", gen: 1 },
+    { path: "a.png", gen: 0 },
+    { path: "a.png", gen: "1" },
+    { path: "media/2026/a.png", gen: 1 },
+    { path: "covers/a.png", gen: 1 },
+    { path: ".bonbon-notes/media/2026/a.png", gen: 1 },
+    { path: ".bonbon-notes/covers/a.png", gen: 1 },
+    { path: "Media/2026/a.png", gen: 1 },
+    null,
+  ]) {
+    source.emit(payload);
+  }
+  assert.deepEqual(got, [{ path: "笔记/assets/图.png", gen: 1 }]);
+  source.emit({ path: ".bonbon-notes/other/a.png", gen: 1 });
+  assert.deepEqual(got, [
+    { path: "笔记/assets/图.png", gen: 1 },
+    { path: ".bonbon-notes/other/a.png", gen: 1 },
+  ]);
+
+  gen.set(2);
+  source.emit({ path: "b.png", gen: 2 });
+  assert.deepEqual(got, [
+    { path: "笔记/assets/图.png", gen: 1 },
+    { path: ".bonbon-notes/other/a.png", gen: 1 },
+    { path: "b.png", gen: 2 },
+  ]);
+  off();
+  source.emit({ path: "c.png", gen: 2 });
+  assert.equal(got.length, 3);
+});
+
+test("onEvent 在每条当前代际 watch 事件到达后触发（含草稿冲突不改副本）；旧代际与畸形载荷不触发", async () => {
+  const cache = await loadedCache([note()], 2);
+  const gen = genHolder(2);
+  const source = fakeSource();
+  const events = createEvents(cache, source, gen.get);
+  let count = 0;
+  const applied: AppliedChange[] = [];
+  events.start({
+    hasDraft: () => true,
+    onApplied: (change) => applied.push(change),
+    onEvent: () => {
+      count += 1;
+    },
+  });
+
+  source.emit({ kind: "updated", gen: 1, path: "一.md", note: note({ body: "旧库" }) });
+  source.emit(null);
+  source.emit({ kind: "updated", gen: 2, path: "一.md", note: note({ body: "外部不同" }) });
+  assert.equal(count, 1);
+  assert.deepEqual(applied, []);
+
+  source.emit({
+    kind: "added",
+    gen: 2,
+    path: "二.md",
+    note: note({ id: "n2", title: "二", path: "二.md", body: "", mtime: 222 }),
+  });
+  assert.equal(count, 2);
+  assert.equal(applied.length, 1);
 });

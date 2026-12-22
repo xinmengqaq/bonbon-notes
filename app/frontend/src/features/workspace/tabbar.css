@@ -14,6 +14,12 @@
   align-items: center;
   gap: 7px;
   padding-bottom: 7px;
+  --app-region: no-drag;
+}
+
+.tabbar .tabs__tab,
+.tabbar .tabs__add {
+  --app-region: no-drag;
 }
 
 .tabbar__state {

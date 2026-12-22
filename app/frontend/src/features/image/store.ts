@@ -3,7 +3,7 @@ import type { ImageDraft } from "md-blockkit";
 import type { Outcome } from "../../shared/call.ts";
 import { messageOf } from "../../shared/errors.ts";
 import type { NoteRef, NoteTarget } from "../../shared/types.ts";
-import { imageUrls, mediaUrl, toDiskBody, toDisplayBody } from "./url.ts";
+import { imageUrls, mediaUrl, toDiskBodyAt, toDisplayBodyAt } from "./url.ts";
 
 /** 一次上传的结算状态；ignored 表示任务已失效，调用方不能据此通知自动保存或提示错误。 */
 export type ImageUploadStatus = "done" | "failed" | "ignored";
@@ -65,16 +65,18 @@ export interface ImageStore {
   syncEditorBody(body: string): void;
   /** 删除/外部移除/放弃时只取消属于该目标的在途任务，保留完成/失败状态并按引用规则回收。 */
   cancelTarget(target: NoteRef): void;
-  /** 同一身份改名/元数据推进：同步记录与任务目标路径/版本，不清完成或失败状态。 */
+  /** 同一身份改名/另存：同步记录与任务目标路径/版本，并迁移原引用映射；不清完成或失败状态。 */
   retarget(previous: NoteRef, next: NoteTarget): void;
+  /** 文件确实移除/放弃后清掉该笔记路径的原引用映射。 */
+  forgetPath(path: string): void;
   /** 换工作区/解绑时丢掉全部草稿并释放对象 URL；迟到的上传结果不再写回。 */
   dispose(): void;
   /** 会话已销毁：旧上传的迟到回调据此不再触碰任何页面状态。 */
   isDisposed(): boolean;
-  /** 进编辑器前：相对图片地址换协议地址。 */
-  toDisplay(body: string): string;
-  /** 落盘前：协议地址与 blob 换回相对路径；有没上传完的 blob 时返回 null。 */
-  toDisk(body: string): string | null;
+  /** 进编辑器前：相对图片按这篇笔记的目录解析成协议地址；缺 path 时按库根。 */
+  toDisplay(body: string, path?: string): string;
+  /** 落盘前：协议地址与 blob 换回相对路径；外部引用优先还原原引用；有没上传完的 blob 时返回 null。 */
+  toDisk(body: string, path?: string): string | null;
   /** 正文为什么不能存；没有阻塞时返回 null（上传中不算阻塞）。 */
   blockedReason(body: string): string | null;
   /** 正文阻塞原因与错误码；上传中没有阻塞（有空位返回 null），用于保存失败按码处理。 */
@@ -160,6 +162,8 @@ function sameTarget(a: NoteTarget, b: NoteTarget): boolean {
 export function createImageStore(deps: ImageStoreDeps): ImageStore {
   const readBlob = deps.readBlob ?? readAsBase64;
   const records = new Map<string, PreviewRecord>();
+  /** 按笔记路径存“显示协议地址 → 去重后的不同原外部引用列表”；按出现顺序消费，超出复用最后原引用。 */
+  const originalsByPath = new Map<string, Map<string, string[]>>();
   const listeners = new Set<() => void>();
   let disposed = false;
   let taskSeq = 0;
@@ -435,6 +439,13 @@ export function createImageStore(deps: ImageStoreDeps): ImageStore {
       if (disposed) {
         return;
       }
+      if (previous.path !== next.path) {
+        const moved = originalsByPath.get(previous.path);
+        if (moved !== undefined) {
+          originalsByPath.delete(previous.path);
+          originalsByPath.set(next.path, moved);
+        }
+      }
       for (const record of records.values()) {
         if (!sameRef(record.target, previous) && !sameRef(resolveTarget(record.target), previous)) {
           continue;
@@ -446,11 +457,16 @@ export function createImageStore(deps: ImageStoreDeps): ImageStore {
       }
     },
 
+    forgetPath(path) {
+      originalsByPath.delete(path);
+    },
+
     dispose() {
       if (disposed) {
         return;
       }
       disposed = true;
+      originalsByPath.clear();
       if (records.size === 0) {
         return;
       }
@@ -466,15 +482,44 @@ export function createImageStore(deps: ImageStoreDeps): ImageStore {
       return disposed;
     },
 
-    toDisplay(body) {
-      return toDisplayBody(body);
+    toDisplay(body, path = "") {
+      const next = new Map<string, string[]>();
+      const shown = toDisplayBodyAt(body, path, undefined, (displayUrl, original) => {
+        const list = next.get(displayUrl);
+        if (list === undefined) {
+          next.set(displayUrl, [original]);
+        } else if (!list.includes(original)) {
+          list.push(original);
+        }
+      });
+      if (next.size === 0) {
+        originalsByPath.delete(path);
+      } else {
+        originalsByPath.set(path, next);
+      }
+      return shown;
     },
 
-    toDisk(body) {
-      return toDiskBody(body, (url) => {
-        const task = records.get(url)?.task ?? null;
-        return task?.status === "done" && task.rel !== null ? task.rel : undefined;
-      });
+    toDisk(body, path = "") {
+      const originals = originalsByPath.get(path);
+      const used = new Map<string, number>();
+      return toDiskBodyAt(
+        body,
+        (url) => {
+          const task = records.get(url)?.task ?? null;
+          return task?.status === "done" && task.rel !== null ? task.rel : undefined;
+        },
+        path,
+        (url) => {
+          const list = originals?.get(url);
+          if (list === undefined || list.length === 0) {
+            return undefined;
+          }
+          const index = used.get(url) ?? 0;
+          used.set(url, index + 1);
+          return list[Math.min(index, list.length - 1)];
+        },
+      );
     },
 
     blockedReason(body) {

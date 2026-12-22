@@ -6,6 +6,7 @@ import { createCache } from "./api/cache.ts";
 import type { NoteCache } from "./api/cache.ts";
 import {
   IMAGE_SAVE_ERROR_PREFIX,
+  refreshDisplayedMedia,
   startImageCleanup,
   uploadImageDraft,
 } from "./app-images.ts";
@@ -423,4 +424,206 @@ test("代码块/普通文本里的同串不阻止预览释放，真实 Markdown/
   editor.forget(ref);
   assert.equal(image.drafts().size, 0);
   stop();
+});
+
+class FakeElement {
+  readonly tagName: string;
+  readonly classes: string[];
+  readonly attributes = new Map<string, string>();
+  readonly children: FakeElement[] = [];
+  textContent: string | null = null;
+  clicks = 0;
+  onClick: (() => void) | null = null;
+
+  constructor(tagName: string, classes: string[] = [], attributes: Record<string, string> = {}) {
+    this.tagName = tagName;
+    this.classes = classes;
+    for (const [name, value] of Object.entries(attributes)) {
+      this.attributes.set(name, value);
+    }
+  }
+
+  append(...children: FakeElement[]): FakeElement {
+    this.children.push(...children);
+    return children[0]!;
+  }
+
+  getAttribute(name: string): string | null {
+    return this.attributes.get(name) ?? null;
+  }
+
+  setAttribute(name: string, value: string): void {
+    this.attributes.set(name, value);
+  }
+
+  removeAttribute(name: string): void {
+    this.attributes.delete(name);
+  }
+
+  click(): void {
+    this.clicks += 1;
+    this.onClick?.();
+  }
+
+  querySelectorAll(selector: string): unknown[] {
+    const out: FakeElement[] = [];
+    const visit = (node: FakeElement): void => {
+      for (const child of node.children) {
+        if (matches(child, selector)) {
+          out.push(child);
+        }
+        visit(child);
+      }
+    };
+    visit(this);
+    return out;
+  }
+
+  querySelector(selector: string): unknown | null {
+    return this.querySelectorAll(selector)[0] ?? null;
+  }
+}
+
+function matches(element: FakeElement, selector: string): boolean {
+  if (selector.startsWith(".")) {
+    return element.classes.includes(selector.slice(1));
+  }
+  return element.tagName === selector;
+}
+
+function placeholderFor(url: string, withActions: boolean): {
+  root: FakeElement;
+  retry: FakeElement | null;
+} {
+  const root = new FakeElement("div");
+  const placeholder = root.append(
+    new FakeElement("div", ["block-editor__image-placeholder"]),
+  );
+  const code = placeholder.append(
+    new FakeElement("code", ["block-editor__image-placeholder-url"]),
+  );
+  code.textContent = url;
+  if (!withActions) {
+    return { root, retry: null };
+  }
+  const actions = placeholder.append(
+    new FakeElement("div", ["block-editor__image-placeholder-actions"]),
+  );
+  const retry = actions.append(new FakeElement("button"));
+  actions.append(new FakeElement("button"), new FakeElement("button"));
+  return { root, retry };
+}
+
+test("外部图片刷新只改 DOM src 并保留原查询串和片段，同令牌不重复改", () => {
+  const root = new FakeElement("div");
+  const matching = root.append(
+    new FakeElement("img", [], {
+      src: "http://media.localhost/笔记/assets/a.png?raw=1#片段",
+    }),
+  );
+  const other = root.append(
+    new FakeElement("img", [], { src: "http://media.localhost/笔记/assets/b.png" }),
+  );
+
+  assert.equal(
+    refreshDisplayedMedia(root as unknown as ParentNode, "笔记/assets/a.png", 7),
+    false,
+  );
+  assert.equal(
+    matching.getAttribute("src"),
+    "http://media.localhost/笔记/assets/a.png?raw=1&_bonbon_media=7#片段",
+  );
+  assert.equal(other.getAttribute("src"), "http://media.localhost/笔记/assets/b.png");
+
+  const before = matching.getAttribute("src");
+  refreshDisplayedMedia(root as unknown as ParentNode, "笔记/assets/a.png", 7);
+  assert.equal(matching.getAttribute("src"), before);
+
+  refreshDisplayedMedia(root as unknown as ParentNode, "笔记/assets/a.png", 8);
+  assert.equal(
+    matching.getAttribute("src"),
+    "http://media.localhost/笔记/assets/a.png?raw=1&_bonbon_media=8#片段",
+  );
+});
+
+test("编辑模式失败占位符点重试并刷新新图片，阅读模式无重试按钮时返回需临时切编辑", () => {
+  const displayUrl = "http://media.localhost/笔记/assets/a.png";
+  const edit = placeholderFor(displayUrl, true)!;
+  edit.retry!.onClick = () => {
+    edit.root.append(new FakeElement("img", [], { src: displayUrl }));
+  };
+
+  assert.equal(
+    refreshDisplayedMedia(edit.root as unknown as ParentNode, "笔记/assets/a.png", 9),
+    false,
+  );
+  assert.equal(edit.retry!.clicks, 1);
+  const images = edit.root.querySelectorAll("img") as FakeElement[];
+  assert.equal(images.length, 1);
+  assert.equal(
+    images[0]!.getAttribute("src"),
+    "http://media.localhost/笔记/assets/a.png?_bonbon_media=9",
+  );
+
+  const read = placeholderFor(displayUrl, false);
+  assert.equal(
+    refreshDisplayedMedia(read.root as unknown as ParentNode, "笔记/assets/a.png", 10),
+    true,
+  );
+  assert.equal(read.root.querySelectorAll("img").length, 0);
+
+  // 模拟临时切到编辑渲染后出现操作区，再点重试。
+  const placeholder = read.root.children[0]!;
+  const actions = placeholder.append(
+    new FakeElement("div", ["block-editor__image-placeholder-actions"]),
+  );
+  const retry = actions.append(new FakeElement("button"));
+  actions.append(new FakeElement("button"), new FakeElement("button"));
+  assert.equal(
+    refreshDisplayedMedia(read.root as unknown as ParentNode, "笔记/assets/a.png", 10),
+    false,
+  );
+  assert.equal(retry.clicks, 1);
+});
+
+test("外部图片刷新忽略不匹配的占位符与图片，不触碰其他路径", () => {
+  const { root, retry } = placeholderFor(
+    "http://media.localhost/笔记/assets/other.png",
+    true,
+  );
+  const image = root.append(
+    new FakeElement("img", [], { src: "http://media.localhost/笔记/assets/other.png" }),
+  );
+  assert.equal(
+    refreshDisplayedMedia(root as unknown as ParentNode, "笔记/assets/a.png", 11),
+    false,
+  );
+  assert.equal(retry!.clicks, 0);
+  assert.equal(
+    image.getAttribute("src"),
+    "http://media.localhost/笔记/assets/other.png",
+  );
+});
+
+test("重试后新图片异步挂载时，下一帧同令牌刷新会补上刷新令牌且不重复改写", () => {
+  const displayUrl = "http://media.localhost/笔记/assets/a.png";
+  const edit = placeholderFor(displayUrl, true)!;
+  assert.equal(
+    refreshDisplayedMedia(edit.root as unknown as ParentNode, "笔记/assets/a.png", 12),
+    false,
+  );
+  assert.equal(edit.retry!.clicks, 1);
+  assert.equal(edit.root.querySelectorAll("img").length, 0);
+
+  // 模拟 React 异步提交：占位符移除、新图片随后挂载；下一帧用同一令牌补刷新。
+  edit.root.children.splice(0, edit.root.children.length);
+  const image = edit.root.append(new FakeElement("img", [], { src: displayUrl }));
+  refreshDisplayedMedia(edit.root as unknown as ParentNode, "笔记/assets/a.png", 12);
+  assert.equal(
+    image.getAttribute("src"),
+    "http://media.localhost/笔记/assets/a.png?_bonbon_media=12",
+  );
+  const after = image.getAttribute("src");
+  refreshDisplayedMedia(edit.root as unknown as ParentNode, "笔记/assets/a.png", 12);
+  assert.equal(image.getAttribute("src"), after);
 });

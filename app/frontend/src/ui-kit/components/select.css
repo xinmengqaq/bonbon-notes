@@ -25,6 +25,14 @@
   outline-offset: 2px;
 }
 .ui-select__field:disabled { opacity: .6; cursor: default; }
+.ui-select__field[aria-invalid="true"] {
+  border-color: var(--danger);
+  background: color-mix(in srgb, var(--danger-soft) 55%, var(--surface));
+}
+.ui-select__field[aria-invalid="true"]:focus-visible {
+  border-color: var(--danger);
+  outline-color: var(--danger);
+}
 
 .ui-select > svg {
   position: absolute;
