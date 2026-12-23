@@ -28,10 +28,14 @@ const (
 	ImageDecodeFailed Code = 3003
 	CoverMissing      Code = 3004
 
-	ConfigCorrupted Code = 4001
-	BootFailed      Code = 4002
-	RootNotWritable Code = 4003
-	SettingsInvalid Code = 4004
+	ConfigCorrupted  Code = 4001
+	BootFailed       Code = 4002
+	RootNotWritable  Code = 4003
+	SettingsInvalid  Code = 4004
+	ProjectsRead     Code = 4005
+	ProjectChanged   Code = 4006
+	ProjectDuplicate Code = 4007
+	ProjectsWrite    Code = 4008
 
 	DialogFailed        Code = 5001
 	PlatformFailed      Code = 5002

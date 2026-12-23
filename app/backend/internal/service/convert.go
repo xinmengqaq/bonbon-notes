@@ -13,6 +13,7 @@ import (
 	"tangzhi/internal/library"
 	"tangzhi/internal/media"
 	"tangzhi/internal/note"
+	"tangzhi/internal/projects"
 	"tangzhi/internal/settings"
 	"tangzhi/internal/tags"
 	"tangzhi/internal/txn"
@@ -66,6 +67,14 @@ func codeOf(err error) errs.Code {
 		return errs.ConfigCorrupted
 	case errors.Is(err, boot.ErrBackupFailed), errors.Is(err, boot.ErrSaveConfig):
 		return errs.WriteFailed
+	case errors.Is(err, projects.ErrRead):
+		return errs.ProjectsRead
+	case errors.Is(err, projects.ErrChanged):
+		return errs.ProjectChanged
+	case errors.Is(err, projects.ErrDuplicate):
+		return errs.ProjectDuplicate
+	case errors.Is(err, projects.ErrWrite):
+		return errs.ProjectsWrite
 	case errors.Is(err, settings.ErrInvalidTheme), errors.Is(err, settings.ErrInvalidCodeBlock):
 		return errs.SettingsInvalid
 	case errors.Is(err, library.ErrUnavailable):

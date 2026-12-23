@@ -1,7 +1,7 @@
 import type { CacheChange, NoteCache } from "../../api/cache.ts";
 import type { Outcome } from "../../shared/call.ts";
 import { messageOf } from "../../shared/errors.ts";
-import type { ListFoldersData, Note } from "../../shared/types.ts";
+import type { ListFoldersData, CachedNote, Note } from "../../shared/types.ts";
 import { collectFolderPaths, expandAncestors, parentDirOf } from "./tree.ts";
 
 /** 目录里一行要显示的东西；摘要、日期、搜索文本都是算出来的，不落盘。 */
@@ -71,7 +71,7 @@ const EXCERPT_CHARS = 80;
 const MISSING_TITLE = "没有标题";
 
 /** 新改的在前；时间缺失或坏掉的排最后。 */
-function compareUpdated(a: Note, b: Note): number {
+function compareUpdated(a: CachedNote, b: CachedNote): number {
   const left = timeOf(a.updated);
   const right = timeOf(b.updated);
   if (left === right) {
@@ -81,7 +81,7 @@ function compareUpdated(a: Note, b: Note): number {
 }
 
 /** 按更新时间倒序的路径序；时间相同保留传入顺序（刷新时保留当前顺序）。 */
-function sortPaths(notes: Note[], currentIndex?: Map<string, number>): string[] {
+function sortPaths(notes: CachedNote[], currentIndex?: Map<string, number>): string[] {
   return notes
     .map((note, index) => ({ note, index }))
     .sort((a, b) => {
@@ -139,7 +139,7 @@ export function createLibraryStore(
   let order: string[] = [];
   let initialized = false;
   const listeners = new Set<() => void>();
-  const bodyCache = new Map<string, BodyFields & { body: string }>();
+  const bodyCache = new Map<string, BodyFields & { body: string; preview?: true }>();
   // 展开状态只记折叠的路径：新出现的目录默认展开，首次载入自然全部展开；换库随新 store 清空。
   let collapsed = new Set<string>();
   let reveal: LibraryReveal | null = null;
@@ -173,24 +173,28 @@ export function createLibraryStore(
       return { ok: false, code: 0, message: messageOf(undefined) };
     }
   }
-
-  function bodyOf(note: Note): BodyFields {
+  function bodyOf(note: CachedNote): BodyFields {
+    if (note.body === undefined) {
+      const cached = bodyCache.get(note.path);
+      if (cached?.preview && cached.body === note.preview) return cached;
+      const fields = {preview:true as const,body:note.preview, excerpt:excerptOf(note.preview), searchBody:""};
+      bodyCache.set(note.path,fields);
+      return fields;
+    }
     const cached = bodyCache.get(note.path);
-    if (cached !== undefined && cached.body === note.body) {
+    if (cached !== undefined && !cached.preview && cached.body === note.body) {
       return cached;
     }
     const fields = deriveBody(note.path, note.body);
     bodyCache.set(note.path, { body: note.body, ...fields });
     return fields;
   }
-
-  function rowsOf(byPath: Map<string, Note>): NoteRow[] {
+  function rowsOf(byPath: Map<string, CachedNote>): NoteRow[] {
     return order.map((path) => {
       const note = byPath.get(path)!;
       return rowOfWithBody(note, now(), bodyOf(note));
     });
   }
-
   function applyCacheChange(change?: CacheChange): void {
     if (change === undefined) {
       return;
@@ -432,7 +436,7 @@ function rowOf(note: Note, now: Date): NoteRow {
   return rowOfWithBody(note, now, defaultDeriver(note.path, note.body));
 }
 
-function rowOfWithBody(note: Note, now: Date, body: BodyFields): NoteRow {
+function rowOfWithBody(note: CachedNote, now: Date, body: BodyFields): NoteRow {
   const title = note.title.trim() === "" ? MISSING_TITLE : note.title.trim();
   return {
     id: note.id,
@@ -485,7 +489,8 @@ export function excerptOf(body: string): string {
     .replace(/\|/g, " ")
     .replace(/\s+/g, " ")
     .trim();
-  const chars = Array.from(text);
+  const chars: string[] = [];
+  for (const ch of text) { chars.push(ch); if (chars.length > EXCERPT_CHARS) break; }
   if (chars.length <= EXCERPT_CHARS) {
     return text;
   }

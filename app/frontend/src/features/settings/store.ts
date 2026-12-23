@@ -9,12 +9,7 @@ import {
   type UpdateCheckResult,
 } from "./update.ts";
 
-export type SettingsTab = "appearance" | "workspace" | "about";
-
-export type WorkspaceActionResult =
-  | { status: "done" }
-  | { status: "cancelled" }
-  | { status: "failed"; message: string };
+export type SettingsTab = "appearance" | "about";
 
 export type UpdateState =
   | { status: "idle" }
@@ -35,9 +30,6 @@ export interface SettingsState {
   update: UpdateState;
   platform: PlatformInfo | null;
   download: UpdateDownloadState;
-  workspaceBusy: "change" | "unbind" | null;
-  workspaceError: string | null;
-  confirmUnbind: boolean;
   linkError: string | null;
   repoUrl: string;
 }
@@ -60,8 +52,6 @@ export interface SettingsDeps {
     signal: AbortSignal,
   ) => Promise<Outcome<UpdateDownloadResult | null>>;
   openInstaller?: () => Promise<Outcome<unknown>>;
-  changeWorkspace?: () => Promise<WorkspaceActionResult>;
-  unbindWorkspace?: () => Promise<WorkspaceActionResult>;
 }
 
 export interface SettingsStore {
@@ -78,12 +68,6 @@ export interface SettingsStore {
   openInstaller(): Promise<void>;
   /** 调外部浏览器打开仓库或发布页；失败留在关于页内联提示。 */
   openExternal(url: string): Promise<void>;
-  /** 更换工作区：先由 app 编排 flush、选夹与重建会话。 */
-  changeWorkspace(): Promise<void>;
-  requestUnbind(): void;
-  cancelUnbind(): void;
-  /** 确认解除绑定：先由 app 编排 flush 与 unbindRoot，再重建会话。 */
-  unbindWorkspace(): Promise<void>;
   subscribe(listener: () => void): () => void;
 }
 
@@ -94,15 +78,12 @@ function initialState(repoUrl: string): SettingsState {
     update: { status: "idle" },
     platform: null,
     download: { status: "idle" },
-    workspaceBusy: null,
-    workspaceError: null,
-    confirmUnbind: false,
     linkError: null,
     repoUrl,
   };
 }
 
-/** 设置弹窗状态：三个分页、主题以外的关于页操作与工作区动作的忙碌/错误。 */
+/** 设置弹窗状态：外观与关于页操作。 */
 export function createSettingsStore(deps: SettingsDeps = {}): SettingsStore {
   const repoUrl = deps.repoUrl ?? GITHUB_REPO_URL;
   let state = initialState(repoUrl);
@@ -357,44 +338,6 @@ export function createSettingsStore(deps: SettingsDeps = {}): SettingsStore {
     patch({ linkError: null });
   }
 
-  async function runWorkspace(
-    kind: "change" | "unbind",
-    action: (() => Promise<WorkspaceActionResult>) | undefined,
-  ): Promise<void> {
-    if (state.workspaceBusy !== null) {
-      return;
-    }
-    set({ ...state, workspaceBusy: kind, workspaceError: null, confirmUnbind: false });
-    let result: WorkspaceActionResult;
-    try {
-      result =
-        action === undefined
-          ? { status: "failed", message: messageOf(undefined) }
-          : await action();
-    } catch {
-      result = { status: "failed", message: messageOf(undefined) };
-    }
-    if (result.status === "done") {
-      updateToken += 1;
-      cancelDownload();
-      set({
-        ...state,
-        open: false,
-        download: { status: "idle" },
-        workspaceBusy: null,
-        workspaceError: null,
-        confirmUnbind: false,
-        linkError: null,
-      });
-      return;
-    }
-    if (result.status === "cancelled") {
-      set({ ...state, workspaceBusy: null, workspaceError: null });
-      return;
-    }
-    set({ ...state, workspaceBusy: null, workspaceError: result.message });
-  }
-
   return {
     get() {
       return state;
@@ -412,15 +355,13 @@ export function createSettingsStore(deps: SettingsDeps = {}): SettingsStore {
         tab: "appearance",
         update: { status: "idle" },
         download: { status: "idle" },
-        workspaceError: null,
-        confirmUnbind: false,
         linkError: null,
       });
       void ensurePlatform();
     },
 
     close() {
-      if (!state.open || state.workspaceBusy !== null) {
+      if (!state.open) {
         return;
       }
       updateToken += 1;
@@ -429,8 +370,6 @@ export function createSettingsStore(deps: SettingsDeps = {}): SettingsStore {
         ...state,
         open: false,
         download: { status: "idle" },
-        confirmUnbind: false,
-        workspaceError: null,
         linkError: null,
       });
     },
@@ -462,28 +401,6 @@ export function createSettingsStore(deps: SettingsDeps = {}): SettingsStore {
         return;
       }
       set({ ...state, linkError: null });
-    },
-
-    changeWorkspace() {
-      return runWorkspace("change", deps.changeWorkspace);
-    },
-
-    requestUnbind() {
-      if (state.workspaceBusy !== null) {
-        return;
-      }
-      set({ ...state, confirmUnbind: true, workspaceError: null });
-    },
-
-    cancelUnbind() {
-      if (!state.confirmUnbind) {
-        return;
-      }
-      set({ ...state, confirmUnbind: false });
-    },
-
-    unbindWorkspace() {
-      return runWorkspace("unbind", deps.unbindWorkspace);
     },
 
     subscribe(listener) {

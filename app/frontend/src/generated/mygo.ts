@@ -77,6 +77,14 @@ export interface DuplicateItemsInput {
   items: DuplicateItemTarget[];
 }
 
+export interface Entry {
+  id: string;
+  name: string;
+  path: string;
+  pinned: boolean;
+  lastOpenedAt: number;
+}
+
 export interface Fonts {
   body: string;
   code: string;
@@ -191,6 +199,13 @@ export interface PrecheckItemsInput {
   items: ItemTarget[];
 }
 
+export interface ReadNoteInput {
+  gen: number;
+  id: string;
+  path: string;
+  baseMtime: number;
+}
+
 /** RenameFolderInput 是 RenameFolder 的入参：库根相对目录路径、新名称、确认指纹与发起时的库代际。 */
 export interface RenameFolderInput {
   path: string;
@@ -225,6 +240,11 @@ export interface SaveInput {
   body: string;
   baseMtime: number;
   gen: number;
+}
+
+export interface SearchBatchInput {
+  query: string;
+  targets: ReadNoteInput[];
 }
 
 /** SettingsInput 是 UpdateSettings 的入参：主题与代码块偏好。 */
@@ -270,6 +290,7 @@ export interface WatchEvent {
 
 export const Service = {
   bootState: bind<[], Result>("Service.BootState", () => []),
+  catalog: bind<[], Result>("Service.Catalog", () => []),
   /** CopyItems 复制笔记与文件夹到目标目录：笔记新 id/标签/独立封面，文件夹完整暂存核对后一次发布，失败不留半成品。 */
   copyItems: bind<[CopyItemsInput], Result>("Service.CopyItems", (in_: CopyItemsInput) => [in_]),
   /** Create 带封面时写封面 + 写 md 一次事务；没有封面仍是单文件原子写。 */
@@ -306,6 +327,7 @@ export const Service = {
   list: bind<[], Result>("Service.List", () => []),
   /** ListFolders 返回当前库的可信目录枚举；只读，不写盘。 */
   listFolders: bind<[ListFoldersInput], Result>("Service.ListFolders", (in_: ListFoldersInput) => [in_]),
+  listProjects: bind<[], Result>("Service.ListProjects", () => []),
   /**
    * MoveItems 移动笔记与文件夹：锁内一次核验，笔记在事务里改路径，文件夹先改目录名再在事务里固定 id/改写引用；
    * 全部成功后才更新索引与监听基线。
@@ -315,21 +337,28 @@ export const Service = {
   openExternal: bind<[string], Result>("Service.OpenExternal", (url: string) => [url]),
   /** OpenNoteMenu 在右键处弹笔记的原生菜单，返回 edit / duplicate / delete，空串表示没选。 */
   openNoteMenu: bind<[NoteMenuInput], Result>("Service.OpenNoteMenu", (in_: NoteMenuInput) => [in_]),
+  openProject: bind<[Entry, number], Result>("Service.OpenProject", (previous: Entry, gen: number) => [previous, gen]),
   /** OpenUpdateInstaller 打开最近一次下载成功的安装包；不接收前端传路径，避免打开任意文件。 */
   openUpdateInstaller: bind<[], Result>("Service.OpenUpdateInstaller", () => []),
   /** OpenWorkspaceFolder 用系统文件管理器打开当前库根目录；只读，不写盘。 */
   openWorkspaceFolder: bind<[OpenWorkspaceFolderInput], Result>("Service.OpenWorkspaceFolder", (in_: OpenWorkspaceFolderInput) => [in_]),
   /** PickRoot 取消时返回 nil，不是失败。 */
   pickRoot: bind<[], Result>("Service.PickRoot", () => []),
+  pinProject: bind<[Entry], Result>("Service.PinProject", (previous: Entry) => [previous]),
   /** PlatformInfo 检测当前 Windows 版本与架构，用来在关于页显示并匹配安装包。 */
   platformInfo: bind<[], Result>("Service.PlatformInfo", () => []),
   /** PrecheckItems 只读预检移动或复制：不写盘，列出重名冲突、无需移动、夹内/外部引用问题与归并后的数量。 */
   precheckItems: bind<[PrecheckItemsInput], Result>("Service.PrecheckItems", (in_: PrecheckItemsInput) => [in_]),
+  readNote: bind<[ReadNoteInput], Result>("Service.ReadNote", (in_: ReadNoteInput) => [in_]),
+  relocateProject: bind<[Entry], Result>("Service.RelocateProject", (previous: Entry) => [previous]),
+  rememberProject: bind<[number], Result>("Service.RememberProject", (gen: number) => [gen]),
+  removeProject: bind<[Entry], Result>("Service.RemoveProject", (previous: Entry) => [previous]),
   /**
    * RenameFolder 在同深度重命名文件夹：先核验确认指纹并固定夹内无显式 id 笔记的 id（同一事务），再改目录名；
    * 有外部笔记引用夹内资源或目录不安全时整夹不动。
    */
   renameFolder: bind<[RenameFolderInput], Result>("Service.RenameFolder", (in_: RenameFolderInput) => [in_]),
+  renameProject: bind<[Entry, string], Result>("Service.RenameProject", (previous: Entry, name: string) => [previous, name]),
   /** RetryPendingRoot 重试一个待恢复库根的恢复流程，不改变当前启用的库根。 */
   retryPendingRoot: bind<[string], Result>("Service.RetryPendingRoot", (path: string) => [path]),
   /** RevealItem 在系统文件管理器中定位库内已存在对象；只读，不写盘。 */
@@ -338,6 +367,8 @@ export const Service = {
   saveBody: bind<[SaveInput], Result>("Service.SaveBody", (in_: SaveInput) => [in_]),
   /** SaveImage 立刻把正文插图落盘，返回相对路径；插图不进事务。 */
   saveImage: bind<[ImageInput], Result>("Service.SaveImage", (in_: ImageInput) => [in_]),
+  searchBodies: bind<[SearchBatchInput], Result>("Service.SearchBodies", (in_: SearchBatchInput) => [in_]),
+  showProject: bind<[Entry], Result>("Service.ShowProject", (previous: Entry) => [previous]),
   /** UnbindRoot 解除当前工作区绑定，不删除文件，也不丢待恢复列表。 */
   unbindRoot: bind<[], Result>("Service.UnbindRoot", () => []),
   /** UpdateFonts 仅在上次确认的偏好仍有效时更新。 */

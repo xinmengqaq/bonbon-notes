@@ -22,6 +22,7 @@ type Note struct {
 	// MTime 是文件的修改时间（Unix 毫秒）；SaveBody 拿它认出外部改动。
 	MTime int64 `json:"mtime"`
 
+	index *bodyIndex
 	extra map[string]any // frontmatter 里别的工具写的键，Render 写回时带上
 }
 

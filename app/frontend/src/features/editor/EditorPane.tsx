@@ -1,5 +1,5 @@
 import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import { DocumentEditor } from "md-blockkit";
+import type { DocumentEditor as EditorComponent } from "md-blockkit/editor";
 import type { DocumentEditorHandle, ImageDraft } from "md-blockkit";
 import { noteKey, targetOfNote } from "../../shared/target.ts";
 import type { Note, NoteRef, NoteTarget } from "../../shared/types.ts";
@@ -16,6 +16,7 @@ import type { createViewport } from "./viewport.ts";
 import "./editor.css";
 
 export interface EditorPaneProps {
+  DocumentEditor: typeof EditorComponent;
   viewport: ReturnType<typeof createViewport>;
   blossom: boolean;
   /** 正在编辑的正文，归 editor/store.ts。 */
@@ -38,6 +39,7 @@ export interface EditorPaneProps {
 
 /** 纸面与正文。整页只有一个 DocumentEditor 实例，切页签只换 value。 */
 export function EditorPane({
+  DocumentEditor,
   viewport,
   blossom,
   store,
@@ -136,7 +138,7 @@ export function EditorPane({
             onChange={(next) => onEdit(targetOfNote(note), next)}
             onEditorEvent={(event) => {
               if (event.type === "input" || (event.type === "document" && event.source !== "external")) {
-                syncWordCount();
+                scheduleWordCountSync();
                 return;
               }
               if (event.type === "blur" || (event.type === "document" && event.source === "external")) {

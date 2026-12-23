@@ -44,7 +44,7 @@
   margin-bottom: 10px;
 }
 
-.shell__panel { height: 100%; }
+.shell__panel { flex: 1; min-height: 0; }
 
 .shell__section.icon-btn {
   width: 34px;
@@ -88,6 +88,8 @@
 }
 
 .shell__sidebar {
+  display: flex;
+  flex-direction: column;
   position: relative;
   z-index: 1;
   grid-area: sidebar;

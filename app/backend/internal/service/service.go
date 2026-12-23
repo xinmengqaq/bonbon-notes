@@ -43,6 +43,7 @@ type Service struct {
 	rootGen       uint64              // 每次换根递增；等待写锁的旧请求据此判定过期
 	paths         map[string][]string // id → 相对路径，List() 重建；重复 id 按路径各留一份
 	seen          map[string]note.Note
+	catalogMode   bool
 	pendingRoots  []string // 尚未完成恢复的根，来自 boot 配置
 	pendingKnown  bool     // pendingRoots 是可信列表（配置读失败时为 false）
 	bootRecovered bool     // 启动恢复真正回滚过；BootState 第一次读取时消费
@@ -108,6 +109,7 @@ func (s *Service) setRoot(root string) uint64 {
 	s.mu.Lock()
 	// 索引跟着根一起换：换库后旧 id 不能在新库的同名路径上解析。
 	s.root, s.paths = nil, nil
+	s.catalogMode = false
 	s.seen = map[string]note.Note{}
 	s.rootGen++
 	gen := s.rootGen

@@ -1,0 +1,40 @@
+.library__skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.skeleton {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  min-height: 28px;
+  padding: 3px 10px;
+}
+
+.skeleton__cover {
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  border-radius: var(--radius-2xs);
+  background: var(--surface-sunken);
+  animation: var(--motion-pulse-soft);
+}
+
+.skeleton__line {
+  flex: 0 0 auto;
+  height: 8px;
+  border-radius: var(--radius-full);
+  background: var(--surface-sunken);
+  animation: var(--motion-pulse-soft);
+}
+
+.skeleton__line--title {
+  width: 42%;
+  height: 9px;
+  margin-right: auto;
+}
+
+.skeleton__line--meta {
+  width: 18%;
+}

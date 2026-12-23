@@ -21,6 +21,6 @@ export function parseNoteKey(key: string): NoteRef | null {
   return path === "" || id === "" ? null : { id, path };
 }
 
-export function targetOfNote(note: Note): NoteTarget {
+export function targetOfNote(note: Pick<Note,"id"|"path"|"mtime">): NoteTarget {
   return { id: note.id, path: note.path, baseMtime: note.mtime };
 }

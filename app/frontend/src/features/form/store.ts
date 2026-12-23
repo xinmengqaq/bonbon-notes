@@ -1,6 +1,6 @@
 import type { Outcome } from "../../shared/call.ts";
 import { messageOf } from "../../shared/errors.ts";
-import type { Note, NoteTarget } from "../../shared/types.ts";
+import type { CachedNote, Note, NoteTarget } from "../../shared/types.ts";
 
 /** 新建一篇；标题、标签、封面与目标目录（"" 为根目录）一次发出，id 与库代际由 api 生成。 */
 export type CreateNote = (
@@ -56,7 +56,7 @@ export interface FormState {
 export interface FormStore {
   get(): FormState;
   /** 用当前副本预填并捕获打开时的目标快照；提交中不接受新的打开请求。 */
-  open(note: Note, target: NoteTarget): void;
+  open(note: CachedNote, target: NoteTarget): void;
   /** 打开空白表单新建一篇；dir 为目标目录（"" 为根目录），null 表示跨目录选择必须先选位置。 */
   openCreate(dir?: string | null): void;
   /** 新建时切换目标目录；未选位置（null）时不能提交。 */

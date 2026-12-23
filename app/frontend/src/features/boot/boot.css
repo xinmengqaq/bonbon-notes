@@ -99,7 +99,7 @@
   text-align: left;
 }
 
-/* 待恢复库根：启动页卡片与设置工作区页共用的小区块。 */
+/* 待恢复库根：启动页卡片与项目管理框共用的小区块。 */
 .recovery {
   display: flex;
   flex-direction: column;
@@ -155,8 +155,4 @@
 
 .recovery__retry {
   white-space: nowrap;
-}
-
-.recovery__error {
-  width: 100%;
 }

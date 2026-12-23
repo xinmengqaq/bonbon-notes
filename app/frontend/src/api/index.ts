@@ -1,3 +1,4 @@
+import type { Project } from "../shared/types.ts";
 import type { Fonts } from "../generated/mygo.ts";
 import { Service, events as mygoEvents } from "../generated/mygo.ts";
 import { call } from "../shared/call.ts";
@@ -14,7 +15,7 @@ import {
 } from "../shared/errors.ts";
 import type {
   BootState,
-  ListData,
+  CatalogEntry, BodyMatches, ListData,
   Note,
   NoteTarget,
   PlatformInfo,
@@ -51,11 +52,11 @@ export function createApi(initialGen = 0, hooks: MutationHooks = {}) {
   let gen = initialGen;
 
   /** 整库读入；笔记副本从这里来。 */
-  function list(): Promise<Outcome<ListData>> {
-    return call<ListData>(Service.list());
-  }
-
-  const cache = createCache(list, () => gen);
+  const cache = createCache(
+    () => call<{gen: number; notes: CatalogEntry[]}>(Service.catalog()),
+    () => gen,
+    ({id,path,mtime}) => call<Note>(Service.readNote({id,path,gen,baseMtime:mtime})),
+  );
   const mutations = createMutations(
     cache,
     {
@@ -103,6 +104,9 @@ export function createApi(initialGen = 0, hooks: MutationHooks = {}) {
 
   return {
     /** 当前会话的库代际；初始会话在 BootState 给出后同步，换库新会话直接带入 PickRoot 的代际。 */
+    searchBodies: (query: string, targets: NoteTarget[]) => call<BodyMatches>(
+      Service.searchBodies({query, targets: targets.map(target => ({...target,gen}))}),
+    ),
     gen: (): number => gen,
     setGen: (next: number): void => {
       gen = next;
@@ -111,6 +115,14 @@ export function createApi(initialGen = 0, hooks: MutationHooks = {}) {
     dispose: (): void => {
       gen = 0;
     },
+    listProjects: () => call<Project[]>(Service.listProjects()),
+    rememberProject: (gen: number) => call<Project[]>(Service.rememberProject(gen)),
+    openProject: (project: Project, gen: number) => call<RootInfo>(Service.openProject(project, gen)),
+    renameProject: (project: Project, name: string) => call<Project[]>(Service.renameProject(project, name)),
+    pinProject: (project: Project) => call<Project[]>(Service.pinProject(project)),
+    removeProject: (project: Project) => call<Project[]>(Service.removeProject(project)),
+    relocateProject: (project: Project) => call<Project[] | null>(Service.relocateProject(project)),
+    showProject: (project: Project) => call<unknown>(Service.showProject(project)),
     bootState: (): Promise<Outcome<BootState>> => call(Service.bootState()),
     /** 取消时 data 是 null，不是失败。 */
     pickRoot: (): Promise<Outcome<RootInfo | null>> => call(Service.pickRoot()),
@@ -156,7 +168,7 @@ export function createApi(initialGen = 0, hooks: MutationHooks = {}) {
     /** 订阅下载进度事件；返回退订函数。 */
     subscribeUpdateProgress: (listener: (progress: UpdateProgress) => void): (() => void) =>
       mygoEvents.updateProgress.on(listener),
-    list,
+    list: () => call<ListData>(Service.list()),
     /** 笔记副本：全前端只此一份，目录、搜索、页签都从它取。 */
     cache,
     /** 外部改动事件：订阅后按规则更新副本，再交给 app 同步编辑器与页签。 */

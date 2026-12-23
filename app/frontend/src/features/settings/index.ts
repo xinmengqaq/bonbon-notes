@@ -10,7 +10,6 @@ export type {
   SettingsTab,
   UpdateDownloadState,
   UpdateState,
-  WorkspaceActionResult,
 } from "./store.ts";
 export {
   applyCodeBlock,

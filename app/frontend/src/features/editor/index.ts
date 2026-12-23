@@ -4,3 +4,5 @@ export { createEditorStore, formatStamp, wordCountDirection } from "./store.ts";
 export type { EditorStore, NoteStamp, WordCountDirection, WordCountSample } from "./store.ts";
 
 export { createViewport } from "./viewport.ts";
+
+export const loadEditor = () => import("md-blockkit/editor");

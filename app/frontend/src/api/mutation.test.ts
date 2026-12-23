@@ -4,7 +4,7 @@ import type { NoteRefInput, MetaInput, SaveInput } from "../generated/mygo.ts";
 import type { Outcome } from "../shared/call.ts";
 import { noteKey, parseNoteKey, targetOfNote } from "../shared/target.ts";
 import type { Note, NoteTarget } from "../shared/types.ts";
-import { createNoteActions, removeNote, runLibraryMenuAction } from "../app-actions.ts";
+import { createNoteActions, removeNote, runLibraryMenuAction } from "../app/actions/index.ts";
 import { createAutosaveStore } from "../features/autosave/store.ts";
 import { createEditorStore } from "../features/editor/store.ts";
 import { createFormStore } from "../features/form/store.ts";

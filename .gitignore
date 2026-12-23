@@ -5,3 +5,6 @@ build/
 mygo_windows_*.syso
 
 *.tmp
+
+docs/tts/
+docs/糖纸真实产品演示/

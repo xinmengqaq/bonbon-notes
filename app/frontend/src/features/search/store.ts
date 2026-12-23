@@ -83,11 +83,12 @@ function fieldScore(text: string, needle: string, weight: number): number {
   return -1;
 }
 
-function rowScore(row: SearchRow, needle: string): number {
+function rowScore(row: SearchRow, needle: string, quality?: number): number {
   return Math.max(
     fieldScore(row.searchTitle, needle, FIELD_TITLE),
     fieldScore(row.searchTags, needle, FIELD_TAGS),
     fieldScore(row.searchBody, needle, FIELD_BODY),
+    quality === undefined ? -1 : FIELD_BODY + quality * QUALITY_PREFIX,
   );
 }
 
@@ -101,13 +102,13 @@ function timeOf(iso: string): number {
  * 所以目录无搜索词时的「最近更新」顺序与手动刷新排序行为不受影响。
  * orderRows 不修改传入数组，不持有副本、不调后端。
  */
-export function orderRows<T extends SearchRow>(rows: readonly T[], query: string): T[] {
+export function orderRows<T extends SearchRow>(rows: readonly T[], query: string, scoreOf?: (row:T)=>number | undefined): T[] {
   const needle = query.trim().toLowerCase();
   if (needle === "") {
     return [...rows];
   }
   return rows
-    .map((row, index) => ({ row, index, score: rowScore(row, needle) }))
+    .map((row, index) => ({ row, index, score: rowScore(row, needle, scoreOf?.(row)) }))
     .filter((entry) => entry.score >= 0)
     .sort((a, b) => {
       if (a.score !== b.score) {

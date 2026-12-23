@@ -17,15 +17,21 @@ const HAS_ROOT: Outcome<BootState> = {
 const PICKED: Outcome<RootInfo | null> = { ok: true, data: { path: "D:\\笔记", gen: 4 } };
 const CANCELLED: Outcome<RootInfo | null> = { ok: true, data: null };
 
+type Reported = { title: string; code: number; message: string };
+
 /** 假的后端：每次调用都返回固定的信封，可以中途换掉。 */
 function createStore(options: {
   bootState?: Outcome<BootState>;
   pickRoot?: Outcome<RootInfo | null>;
+  reported?: Reported[];
 } = {}) {
   return createBootStore({
     bootState: async () => options.bootState ?? NO_ROOT,
     pickRoot: async () => options.pickRoot ?? PICKED,
     retryPendingRoot: async () => ({ ok: true, data: null }),
+    reportFailure: (title, failure) => {
+      options.reported?.push({ title, code: failure.code, message: failure.message });
+    },
   });
 }
 
@@ -94,6 +100,7 @@ function controlled(options: {
   const bootStates = callQueue<Outcome<BootState>>();
   const retryOutcomes = callQueue<Outcome<unknown>>();
   const retried: string[] = [];
+  const reported: Reported[] = [];
   const store = createBootStore({
     bootState: () => bootStates.push(),
     pickRoot: options.pickRoot ?? (async () => PICKED),
@@ -101,8 +108,11 @@ function controlled(options: {
       retried.push(path);
       return retryOutcomes.push();
     },
+    reportFailure: (title, failure) => {
+      reported.push({ title, code: failure.code, message: failure.message });
+    },
   });
-  return { store, bootStates, retryOutcomes, retried };
+  return { store, bootStates, retryOutcomes, retried, reported };
 }
 
 async function loadInitial(
@@ -124,12 +134,9 @@ test("没有库根：进首启选夹，没有错误", async () => {
 
   assert.deepEqual(store.get(), {
     status: "picking",
-    message: null,
     pending: [],
     pendingKnown: true,
     retrying: [],
-    errors: [],
-    refreshError: null,
   });
 });
 
@@ -145,8 +152,6 @@ test("已有库根：直接进库", async () => {
     pending: [],
     pendingKnown: true,
     retrying: [],
-    errors: [],
-    refreshError: null,
   });
 });
 
@@ -168,18 +173,17 @@ test("取消选夹：停在首启页，不算失败", async () => {
 
   assert.deepEqual(store.get(), {
     status: "picking",
-    message: null,
     pending: [],
     pendingKnown: true,
     retrying: [],
-    errors: [],
-    refreshError: null,
   });
 });
 
-test("选夹失败：停在首启页，错误跟着显示", async () => {
+test("选夹失败：停在首启页，失败走统一出口不内嵌", async () => {
+  const reported: Reported[] = [];
   const store = createStore({
     pickRoot: { ok: false, code: 2003, message: "这个文件夹读不了" },
+    reported,
   });
   await store.load();
 
@@ -187,13 +191,13 @@ test("选夹失败：停在首启页，错误跟着显示", async () => {
 
   assert.deepEqual(store.get(), {
     status: "picking",
-    message: "这个文件夹读不了",
     pending: [],
     pendingKnown: true,
     retrying: [],
-    errors: [],
-    refreshError: null,
   });
+  assert.deepEqual(reported, [
+    { title: "没能打开项目", code: 2003, message: "这个文件夹读不了" },
+  ]);
 });
 
 test("选夹成功：进库", async () => {
@@ -209,8 +213,6 @@ test("选夹成功：进库", async () => {
     pending: [],
     pendingKnown: true,
     retrying: [],
-    errors: [],
-    refreshError: null,
   });
 });
 
@@ -220,6 +222,7 @@ test("失败页点重试：先回启动中，再按新的结果走", async () =>
     bootState: async () => outcome,
     pickRoot: async () => PICKED,
     retryPendingRoot: async () => ({ ok: true, data: null }),
+    reportFailure: () => {},
   });
   const seen: string[] = [];
   store.subscribe(() => {
@@ -237,8 +240,6 @@ test("失败页点重试：先回启动中，再按新的结果走", async () =>
     pending: [],
     pendingKnown: true,
     retrying: [],
-    errors: [],
-    refreshError: null,
   });
   assert.deepEqual(seen, ["failed", "loading", "ready"]);
 });
@@ -266,8 +267,6 @@ test("启动回滚信号只消费一次，没有恢复动作不提示", async ()
     pending: ["D:\\故障库"],
     pendingKnown: true,
     retrying: [],
-    errors: [],
-    refreshError: null,
   });
   assert.equal(store.takeRecovered(), true);
   assert.deepEqual(store.get(), {
@@ -277,8 +276,6 @@ test("启动回滚信号只消费一次，没有恢复动作不提示", async ()
     pending: ["D:\\故障库"],
     pendingKnown: true,
     retrying: [],
-    errors: [],
-    refreshError: null,
   });
   assert.equal(store.takeRecovered(), false);
 
@@ -294,12 +291,9 @@ test("选夹成功返回的恢复信号也进入 ready 并只提示一次", asyn
   await store.load();
   assert.deepEqual(store.get(), {
     status: "picking",
-    message: null,
     pending: [],
     pendingKnown: true,
     retrying: [],
-    errors: [],
-    refreshError: null,
   });
 
   await store.pick();
@@ -311,8 +305,6 @@ test("选夹成功返回的恢复信号也进入 ready 并只提示一次", asyn
     pending: [],
     pendingKnown: true,
     retrying: [],
-    errors: [],
-    refreshError: null,
   });
   assert.equal(store.takeRecovered(), true);
   const cleared = store.get();
@@ -337,8 +329,6 @@ test("换工作区成功同步新库根；Root.recovered 走一次性提示", as
     pending: [],
     pendingKnown: true,
     retrying: [],
-    errors: [],
-    refreshError: null,
   });
   assert.equal(store.takeRecovered(), true);
   assert.deepEqual(store.get(), {
@@ -348,8 +338,6 @@ test("换工作区成功同步新库根；Root.recovered 走一次性提示", as
     pending: [],
     pendingKnown: true,
     retrying: [],
-    errors: [],
-    refreshError: null,
   });
 
   store.setRoot("D:\\另一个库", 9);
@@ -360,8 +348,6 @@ test("换工作区成功同步新库根；Root.recovered 走一次性提示", as
     pending: [],
     pendingKnown: true,
     retrying: [],
-    errors: [],
-    refreshError: null,
   });
 });
 
@@ -373,86 +359,90 @@ test("解除绑定后回到首启选夹页，不带旧路径或错误", async ()
 
   assert.deepEqual(store.get(), {
     status: "picking",
-    message: null,
     pending: [],
     pendingKnown: true,
     retrying: [],
-    errors: [],
-    refreshError: null,
   });
   assert.equal(store.takeRecovered(), false);
 });
 
-test("启动恢复失败且被拦下：选夹页显示失败提示，不当作普通首启也不提示成功", async () => {
+test("启动恢复失败且被拦下：进入选夹页并通过 2008 阻塞提示，不当作普通首启也不提示成功", async () => {
+  const reported: Reported[] = [];
   const store = createStore({
     bootState: {
       ok: true,
       data: { root: null, gen: 4, pending: ["D:\\故障库"], pendingKnown: true },
     },
+    reported,
   });
 
   await store.load();
 
   assert.deepEqual(store.get(), {
     status: "picking",
-    message: messageOf(2008),
     pending: ["D:\\故障库"],
     pendingKnown: true,
     retrying: [],
-    errors: [],
-    refreshError: null,
   });
+  assert.deepEqual(reported, [
+    { title: "待恢复的库根", code: 2008, message: messageOf(2008) },
+  ]);
   assert.equal(store.takeRecovered(), false);
 });
 
 test("pendingKnown:false 表示待恢复列表未知，不等同可信空列表或普通首启", async () => {
+  const unknownReported: Reported[] = [];
+  const emptyReported: Reported[] = [];
   const unknown = createStore({
     bootState: { ok: true, data: { root: null, gen: 4, pendingKnown: false } },
+    reported: unknownReported,
   });
   const empty = createStore({
     bootState: { ok: true, data: { root: null, gen: 4, pending: [], pendingKnown: true } },
+    reported: emptyReported,
   });
 
   await Promise.all([unknown.load(), empty.load()]);
 
   assert.deepEqual(unknown.get(), {
     status: "picking",
-    message: messageOf(2008),
     pending: [],
     pendingKnown: false,
     retrying: [],
-    errors: [],
-    refreshError: null,
   });
   assert.deepEqual(empty.get(), {
     status: "picking",
-    message: null,
     pending: [],
     pendingKnown: true,
     retrying: [],
-    errors: [],
-    refreshError: null,
   });
   assert.notDeepEqual(unknown.get(), empty.get());
+  assert.deepEqual(unknownReported, [
+    { title: "待恢复的库根", code: 2008, message: messageOf(2008) },
+  ]);
+  assert.deepEqual(emptyReported, []);
 
   // 缺省标记同样按未知处理，不把没有可信依据的省略当成空列表。
+  const legacyReported: Reported[] = [];
   const legacy = createStore({
     bootState: { ok: true, data: { root: null, gen: 4 } },
+    reported: legacyReported,
   });
   await legacy.load();
   assert.deepEqual(legacy.get(), {
     status: "picking",
-    message: messageOf(2008),
     pending: [],
     pendingKnown: false,
     retrying: [],
-    errors: [],
-    refreshError: null,
   });
+  assert.equal(legacyReported.length, 1);
+  assert.equal(legacyReported[0]?.code, 2008);
 
   // 已进库时同样保留未知标记，不伪造可信空列表。
+  const readyUnknownReported: Reported[] = [];
   const readyUnknown = createStore({
     bootState: { ok: true, data: { root: "D:\\笔记", gen: 4, pendingKnown: false } },
+    reported: readyUnknownReported,
   });
   await readyUnknown.load();
   assert.deepEqual(readyUnknown.get(), {
@@ -462,9 +452,10 @@ test("pendingKnown:false 表示待恢复列表未知，不等同可信空列表�
     pending: [],
     pendingKnown: false,
     retrying: [],
-    errors: [],
-    refreshError: null,
   });
+  assert.deepEqual(readyUnknownReported, [
+    { title: "待恢复的库根", code: 2008, message: messageOf(2008) },
+  ]);
 });
 
 test("重试只接受当前可信列表中的已登记路径", async () => {
@@ -503,8 +494,6 @@ test("重试同路径在途只发一次请求，不改根/代际并通知订阅�
     pending: ["D:\\故障库A"],
     pendingKnown: true,
     retrying: ["D:\\故障库A"],
-    errors: [],
-    refreshError: null,
   });
 
   const second = h.store.retryPending("D:\\故障库A");
@@ -524,8 +513,6 @@ test("重试同路径在途只发一次请求，不改根/代际并通知订阅�
     pending: [],
     pendingKnown: true,
     retrying: [],
-    errors: [],
-    refreshError: null,
   });
   assert.equal(seen.some((item) => item.status === "loading"), false);
   assert.equal(
@@ -554,8 +541,6 @@ test("重试成功只按刷新后的 BootState 移除，不按结果自行 splic
     pending: ["D:\\故障库A", "D:\\故障库B"],
     pendingKnown: true,
     retrying: [],
-    errors: [],
-    refreshError: null,
   });
 
   const second = h.store.retryPending("D:\\故障库A");
@@ -571,12 +556,10 @@ test("重试成功只按刷新后的 BootState 移除，不按结果自行 splic
     pending: ["D:\\故障库B"],
     pendingKnown: true,
     retrying: [],
-    errors: [],
-    refreshError: null,
   });
 });
 
-test("重试失败保留入口与路径错误，后端确认移除后清理", async () => {
+test("重试失败走统一失败出口，保留入口且后端确认移除后清理", async () => {
   const h = controlled();
   await loadInitial(h, readyOutcome(["D:\\故障库A", "D:\\故障库B"]));
 
@@ -593,9 +576,10 @@ test("重试失败保留入口与路径错误，后端确认移除后清理", as
     pending: ["D:\\故障库A", "D:\\故障库B"],
     pendingKnown: true,
     retrying: [],
-    errors: [{ path: "D:\\故障库A", message: messageOf(2008) }],
-    refreshError: null,
   });
+  assert.deepEqual(h.reported, [
+    { title: "没能恢复这个库根", code: 2008, message: messageOf(2008) },
+  ]);
 
   const second = h.store.retryPending("D:\\故障库A");
   await h.retryOutcomes.waitFor(2);
@@ -610,9 +594,8 @@ test("重试失败保留入口与路径错误，后端确认移除后清理", as
     pending: ["D:\\故障库B"],
     pendingKnown: true,
     retrying: [],
-    errors: [],
-    refreshError: null,
   });
+  assert.equal(h.reported.length, 1);
 });
 
 test("重试返回失败但刷新清单已移除该路径时按后端确认清理", async () => {
@@ -632,12 +615,11 @@ test("重试返回失败但刷新清单已移除该路径时按后端确认清�
     pending: ["D:\\故障库B"],
     pendingKnown: true,
     retrying: [],
-    errors: [],
-    refreshError: null,
   });
+  assert.deepEqual(h.reported, []);
 });
 
-test("重试后刷新 BootState 失败保留旧 pending 与当前视图，不当作空列表并记录错误", async () => {
+test("重试后刷新 BootState 失败保留旧 pending 与当前视图并通过统一出口提示", async () => {
   const h = controlled();
   await loadInitial(h, readyOutcome(["D:\\故障库A", "D:\\故障库B"]));
   const seen: string[] = [];
@@ -657,14 +639,15 @@ test("重试后刷新 BootState 失败保留旧 pending 与当前视图，不当
     pending: ["D:\\故障库A", "D:\\故障库B"],
     pendingKnown: true,
     retrying: [],
-    errors: [{ path: "D:\\故障库A", message: messageOf(2003) }],
-    refreshError: messageOf(2003),
   });
+  assert.deepEqual(h.reported, [
+    { title: "没能刷新待恢复列表", code: 2003, message: messageOf(2003) },
+  ]);
   assert.equal(seen.includes("loading"), false);
   assert.equal(seen.every((status) => status === "ready"), true);
 });
 
-test("没有活动库时同样重试待恢复项并刷新启动提示", async () => {
+test("没有活动库时同样重试待恢复项并通过统一出口提示", async () => {
   const h = controlled();
   await loadInitial(h, {
     ok: true,
@@ -672,13 +655,13 @@ test("没有活动库时同样重试待恢复项并刷新启动提示", async ()
   });
   assert.deepEqual(h.store.get(), {
     status: "picking",
-    message: messageOf(2008),
     pending: ["D:\\故障库A"],
     pendingKnown: true,
     retrying: [],
-    errors: [],
-    refreshError: null,
   });
+  assert.deepEqual(h.reported, [
+    { title: "待恢复的库根", code: 2008, message: messageOf(2008) },
+  ]);
 
   const run = h.store.retryPending("D:\\故障库A");
   await h.retryOutcomes.waitFor(1);
@@ -692,13 +675,11 @@ test("没有活动库时同样重试待恢复项并刷新启动提示", async ()
 
   assert.deepEqual(h.store.get(), {
     status: "picking",
-    message: null,
     pending: [],
     pendingKnown: true,
     retrying: [],
-    errors: [],
-    refreshError: null,
   });
+  assert.equal(h.reported.length, 1);
 });
 
 test("重试刷新与更晚的 load 交错时保留更新的 BootState 状态", async () => {
@@ -721,8 +702,6 @@ test("重试刷新与更晚的 load 交错时保留更新的 BootState 状态", 
     pending: ["D:\\故障库A", "D:\\故障库B"],
     pendingKnown: true,
     retrying: ["D:\\故障库A"],
-    errors: [],
-    refreshError: null,
   });
 
   h.bootStates.resolve(1, readyOutcome(["D:\\故障库A"], "D:\\笔记", 4));
@@ -734,8 +713,6 @@ test("重试刷新与更晚的 load 交错时保留更新的 BootState 状态", 
     pending: ["D:\\故障库A", "D:\\故障库B"],
     pendingKnown: true,
     retrying: [],
-    errors: [],
-    refreshError: null,
   });
 });
 
@@ -758,8 +735,6 @@ test("重试期间换根或解绑，旧刷新结果不能覆盖新的根/代际�
     pending: ["D:\\故障库A"],
     pendingKnown: true,
     retrying: [],
-    errors: [],
-    refreshError: null,
   });
 
   const second = controlled();
@@ -773,12 +748,9 @@ test("重试期间换根或解绑，旧刷新结果不能覆盖新的根/代际�
   await secondRun;
   assert.deepEqual(second.store.get(), {
     status: "picking",
-    message: messageOf(2008),
     pending: ["D:\\故障库A"],
     pendingKnown: true,
     retrying: [],
-    errors: [],
-    refreshError: null,
   });
 });
 
@@ -810,12 +782,10 @@ test("重试期间换库成功，旧刷新不能抢回旧根", async () => {
     pending: ["D:\\故障库A"],
     pendingKnown: true,
     retrying: [],
-    errors: [],
-    refreshError: null,
   });
 });
 
-test("并发重试不同路径各自独立，移除只清理对应路径", async () => {
+test("并发重试失败各自通过统一出口提示，移除路径后不再保留错误", async () => {
   const h = controlled();
   await loadInitial(h, readyOutcome(["D:\\故障库A", "D:\\故障库B"]));
 
@@ -840,9 +810,10 @@ test("并发重试不同路径各自独立，移除只清理对应路径", async
     pending: ["D:\\故障库A", "D:\\故障库B"],
     pendingKnown: true,
     retrying: ["D:\\故障库B"],
-    errors: [{ path: "D:\\故障库A", message: messageOf(2008) }],
-    refreshError: null,
   });
+  assert.deepEqual(h.reported, [
+    { title: "没能恢复这个库根", code: 2008, message: messageOf(2008) },
+  ]);
 
   h.retryOutcomes.resolve(1, { ok: true, data: null });
   await h.bootStates.waitFor(3);
@@ -855,8 +826,6 @@ test("并发重试不同路径各自独立，移除只清理对应路径", async
     pending: ["D:\\故障库A"],
     pendingKnown: true,
     retrying: [],
-    errors: [{ path: "D:\\故障库A", message: messageOf(2008) }],
-    refreshError: null,
   });
 });
 
@@ -887,8 +856,6 @@ test("pick 成功后按刷新结果同步待恢复列表：揭示新增项且不
     pending: ["D:\\故障库A"],
     pendingKnown: true,
     retrying: [],
-    errors: [],
-    refreshError: null,
   });
 });
 
@@ -907,12 +874,10 @@ test("pick 成功后按刷新结果移除已恢复项", async () => {
     pending: [],
     pendingKnown: true,
     retrying: [],
-    errors: [],
-    refreshError: null,
   });
 });
 
-test("pick 失败后刷新待恢复列表：新增 pending 且保留 pick 错误提示", async () => {
+test("pick 失败后刷新待恢复列表：失败通过统一出口提示并同步新增 pending", async () => {
   const pickCall = callQueue<Outcome<RootInfo | null>>();
   const h = controlled({ pickRoot: () => pickCall.push() });
   await loadInitial(h, NO_ROOT);
@@ -928,13 +893,14 @@ test("pick 失败后刷新待恢复列表：新增 pending 且保留 pick 错误
   await picking;
   assert.deepEqual(h.store.get(), {
     status: "picking",
-    message: messageOf(4003),
     pending: ["D:\\故障库A"],
     pendingKnown: true,
     retrying: [],
-    errors: [],
-    refreshError: null,
   });
+  assert.deepEqual(h.reported, [
+    { title: "没能打开项目", code: 4003, message: messageOf(4003) },
+    { title: "待恢复的库根", code: 2008, message: messageOf(2008) },
+  ]);
 });
 
 test("pick 取消不触发待恢复刷新并保留旧 pending", async () => {
@@ -952,16 +918,13 @@ test("pick 取消不触发待恢复刷新并保留旧 pending", async () => {
   assert.equal(h.bootStates.count(), 1);
   assert.deepEqual(h.store.get(), {
     status: "picking",
-    message: messageOf(2008),
     pending: ["D:\\故障库A"],
     pendingKnown: true,
     retrying: [],
-    errors: [],
-    refreshError: null,
   });
 });
 
-test("refreshPending 失败保留旧 pending 与当前视图并记录 refreshError，成功刷新后清除", async () => {
+test("refreshPending 失败保留旧 pending 与当前视图并通过统一出口提示，成功刷新后更新列表", async () => {
   const h = controlled();
   await loadInitial(h, readyOutcome(["D:\\故障库A", "D:\\故障库B"]));
 
@@ -976,9 +939,10 @@ test("refreshPending 失败保留旧 pending 与当前视图并记录 refreshErr
     pending: ["D:\\故障库A", "D:\\故障库B"],
     pendingKnown: true,
     retrying: [],
-    errors: [],
-    refreshError: messageOf(2003),
   });
+  assert.deepEqual(h.reported, [
+    { title: "没能刷新待恢复列表", code: 2003, message: messageOf(2003) },
+  ]);
 
   const refreshed = h.store.refreshPending();
   await h.bootStates.waitFor(3);
@@ -991,8 +955,6 @@ test("refreshPending 失败保留旧 pending 与当前视图并记录 refreshErr
     pending: ["D:\\故障库B"],
     pendingKnown: true,
     retrying: [],
-    errors: [],
-    refreshError: null,
   });
 
   const rejected = controlled();
@@ -1008,9 +970,10 @@ test("refreshPending 失败保留旧 pending 与当前视图并记录 refreshErr
     pending: ["D:\\故障库A"],
     pendingKnown: true,
     retrying: [],
-    errors: [],
-    refreshError: messageOf(undefined),
   });
+  assert.deepEqual(rejected.reported, [
+    { title: "没能刷新待恢复列表", code: 0, message: messageOf(undefined) },
+  ]);
 });
 
 test("refreshPending 遇到 pendingKnown=false 不清空旧待恢复列表", async () => {
@@ -1031,12 +994,10 @@ test("refreshPending 遇到 pendingKnown=false 不清空旧待恢复列表", asy
     pending: ["D:\\故障库A"],
     pendingKnown: false,
     retrying: [],
-    errors: [],
-    refreshError: null,
   });
 });
 
-test("refreshPending 成功刷新时同步清理已移除路径的 errors", async () => {
+test("refreshPending 成功刷新时按后端清单清理列表与失败提示", async () => {
   const h = controlled();
   await loadInitial(h, readyOutcome(["D:\\故障库A", "D:\\故障库B"]));
 
@@ -1046,13 +1007,9 @@ test("refreshPending 成功刷新时同步清理已移除路径的 errors", asyn
   await h.bootStates.waitFor(2);
   h.bootStates.resolve(1, readyOutcome(["D:\\故障库A", "D:\\故障库B"]));
   await retryRun;
-  const afterRetry = h.store.get();
-  assert.equal(afterRetry.status, "ready");
-  if (afterRetry.status === "ready") {
-    assert.deepEqual(afterRetry.errors, [
-      { path: "D:\\故障库A", message: messageOf(2008) },
-    ]);
-  }
+  assert.deepEqual(h.reported, [
+    { title: "没能恢复这个库根", code: 2008, message: messageOf(2008) },
+  ]);
 
   const refreshing = h.store.refreshPending();
   await h.bootStates.waitFor(3);
@@ -1065,9 +1022,8 @@ test("refreshPending 成功刷新时同步清理已移除路径的 errors", asyn
     pending: ["D:\\故障库B"],
     pendingKnown: true,
     retrying: [],
-    errors: [],
-    refreshError: null,
   });
+  assert.equal(h.reported.length, 1);
 });
 
 test("refreshPending 成功刷新确认路径移除时清理 retrying", async () => {
@@ -1093,8 +1049,6 @@ test("refreshPending 成功刷新确认路径移除时清理 retrying", async ()
     pending: [],
     pendingKnown: true,
     retrying: [],
-    errors: [],
-    refreshError: null,
   });
 
   h.retryOutcomes.resolve(0, { ok: true, data: null });
@@ -1108,8 +1062,6 @@ test("refreshPending 成功刷新确认路径移除时清理 retrying", async ()
     pending: [],
     pendingKnown: true,
     retrying: [],
-    errors: [],
-    refreshError: null,
   });
 });
 
@@ -1130,8 +1082,6 @@ test("refreshPending 与更晚的 load 交错时保留更新的 BootState 状态
     pending: ["D:\\故障库C"],
     pendingKnown: true,
     retrying: [],
-    errors: [],
-    refreshError: null,
   });
 
   h.bootStates.resolve(1, readyOutcome(["D:\\故障库A"], "D:\\笔记", 4));
@@ -1143,8 +1093,6 @@ test("refreshPending 与更晚的 load 交错时保留更新的 BootState 状态
     pending: ["D:\\故障库C"],
     pendingKnown: true,
     retrying: [],
-    errors: [],
-    refreshError: null,
   });
 });
 
@@ -1163,8 +1111,6 @@ test("refreshPending 与换根或解绑交错时旧刷新结果不覆盖新根�
     pending: ["D:\\故障库A"],
     pendingKnown: true,
     retrying: [],
-    errors: [],
-    refreshError: null,
   });
 
   const second = controlled();
@@ -1176,12 +1122,9 @@ test("refreshPending 与换根或解绑交错时旧刷新结果不覆盖新根�
   await secondRefresh;
   assert.deepEqual(second.store.get(), {
     status: "picking",
-    message: messageOf(2008),
     pending: ["D:\\故障库A"],
     pendingKnown: true,
     retrying: [],
-    errors: [],
-    refreshError: null,
   });
 });
 
@@ -1209,12 +1152,10 @@ test("refreshPending 与 pick 交错时旧刷新结果不覆盖新的 pick 结�
     pending: ["D:\\故障库B"],
     pendingKnown: true,
     retrying: [],
-    errors: [],
-    refreshError: null,
   });
 });
 
-test("setRoot、clearRoot 与 load 成功结果清除旧 refreshError", async () => {
+test("refreshPending 失败一律走统一出口，setRoot/clearRoot/load 不残留旧错误字段", async () => {
   const h = controlled();
   await loadInitial(h, readyOutcome(["D:\\故障库A"]));
   async function failRefresh(): Promise<void> {
@@ -1226,25 +1167,21 @@ test("setRoot、clearRoot 与 load 成功结果清除旧 refreshError", async ()
   }
 
   await failRefresh();
-  const withError = h.store.get();
-  assert.equal(withError.status, "ready");
-  if (withError.status === "ready") {
-    assert.equal(withError.refreshError, messageOf(2003));
-  }
+  assert.deepEqual(h.reported, [
+    { title: "没能刷新待恢复列表", code: 2003, message: messageOf(2003) },
+  ]);
   h.store.setRoot("D:\\新库", 9);
-  const afterSet = h.store.get();
-  assert.equal(afterSet.status, "ready");
-  if (afterSet.status === "ready") {
-    assert.equal(afterSet.refreshError, null);
-  }
+  assert.equal(h.store.get().status, "ready");
 
   await failRefresh();
+  assert.equal(h.reported.length, 2);
   h.store.clearRoot();
-  const afterClear = h.store.get();
-  assert.equal(afterClear.status, "picking");
-  if (afterClear.status === "picking") {
-    assert.equal(afterClear.refreshError, null);
-  }
+  assert.equal(h.store.get().status, "picking");
+  assert.deepEqual(h.reported[2], {
+    title: "待恢复的库根",
+    code: 2008,
+    message: messageOf(2008),
+  });
 
   await failRefresh();
   const loadIndex = h.bootStates.count();
@@ -1259,12 +1196,32 @@ test("setRoot、clearRoot 与 load 成功结果清除旧 refreshError", async ()
     pending: ["D:\\故障库A", "D:\\故障库B"],
     pendingKnown: true,
     retrying: [],
-    errors: [],
-    refreshError: null,
   });
 });
 
-test("pick 结果清除旧 refreshError，刷新失败再记录新原因", async () => {
+test("已有视图时 load 失败保留当前视图并通过统一出口提示", async () => {
+  const h = controlled();
+  await loadInitial(h, readyOutcome(["D:\\故障库A"]));
+
+  const loading = h.store.load();
+  await h.bootStates.waitFor(2);
+  h.bootStates.resolve(1, { ok: false, code: 2003, message: messageOf(2003) });
+  await loading;
+
+  assert.deepEqual(h.store.get(), {
+    status: "ready",
+    root: "D:\\笔记",
+    gen: 4,
+    pending: ["D:\\故障库A"],
+    pendingKnown: true,
+    retrying: [],
+  });
+  assert.deepEqual(h.reported, [
+    { title: "没能读取启动状态", code: 2003, message: messageOf(2003) },
+  ]);
+});
+
+test("pick 后刷新失败通过统一出口提示，不残留旧状态", async () => {
   const pickCall = callQueue<Outcome<RootInfo | null>>();
   const h = controlled({ pickRoot: () => pickCall.push() });
   await loadInitial(h, readyOutcome(["D:\\故障库A"]));
@@ -1274,11 +1231,9 @@ test("pick 结果清除旧 refreshError，刷新失败再记录新原因", async
   await h.bootStates.waitFor(failIndex + 1);
   h.bootStates.resolve(failIndex, { ok: false, code: 2003, message: messageOf(2003) });
   await failRun;
-  const before = h.store.get();
-  assert.equal(before.status, "ready");
-  if (before.status === "ready") {
-    assert.equal(before.refreshError, messageOf(2003));
-  }
+  assert.deepEqual(h.reported, [
+    { title: "没能刷新待恢复列表", code: 2003, message: messageOf(2003) },
+  ]);
 
   const seen: BootView[] = [];
   h.store.subscribe(() => seen.push(h.store.get()));
@@ -1295,14 +1250,14 @@ test("pick 结果清除旧 refreshError，刷新失败再记录新原因", async
   await picking;
 
   assert.notEqual(
-    seen.find(
-      (item) =>
-        item.status === "ready" &&
-        item.root === "D:\\新库" &&
-        item.refreshError === null,
-    ),
+    seen.find((item) => item.status === "ready" && item.root === "D:\\新库"),
     undefined,
   );
+  assert.deepEqual(h.reported[1], {
+    title: "没能刷新待恢复列表",
+    code: 2002,
+    message: messageOf(2002),
+  });
   assert.deepEqual(h.store.get(), {
     status: "ready",
     root: "D:\\新库",
@@ -1310,7 +1265,5 @@ test("pick 结果清除旧 refreshError，刷新失败再记录新原因", async
     pending: ["D:\\故障库A"],
     pendingKnown: true,
     retrying: [],
-    errors: [],
-    refreshError: messageOf(2002),
   });
 });

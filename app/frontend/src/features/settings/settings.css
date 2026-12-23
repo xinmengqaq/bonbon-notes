@@ -313,30 +313,6 @@
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--brand) 28%, transparent);
 }
 
-.settings__path {
-  margin: 0;
-  padding: 10px 12px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--surface-sunken);
-  color: var(--text);
-  font-size: 12px;
-  line-height: 1.7;
-  overflow-wrap: anywhere;
-  word-break: break-word;
-}
-
-.settings__actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-sm);
-}
-
-.settings__recovery {
-  padding-top: 14px;
-  border-top: 1px solid var(--border);
-}
-
 .settings-pane--about {
   gap: 18px;
   padding-right: 30px;

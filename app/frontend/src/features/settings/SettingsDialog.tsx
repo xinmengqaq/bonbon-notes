@@ -1,10 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useSyncExternalStore } from "react";
-import type { KeyboardEvent, ReactNode } from "react";
+import type { KeyboardEvent } from "react";
 import {
   BrandMark,
   Button,
   Select,
-  ConfirmDialog,
   Dialog,
   Icon,
   IconButton,
@@ -30,15 +29,10 @@ export interface SettingsDialogProps {
   store: SettingsStore;
   fonts: FontStore;
   appearance: AppearanceStore;
-  /** 当前工作区完整路径；来自 boot store 的 ready 视图。 */
-  rootPath: string;
-  /** 待恢复库根入口；由组合根从 boot 模块注入，设置自身不持有待恢复状态。 */
-  pendingRecovery?: ReactNode;
 }
 
 const TABS: readonly { id: SettingsTab; label: string }[] = [
   { id: "appearance", label: "外观" },
-  { id: "workspace", label: "工作区" },
   { id: "about", label: "关于" },
 ];
 
@@ -57,8 +51,6 @@ export function SettingsDialog({
   store,
   fonts,
   appearance,
-  rootPath,
-  pendingRecovery,
 }: SettingsDialogProps) {
   const state = useSyncExternalStore(store.subscribe, store.get, store.get);
   const appearanceState = useSyncExternalStore(
@@ -108,7 +100,7 @@ export function SettingsDialog({
     previousTab.current = state.tab;
   }, [state.open, state.tab]);
 
-  // 内联错误、工作区忙碌/结果与关于页检查状态变化时，让对应区块轻轻弹入。
+  // 内联错误与关于页检查状态变化时，让对应区块轻轻弹入。
   useLayoutEffect(() => {
     const root = panelRef.current;
     if (!state.open || root === null) {
@@ -119,8 +111,6 @@ export function SettingsDialog({
     }
   }, [
     state.open,
-    state.workspaceBusy,
-    state.workspaceError,
     state.linkError,
     state.update,
     appearanceState.error,
@@ -208,15 +198,6 @@ export function SettingsDialog({
                 }}
               />
             ) : null}
-            {state.tab === "workspace" ? (
-              <WorkspacePane
-                state={state}
-                rootPath={rootPath}
-                recovery={pendingRecovery}
-                onChange={() => void store.changeWorkspace()}
-                onUnbind={() => store.requestUnbind()}
-              />
-            ) : null}
             {state.tab === "about" ? (
               <AboutPane
                 state={state}
@@ -238,16 +219,6 @@ export function SettingsDialog({
           </IconButton>
         ) : null}
       </Dialog>
-
-      <ConfirmDialog
-        open={state.open && state.confirmUnbind}
-        title="解除工作区绑定？"
-        description="不会删除文件夹里的笔记，之后可以再选一个文件夹。"
-        confirmLabel="解除绑定"
-        cancelLabel="取消"
-        onConfirm={() => void store.unbindWorkspace()}
-        onCancel={() => store.cancelUnbind()}
-      />
     </>
   );
 }
@@ -351,44 +322,6 @@ function AppearancePane({
         <div data-motion-feedback>
           <InlineNotice tone="danger">{state.error}</InlineNotice>
         </div>
-      )}
-    </div>
-  );
-}
-
-function WorkspacePane({
-  state,
-  rootPath,
-  recovery,
-  onChange,
-  onUnbind,
-}: {
-  state: SettingsState;
-  rootPath: string;
-  recovery?: ReactNode;
-  onChange: () => void;
-  onUnbind: () => void;
-}) {
-  const busy = state.workspaceBusy !== null;
-  return (
-    <div className="settings-pane">
-      <p className="settings__label">当前工作区</p>
-      <p className="settings__path">{rootPath}</p>
-      <div className="settings__actions" data-motion-feedback>
-        <Button variant="primary" disabled={busy} onClick={onChange}>
-          {state.workspaceBusy === "change" ? "正在更换…" : "更换工作区"}
-        </Button>
-        <Button variant="secondary" disabled={busy} onClick={onUnbind}>
-          {state.workspaceBusy === "unbind" ? "正在解除…" : "解除绑定"}
-        </Button>
-      </div>
-      {state.workspaceError === null ? null : (
-        <div data-motion-feedback>
-          <InlineNotice tone="danger">{state.workspaceError}</InlineNotice>
-        </div>
-      )}
-      {recovery === undefined || recovery === null ? null : (
-        <div className="settings__recovery">{recovery}</div>
       )}
     </div>
   );

@@ -1,9 +1,20 @@
-import { releaseImageDraft } from "md-blockkit";
+import { releaseImageDraft } from "md-blockkit/drafts";
 import type { ImageDraft } from "md-blockkit";
 import type { Outcome } from "../../shared/call.ts";
 import { messageOf } from "../../shared/errors.ts";
 import type { NoteRef, NoteTarget } from "../../shared/types.ts";
-import { imageUrls, mediaUrl, toDiskBodyAt, toDisplayBodyAt } from "./url.ts";
+import {
+  imageUrls,
+  mediaUrl,
+  toDiskBodyAt,
+  toDisplayBodyAt,
+} from "./url.ts";
+import {
+  readAsBase64,
+  failureCodeOf,
+  failureOf,
+  isRelativeMediaPath,
+} from "./upload.ts";
 
 /** 一次上传的结算状态；ignored 表示任务已失效，调用方不能据此通知自动保存或提示错误。 */
 export type ImageUploadStatus = "done" | "failed" | "ignored";
@@ -86,70 +97,6 @@ export interface ImageStore {
 }
 
 const UNKNOWN_DRAFT = "这张图片还没存好，删掉它再试";
-
-function hasControlChar(value: string): boolean {
-  for (let index = 0; index < value.length; index += 1) {
-    const code = value.charCodeAt(index);
-    if (code < 0x20 || code === 0x7f) {
-      return true;
-    }
-  }
-  return false;
-}
-
-/** 成功响应只能是库内相对路径：拒绝协议地址、绝对路径、反斜杠与路径穿越。 */
-function isRelativeMediaPath(value: unknown): value is string {
-  if (typeof value !== "string" || value === "" || value !== value.trim()) {
-    return false;
-  }
-  if (hasControlChar(value) || value.includes("\\")) {
-    return false;
-  }
-  if (/^[a-z][a-z0-9+.-]*:/i.test(value) || value.startsWith("/")) {
-    return false;
-  }
-  return value.split("/").every((segment) => segment !== "" && segment !== "." && segment !== "..");
-}
-
-function readAsBase64(blob: Blob): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result !== "string") {
-        reject(new Error("read failed"));
-        return;
-      }
-      const comma = reader.result.indexOf(",");
-      resolve(comma < 0 ? reader.result : reader.result.slice(comma + 1));
-    };
-    reader.onerror = () => reject(reader.error ?? new Error("read failed"));
-    reader.readAsDataURL(blob);
-  });
-}
-
-/** 从保存结果里取失败码与文案；形状不对按桥失败处理。 */
-function failureOf(value: unknown): { code: number; message: string } {
-  if (value !== null && typeof value === "object") {
-    const raw = value as { code?: unknown; message?: unknown };
-    const code = typeof raw.code === "number" && Number.isFinite(raw.code) ? raw.code : 0;
-    if (typeof raw.message === "string" && raw.message !== "") {
-      return { code, message: raw.message };
-    }
-    return { code, message: messageOf(code) };
-  }
-  return { code: 0, message: messageOf(undefined) };
-}
-
-function failureCodeOf(value: unknown): number | null {
-  if (value === null || typeof value !== "object") {
-    return null;
-  }
-  const raw = value as { ok?: unknown; code?: unknown };
-  if (raw.ok === true) {
-    return null;
-  }
-  return typeof raw.code === "number" && Number.isFinite(raw.code) ? raw.code : 0;
-}
 
 function sameTarget(a: NoteTarget, b: NoteTarget): boolean {
   return a.id === b.id && a.path === b.path && a.baseMtime === b.baseMtime;

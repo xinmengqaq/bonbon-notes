@@ -2,34 +2,27 @@ import type { Outcome } from "../../shared/call.ts";
 import { messageOf } from "../../shared/errors.ts";
 import type { BootState, RootInfo } from "../../shared/types.ts";
 
-/** 某个待恢复库根最近一次重试或刷新失败的用户文案；不含系统错误原文。 */
-export interface PendingError {
-  path: string;
-  message: string;
-}
-
 /** 启动时从 BootState 带来的待恢复列表及重试状态；pendingKnown=false 表示配置读失败/未知，不是可信空列表。 */
 export interface PendingView {
   pending: string[];
   pendingKnown: boolean;
   /** 正在重试的路径；同一路径在途时不会重复发请求。 */
   retrying: string[];
-  /** 每个路径最近一次重试/刷新失败原因；后端确认路径移除后同步清理。 */
-  errors: readonly PendingError[];
-  /** 刷新待恢复列表失败的用户文案；刷新成功后清空。 */
-  refreshError: string | null;
 }
 
 /** 启动状态机：一步一步走到进库，或者停在首启 / 失败页。 */
 export type BootView =
   | { status: "loading" }
   | { status: "failed"; message: string }
-  | ({ status: "picking"; message: string | null } & PendingView)
+  | ({ status: "picking" } & PendingView)
   | ({ status: "ready"; root: string; gen: number; recovered?: boolean } & PendingView);
 
 type PendingBootView =
   | Extract<BootView, { status: "picking" }>
   | Extract<BootView, { status: "ready" }>;
+
+/** 一次性失败统一交给根层决定载体（2008 阻塞确认框，其余 Toast）。 */
+export type ReportFailure = (title: string, failure: { code: number; message: string }) => void;
 
 /** 启动要问后端的事情；测试传假函数，不碰桥。 */
 export interface BootDeps {
@@ -37,6 +30,7 @@ export interface BootDeps {
   pickRoot(): Promise<Outcome<RootInfo | null>>;
   /** 只重试后端已登记的待恢复库根；不切换当前库。 */
   retryPendingRoot(path: string): Promise<Outcome<unknown>>;
+  reportFailure: ReportFailure;
 }
 
 export interface BootStore {
@@ -48,7 +42,7 @@ export interface BootStore {
   refreshPending(): Promise<void>;
   /** 重试一个已登记的待恢复库根；同一路径在途时复用进行中的请求。 */
   retryPending(path: string): Promise<void>;
-  /** 工作区页换根成功后同步新库根与代际；recovered 走同一个一次性提示。 */
+  /** 项目切换器换根成功后同步新库根与代际；recovered 走同一个一次性提示。 */
   setRoot(root: string, gen: number, recovered?: boolean): void;
   /** 解除绑定成功后回首启选夹页。 */
   clearRoot(): void;
@@ -57,8 +51,14 @@ export interface BootStore {
   subscribe(listener: () => void): () => void;
 }
 
+const LOAD_TITLE = "没能读取启动状态";
+const PICK_TITLE = "没能打开项目";
+const REFRESH_TITLE = "没能刷新待恢复列表";
+const RETRY_TITLE = "没能恢复这个库根";
+const PENDING_TITLE = "待恢复的库根";
+
 function emptyPending(): PendingView {
-  return { pending: [], pendingKnown: false, retrying: [], errors: [], refreshError: null };
+  return { pending: [], pendingKnown: false, retrying: [] };
 }
 
 function clonePending(pending: PendingView): PendingView {
@@ -66,26 +66,7 @@ function clonePending(pending: PendingView): PendingView {
     pending: [...pending.pending],
     pendingKnown: pending.pendingKnown,
     retrying: [...pending.retrying],
-    errors: pending.errors.map((item) => ({ path: item.path, message: item.message })),
-    refreshError: pending.refreshError,
   };
-}
-
-function withoutRefreshError(pending: PendingView): PendingView {
-  const next = clonePending(pending);
-  next.refreshError = null;
-  return next;
-}
-
-function hasPendingIssue(view: PendingView): boolean {
-  return !view.pendingKnown || view.pending.length > 0;
-}
-
-function pickingMessage(message: string | null, pending: PendingView): string | null {
-  if (hasPendingIssue(pending)) {
-    return message ?? messageOf(2008);
-  }
-  return message === messageOf(2008) ? null : message;
 }
 
 function readyView(
@@ -104,54 +85,20 @@ function viewWithPending(view: PendingBootView, pending: PendingView): BootView 
   if (view.status === "ready") {
     return readyView(view.root, view.gen, view.recovered === true, pending);
   }
-  return {
-    status: "picking",
-    message: pickingMessage(view.message, pending),
-    ...clonePending(pending),
-  };
-}
-
-/** 刷新待恢复列表只同步 pending 字段，不能改写当前 pick 的结果/错误提示。 */
-function viewKeepingMessage(view: PendingBootView, pending: PendingView): BootView {
-  if (view.status === "ready") {
-    return readyView(view.root, view.gen, view.recovered === true, pending);
-  }
-  return { status: "picking", message: view.message, ...clonePending(pending) };
+  return { status: "picking", ...clonePending(pending) };
 }
 
 function fromBoot(state: BootState, pending: PendingView): BootView {
   if (state.root !== null) {
     return readyView(state.root, state.gen, state.recovered === true, pending);
   }
-  // 待恢复库根或未知列表都说明启动恢复可能有问题；不能当作普通首启，也不带路径或系统错误原文。
-  return {
-    status: "picking",
-    message: hasPendingIssue(pending) ? messageOf(2008) : null,
-    ...clonePending(pending),
-  };
+  return { status: "picking", ...clonePending(pending) };
 }
 
-function upsertError(
-  errors: readonly PendingError[],
-  path: string,
-  message: string,
-): PendingError[] {
-  let found = false;
-  const next = errors.map((item) => {
-    if (item.path !== path) {
-      return { path: item.path, message: item.message };
-    }
-    found = true;
-    return { path, message };
-  });
-  if (!found) {
-    next.push({ path, message });
-  }
-  return next;
-}
-
-function userMessage(message: string): string {
-  return message === "" ? messageOf(undefined) : message;
+function normalizedFailure<T extends { code: number; message: string }>(failure: T): T {
+  return failure.message === ""
+    ? { ...failure, code: 0, message: messageOf(undefined) }
+    : failure;
 }
 
 export function createBootStore(deps: BootDeps): BootStore {
@@ -164,6 +111,8 @@ export function createBootStore(deps: BootDeps): BootStore {
   let pickInFlight = false;
   let fetchSeq = 0;
   let appliedFetch = 0;
+  /** 当前待恢复阻塞状态是否已通过 2008 提示过，避免后台刷新重复弹框。 */
+  let blockedPendingReported = false;
   const retryCalls = new Map<string, Promise<void>>();
   const listeners = new Set<() => void>();
 
@@ -174,6 +123,25 @@ export function createBootStore(deps: BootDeps): BootStore {
     }
   }
 
+  /**
+   * 无活动库且列表未知/仍有待恢复项、或列表未知时，按 2008 停下提示一次；
+   * 该状态持续期间不因后台刷新重复弹框，解除后允许下次再次提示。
+   */
+  function syncBlockedPending(): void {
+    if (view.status !== "picking" && view.status !== "ready") {
+      return;
+    }
+    const blocked =
+      !view.pendingKnown || (view.status === "picking" && view.pending.length > 0);
+    if (blocked === blockedPendingReported) {
+      return;
+    }
+    blockedPendingReported = blocked;
+    if (blocked) {
+      deps.reportFailure(PENDING_TITLE, { code: 2008, message: messageOf(2008) });
+    }
+  }
+
   function publishPending(next: PendingView): void {
     pending = clonePending(next);
     if (view.status === "picking" || view.status === "ready") {
@@ -181,49 +149,31 @@ export function createBootStore(deps: BootDeps): BootStore {
     }
   }
 
-  function pickingView(message: string | null): BootView {
-    // 列表未知或仍有待恢复项时，选夹取消/失败也不能退回“普通首启无异常”。
-    const text = message ?? (hasPendingIssue(pending) ? messageOf(2008) : null);
-    return { status: "picking", message: text, ...clonePending(pending) };
+  function pickingView(): BootView {
+    return { status: "picking", ...clonePending(pending) };
   }
 
   function pendingFromLoad(state: BootState): PendingView {
     const list = [...(state.pending ?? [])];
     const known = state.pendingKnown === true;
     const retrying = [...pending.retrying];
-    const errors = pending.errors.map((item) => ({ path: item.path, message: item.message }));
     if (!known) {
-      // 未知列表不能当可信空列表，保留上次可信路径，也不据此清理重试/错误状态。
-      return {
-        pending: [...pending.pending],
-        pendingKnown: false,
-        retrying,
-        errors,
-        refreshError: null,
-      };
+      // 未知列表不能当可信空列表，保留上次可信路径与在途重试。
+      return { pending: [...pending.pending], pendingKnown: false, retrying };
     }
     const listed = new Set(list);
     return {
       pending: list,
       pendingKnown: true,
       retrying: retrying.filter((path) => listed.has(path)),
-      errors: errors.filter((item) => listed.has(item.path)),
-      refreshError: null,
     };
   }
 
   function pendingFromRefresh(state: BootState, dropPath: string | null): PendingView {
     const retrying = pending.retrying.filter((path) => dropPath === null || path !== dropPath);
-    const errors = pending.errors.map((item) => ({ path: item.path, message: item.message }));
     if (state.pendingKnown !== true) {
       // 配置读不到时保留上次可信清单，只标记未知，不能把已有待恢复项清空。
-      return {
-        pending: [...pending.pending],
-        pendingKnown: false,
-        retrying,
-        errors,
-        refreshError: null,
-      };
+      return { pending: [...pending.pending], pendingKnown: false, retrying };
     }
     const list = [...(state.pending ?? [])];
     const listed = new Set(list);
@@ -231,8 +181,6 @@ export function createBootStore(deps: BootDeps): BootStore {
       pending: list,
       pendingKnown: true,
       retrying: retrying.filter((path) => listed.has(path)),
-      errors: errors.filter((item) => listed.has(item.path)),
-      refreshError: null,
     };
   }
 
@@ -257,6 +205,7 @@ export function createBootStore(deps: BootDeps): BootStore {
       const next = pendingFromLoad(outcome.data);
       pending = next;
       set(fromBoot(outcome.data, next));
+      syncBlockedPending();
       return;
     }
     // 已有可信视图时保留待恢复清单与当前界面，不能当作空列表或整页失败。
@@ -265,15 +214,7 @@ export function createBootStore(deps: BootDeps): BootStore {
         return;
       }
       appliedFetch = request;
-      const next = clonePending(pending);
-      if (next.pendingKnown) {
-        const listed = new Set(next.pending);
-        next.retrying = next.retrying.filter((item) => listed.has(item));
-        next.errors = next.errors.filter((item) => listed.has(item.path));
-      }
-      next.refreshError = userMessage(outcome.message);
-      pending = next;
-      set(viewKeepingMessage(view, next));
+      deps.reportFailure(LOAD_TITLE, normalizedFailure(outcome));
       return;
     }
     set({ status: "failed", message: outcome.message });
@@ -302,22 +243,15 @@ export function createBootStore(deps: BootDeps): BootStore {
       appliedFetch = request;
       const next = pendingFromRefresh(outcome.data, null);
       pending = next;
-      set(viewKeepingMessage(view, next));
+      set(viewWithPending(view, next));
+      syncBlockedPending();
       return;
     }
     if (request <= appliedFetch) {
       return;
     }
     appliedFetch = request;
-    const next = clonePending(pending);
-    if (next.pendingKnown) {
-      const listed = new Set(next.pending);
-      next.retrying = next.retrying.filter((item) => listed.has(item));
-      next.errors = next.errors.filter((item) => listed.has(item.path));
-    }
-    next.refreshError = userMessage(outcome.message);
-    pending = next;
-    set(viewKeepingMessage(view, next));
+    deps.reportFailure(REFRESH_TITLE, normalizedFailure(outcome));
   }
 
   function canRetry(path: string): boolean {
@@ -341,7 +275,6 @@ export function createBootStore(deps: BootDeps): BootStore {
     } catch {
       retryOutcome = { ok: false, code: 0, message: messageOf(undefined) };
     }
-    const retryError = retryOutcome.ok ? null : userMessage(retryOutcome.message);
 
     // 无论重试结果如何都以重新取得的 BootState 为准，不在前端按结果自行移除。
     const request = ++fetchSeq;
@@ -351,10 +284,10 @@ export function createBootStore(deps: BootDeps): BootStore {
     } catch {
       stateOutcome = { ok: false, code: 0, message: messageOf(undefined) };
     }
-    const refreshError = stateOutcome.ok ? null : userMessage(stateOutcome.message);
 
     const current = interferenceSeq === interference && !pickInFlight;
     let next: PendingView;
+    let reportRefreshFailure = false;
     if (stateOutcome.ok && current && request > appliedFetch) {
       appliedFetch = request;
       next = pendingFromRefresh(stateOutcome.data, path);
@@ -362,29 +295,27 @@ export function createBootStore(deps: BootDeps): BootStore {
       next = clonePending(pending);
       if (!stateOutcome.ok && current && request > appliedFetch) {
         appliedFetch = request;
-        next.refreshError = refreshError ?? messageOf(undefined);
+        reportRefreshFailure = true;
       }
       next.retrying = next.retrying.filter((item) => item !== path);
       if (next.pendingKnown) {
         const listed = new Set(next.pending);
         next.retrying = next.retrying.filter((item) => listed.has(item));
-        next.errors = next.errors.filter((item) => listed.has(item.path));
       }
-    }
-
-    const message = retryError ?? refreshError;
-    if (next.pendingKnown) {
-      const listed = new Set(next.pending);
-      if (!listed.has(path)) {
-        next.errors = next.errors.filter((item) => item.path !== path);
-      } else if (message !== null) {
-        next.errors = upsertError(next.errors, path, message);
-      }
-    } else if (message !== null) {
-      next.errors = upsertError(next.errors, path, message);
     }
 
     publishPending(next);
+    syncBlockedPending();
+    if (!current) {
+      return;
+    }
+    const stillPending = !next.pendingKnown || next.pending.includes(path);
+    if (!retryOutcome.ok && stillPending) {
+      deps.reportFailure(RETRY_TITLE, normalizedFailure(retryOutcome));
+    }
+    if (reportRefreshFailure && !stateOutcome.ok) {
+      deps.reportFailure(REFRESH_TITLE, normalizedFailure(stateOutcome));
+    }
   }
 
   return {
@@ -398,7 +329,7 @@ export function createBootStore(deps: BootDeps): BootStore {
       const token = ++rootVersion;
       interferenceSeq += 1;
       pickInFlight = true;
-      set(pickingView(null));
+      set(pickingView());
       let outcome: Outcome<RootInfo | null>;
       try {
         outcome = await deps.pickRoot();
@@ -413,10 +344,10 @@ export function createBootStore(deps: BootDeps): BootStore {
       interferenceSeq += 1;
       // 取消时 data 是 null：停在选夹界面，不算失败，也不刷新 pending。
       if (!outcome.ok) {
-        pending = withoutRefreshError(pending);
-        set(pickingView(outcome.message));
+        set(pickingView());
+        syncBlockedPending();
+        deps.reportFailure(PICK_TITLE, normalizedFailure(outcome));
       } else if (outcome.data !== null) {
-        pending = withoutRefreshError(pending);
         set(
           readyView(
             outcome.data.path,
@@ -425,6 +356,7 @@ export function createBootStore(deps: BootDeps): BootStore {
             pending,
           ),
         );
+        syncBlockedPending();
       } else {
         return;
       }
@@ -458,15 +390,17 @@ export function createBootStore(deps: BootDeps): BootStore {
     setRoot(root, gen, recovered = false) {
       rootVersion += 1;
       interferenceSeq += 1;
-      pending = withoutRefreshError(pending);
+      pending = clonePending(pending);
       set(readyView(root, gen, recovered, pending));
+      syncBlockedPending();
     },
 
     clearRoot() {
       rootVersion += 1;
       interferenceSeq += 1;
-      pending = withoutRefreshError(pending);
-      set(pickingView(hasPendingIssue(pending) ? messageOf(2008) : null));
+      pending = clonePending(pending);
+      set(pickingView());
+      syncBlockedPending();
     },
 
     takeRecovered() {

@@ -8,7 +8,6 @@ import type {
 } from "../../shared/types.ts";
 import type { InstallerDownload, UpdateCheckResult } from "./update.ts";
 import { UPDATE_FAILED_MESSAGE } from "./update.ts";
-import type { WorkspaceActionResult } from "./store.ts";
 import { createSettingsStore } from "./store.ts";
 
 function deferred<T>() {
@@ -19,25 +18,18 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
-const DONE: WorkspaceActionResult = { status: "done" };
-const CANCELLED: WorkspaceActionResult = { status: "cancelled" };
-const failed = (message: string): WorkspaceActionResult => ({ status: "failed", message });
-
-test("打开固定回到外观页并清空临时错误；关闭清掉确认框", () => {
+test("打开固定回到外观页并清空临时错误", () => {
   const store = createSettingsStore({ repoUrl: "" });
   assert.equal(store.get().open, false);
   assert.equal(store.get().tab, "appearance");
 
   store.open();
   store.setTab("about");
-  store.requestUnbind();
   assert.equal(store.get().open, true);
   assert.equal(store.get().tab, "about");
-  assert.equal(store.get().confirmUnbind, true);
 
   store.close();
   assert.equal(store.get().open, false);
-  assert.equal(store.get().confirmUnbind, false);
 
   store.open();
   assert.equal(store.get().tab, "appearance");
@@ -152,96 +144,6 @@ test("打开外部链接失败在关于页显示后端文案，成功清掉错�
   next = { ok: true, data: null };
   await store.openExternal("https://github.com/acme/tangzhi");
   assert.equal(store.get().linkError, null);
-});
-
-test("更换工作区：忙碌时忽略关闭与重复点击；取消无错误、失败内联提示、成功收起弹窗", async () => {
-  let gate = deferred<WorkspaceActionResult>();
-  let calls = 0;
-  const store = createSettingsStore({
-    changeWorkspace: () => {
-      calls += 1;
-      return gate.promise;
-    },
-  });
-  store.open();
-  store.setTab("workspace");
-
-  const running = store.changeWorkspace();
-  assert.equal(store.get().workspaceBusy, "change");
-  assert.equal(store.get().workspaceError, null);
-  store.close();
-  assert.equal(store.get().open, true);
-  void store.changeWorkspace();
-  assert.equal(calls, 1);
-
-  gate.resolve(CANCELLED);
-  await running;
-  assert.equal(store.get().open, true);
-  assert.equal(store.get().workspaceBusy, null);
-  assert.equal(store.get().workspaceError, null);
-
-  gate = deferred<WorkspaceActionResult>();
-  const failing = store.changeWorkspace();
-  gate.resolve(failed("这个文件夹不能写入，换一个试试"));
-  await failing;
-  assert.equal(store.get().open, true);
-  assert.equal(store.get().workspaceError, "这个文件夹不能写入，换一个试试");
-
-  gate = deferred<WorkspaceActionResult>();
-  const done = store.changeWorkspace();
-  gate.resolve(DONE);
-  await done;
-  assert.equal(store.get().open, false);
-  assert.equal(store.get().workspaceBusy, null);
-  assert.equal(store.get().workspaceError, null);
-});
-
-test("解除绑定：先弹确认框；取消不动，确认后走同一忙碌流程，失败留在工作区", async () => {
-  let gate = deferred<WorkspaceActionResult>();
-  let calls = 0;
-  const store = createSettingsStore({
-    unbindWorkspace: () => {
-      calls += 1;
-      return gate.promise;
-    },
-  });
-  store.open();
-  store.setTab("workspace");
-
-  store.requestUnbind();
-  assert.equal(store.get().confirmUnbind, true);
-  store.cancelUnbind();
-  assert.equal(store.get().confirmUnbind, false);
-  assert.equal(calls, 0);
-
-  store.requestUnbind();
-  const running = store.unbindWorkspace();
-  assert.equal(store.get().confirmUnbind, false);
-  assert.equal(store.get().workspaceBusy, "unbind");
-  gate.resolve(failed("配置写不进去"));
-  await running;
-  assert.equal(store.get().open, true);
-  assert.equal(store.get().workspaceBusy, null);
-  assert.equal(store.get().workspaceError, "配置写不进去");
-
-  store.requestUnbind();
-  gate = deferred<WorkspaceActionResult>();
-  const ok = store.unbindWorkspace();
-  gate.resolve(DONE);
-  await ok;
-  assert.equal(store.get().open, false);
-});
-
-test("编排函数抛错按通用失败提示处理", async () => {
-  const store = createSettingsStore({
-    changeWorkspace: async () => {
-      throw new Error("boom");
-    },
-  });
-  store.open();
-  await store.changeWorkspace();
-  assert.equal(store.get().open, true);
-  assert.equal(store.get().workspaceError, "出了点问题，请稍后再试");
 });
 
 const INSTALLER: InstallerDownload = {
@@ -720,77 +622,6 @@ test("取消或失败后下一次下载可启动，旧 done 路径不残留", as
   });
   await store.openInstaller();
   assert.equal(openCalls, 1);
-});
-
-test("工作区切换或解绑成功关闭弹窗时中止下载，迟到回包不污染状态且重开无旧 done", async () => {
-  const lateResults: (UpdateDownloadResult | null)[] = [
-    { path: "C:/Downloads/old.exe", fileName: INSTALLER.name },
-    null,
-  ];
-  for (const kind of ["change", "unbind"] as const) {
-    for (const lateData of lateResults) {
-      const gate = deferred<Outcome<UpdateDownloadResult | null>>();
-      let signal: AbortSignal | undefined;
-      let aborted = false;
-      let unsubscribed = 0;
-      let openCalls = 0;
-      const store = createSettingsStore({
-        repoUrl: "https://github.com/acme/tangzhi",
-        checkUpdate: async () => ({
-          status: "available",
-          version: "0.2.0",
-          url: "https://github.com/acme/tangzhi/releases/tag/v0.2.0",
-          installer: INSTALLER,
-        }),
-        subscribeUpdateProgress: () => () => {
-          unsubscribed += 1;
-        },
-        downloadUpdate: (_input, abortSignal) => {
-          signal = abortSignal;
-          abortSignal.addEventListener("abort", () => {
-            aborted = true;
-          });
-          return gate.promise;
-        },
-        openInstaller: async () => {
-          openCalls += 1;
-          return { ok: true, data: null };
-        },
-        changeWorkspace: async () => DONE,
-        unbindWorkspace: async () => DONE,
-      });
-      store.open();
-      await store.checkUpdate();
-      const pending = store.downloadUpdate();
-      assert.equal(store.get().download.status, "downloading");
-      store.setTab("workspace");
-      if (kind === "change") {
-        await store.changeWorkspace();
-      } else {
-        store.requestUnbind();
-        await store.unbindWorkspace();
-      }
-      assert.equal(store.get().open, false);
-      assert.equal(signal?.aborted, true);
-      assert.equal(aborted, true);
-      assert.equal(unsubscribed, 1);
-      assert.deepEqual(store.get().download, { status: "idle" });
-      assert.equal(store.get().linkError, null);
-
-      gate.resolve({ ok: true, data: lateData });
-      await pending;
-      assert.equal(store.get().open, false);
-      assert.deepEqual(store.get().download, { status: "idle" });
-      assert.equal(store.get().linkError, null);
-      await store.openInstaller();
-      assert.equal(openCalls, 0);
-
-      store.open();
-      assert.equal(store.get().open, true);
-      assert.deepEqual(store.get().download, { status: "idle" });
-      assert.deepEqual(store.get().update, { status: "idle" });
-    }
-  }
 });
 
 test("打开安装包失败清掉 done 且不可重复打开；连续双击只调用一次", async () => {

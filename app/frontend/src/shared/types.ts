@@ -5,6 +5,15 @@
  * 后端改了字段，这里要跟着改。
  */
 
+/** 对应 internal/projects.Entry，时间为 Unix 毫秒。 */
+export interface Project {
+  id: string;
+  name: string;
+  path: string;
+  pinned: boolean;
+  lastOpenedAt: number;
+}
+
 /** 对应 internal/service/service.go 的 BootState。 */
 export interface BootState {
   root: string | null;
@@ -289,6 +298,10 @@ export interface TagCandidate {
  * 对应 internal/note/note.go 的 Note。
  * 时间是 Go time.Time 编成的 RFC3339 字符串；cover 为空时后端省略这个字段。
  */
+export type CatalogEntry = Omit<Note, "body"> & { preview: string; body?: undefined };
+export type CachedNote = Note | CatalogEntry;
+export interface BodyMatches { hits: Record<string, number>; failed: number }
+
 export interface Note {
   id: string;
   title: string;
