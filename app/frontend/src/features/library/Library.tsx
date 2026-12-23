@@ -156,7 +156,7 @@ export function Library(props: LibraryProps) {
       <header className="library__head">
         <h1 className="library__title">
           糖纸
-          <span className="library__en">sugar wrap</span>
+          <span className="library__en">bonbon-notes</span>
         </h1>
         <div className="library__actions">
           <IconButton
