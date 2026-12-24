@@ -21,7 +21,7 @@ export function useWorkspace(
   state: ReturnType<typeof useAppState>,
 ) {
   const {
-    boot, appearance, fonts, projects, session, sessionRef, settings, api, library, selection,
+    boot, appearance, fonts, projects, editorWidth: editorWidthPrefs, session, sessionRef, settings, api, library, selection,
     search, tagFilter, form, folderDialog, editor, image, workspace, autosave, setDeleting,
     setDeletingNotes, setFolderDelete, setFolderRename, folderRenameRef, setTransferPrompt,
     pickerSignatureRef, setDirectoryBusy, directoryBusyRef, deleteFocusRef,
@@ -54,6 +54,11 @@ export function useWorkspace(
 
   const screen = useSyncExternalStore(boot.subscribe, boot.get, boot.get);
   const { theme } = useSyncExternalStore(appearance.subscribe, appearance.get, appearance.get);
+  const editorWidth = useSyncExternalStore(
+    editorWidthPrefs.subscribe,
+    editorWidthPrefs.get,
+    editorWidthPrefs.get,
+  );
   const libraryView = useSyncExternalStore(library.subscribe, library.get, library.get);
   const libraryTree = useSyncExternalStore(
     library.subscribe,
@@ -266,7 +271,8 @@ export function useWorkspace(
   useEffect(() => {
     void fonts.load();
     void appearance.load();
-  }, [appearance, fonts]);
+    void editorWidthPrefs.load();
+  }, [appearance, fonts, editorWidthPrefs]);
 
   useEffect(() => {
     void boot.load();
@@ -344,6 +350,7 @@ export function useWorkspace(
     DocumentEditor, visibleSelectionItems, prepareBody, visibleSelectionRef, setShowOutline, noteActions,
     screen, space, openCreateFromSelection, openFolderFromSelection, refreshFoldersIfReady,
     activeKey, libraryMenuOpener, rootGen, openNote, handleNoteDialogClosed, theme,
+    editorWidth, selectEditorWidth: editorWidthPrefs.selectWidth,
     libraryView, libraryTree, showOutline, viewport, tabKeys, imageDrafts, locationOptions,
     openCreateAt, openFolderDialogAt, handleFolderCreated, activeCacheNote, paletteCommands,
     allRows, allTagCandidates, tagCandidateNames, visibleRows, treeMode, paletteTargets,

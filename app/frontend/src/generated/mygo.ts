@@ -318,6 +318,8 @@ export const Service = {
    * 落在各自源笔记所在目录，全部新 md 与封面副本在同一个事务里提交；成功后才更新索引与监听基线。
    */
   duplicateItems: bind<[DuplicateItemsInput], Result>("Service.DuplicateItems", (in_: DuplicateItemsInput) => [in_]),
+  /** GetEditorWidth 读取用户级编辑器宽度偏好；缺失或损坏时由设置层回退默认值。 */
+  getEditorWidth: bind<[], Result>("Service.GetEditorWidth", () => []),
   /** GetFonts 读取独立于主题的字体偏好。 */
   getFonts: bind<[], Result>("Service.GetFonts", () => []),
   /** GetSettings 读用户级设置，缺失或损坏时返回默认值。 */
@@ -371,6 +373,8 @@ export const Service = {
   showProject: bind<[Entry], Result>("Service.ShowProject", (previous: Entry) => [previous]),
   /** UnbindRoot 解除当前工作区绑定，不删除文件，也不丢待恢复列表。 */
   unbindRoot: bind<[], Result>("Service.UnbindRoot", () => []),
+  /** UpdateEditorWidth 校验并原子保存编辑器宽度；与其他偏好文件共用 settingsMu 串行化。 */
+  updateEditorWidth: bind<[number], Result>("Service.UpdateEditorWidth", (width: number) => [width]),
   /** UpdateFonts 仅在上次确认的偏好仍有效时更新。 */
   updateFonts: bind<[Fonts, Fonts], Result>("Service.UpdateFonts", (previous: Fonts, next: Fonts) => [previous, next]),
   /** UpdateMeta 改元数据：改标题、换封面走事务，只改标签是单文件原子写。 */

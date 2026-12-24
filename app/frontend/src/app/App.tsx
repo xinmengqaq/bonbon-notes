@@ -53,7 +53,7 @@ export function App() {
     openFolderDialogAt, openCreateFromSelection, openFolderFromSelection, handleFolderCreated,
     DocumentEditor, activeKey, activeCacheNote, paletteCommands, allRows, allTagCandidates, tagCandidateNames,
     visibleRows, treeMode, paletteTargets, paletteNotes, libraryMenuOpener, emptyRecovery,
-    rootPath, rootGen, prepareBody, openNote,
+    rootPath, rootGen, prepareBody, openNote, editorWidth, selectEditorWidth,
   } = view;
   const {
     captureDeleteFocus, handleDeleteDialogClosed, handleBlockingDialogReturnFocus,
@@ -254,6 +254,8 @@ export function App() {
         DocumentEditor={DocumentEditor}
         viewport={viewport}
         blossom={theme === "blossom"}
+        editorWidth={editorWidth}
+        onEditorWidthChange={selectEditorWidth}
         store={editor}
         note={activeNote}
         onEdit={(target, body) => {

@@ -8,7 +8,7 @@
 
 import type { PlatformInfo } from "../../shared/types.ts";
 
-export const APP_VERSION = "0.1.5";
+export const APP_VERSION = "0.1.6";
 
 export const GITHUB_REPO_URL = "https://github.com/xinmengqaq/bonbon-notes";
 

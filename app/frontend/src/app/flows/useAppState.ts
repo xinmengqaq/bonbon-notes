@@ -62,7 +62,7 @@ export function useAppState() {
     [toast],
   );
   const [control] = useState(() => createControl(reportFailure));
-  const { boot, appearance, fonts, projects } = control;
+  const { boot, appearance, fonts, projects, editorWidth } = control;
   const projectState = useSyncExternalStore(projects.subscribe, projects.get, projects.get);
   const [session, setSession] = useState(createSession);
   const sessionRef = useRef(session);
@@ -154,7 +154,7 @@ export function useAppState() {
   );
 
   return {
-    boot, appearance, fonts, projects, session, sessionRef, settings, api, library, selection,
+    boot, appearance, fonts, projects, editorWidth, session, sessionRef, settings, api, library, selection,
     search, tagFilter, form, folderDialog, editor, image, workspace, autosave, setDeleting,
     setDeletingNotes, setFolderDelete, setFolderRename, folderRenameRef, setTransferPrompt,
     pickerSignatureRef, setDirectoryBusy, directoryBusyRef, deleteFocusRef,

@@ -23,6 +23,7 @@ import { createSelectionStore } from "../features/library/selection.ts";
 import { createSearchStore } from "../features/search/store.ts";
 import { createFontStore } from "../features/settings/fonts.ts";
 import { createAppearanceStore } from "../features/settings/appearance.ts";
+import { createEditorWidthStore } from "../features/settings/editorWidth.ts";
 import { createProjectStore, type WorkspaceActionResult } from "../features/projects/store.ts";
 import { createTagFilterStore } from "../features/tag-filter/store.ts";
 import { createWorkspaceStore } from "../features/workspace/store.ts";
@@ -293,6 +294,11 @@ export function createControl(reportFailure: Parameters<typeof createProjectStor
     }),
     projects: createProjectStore(api, reportFailure),
     fonts: createFontStore(api),
+    editorWidth: createEditorWidthStore({
+      getEditorWidth: api.getEditorWidth,
+      updateEditorWidth: api.updateEditorWidth,
+      onError: (failure) => reportFailure("编辑器宽度没能保存", failure),
+    }),
     appearance: createAppearanceStore({
       getSettings: api.getSettings,
       updateSettings: api.updateSettings,

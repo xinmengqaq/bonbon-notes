@@ -75,7 +75,7 @@ func codeOf(err error) errs.Code {
 		return errs.ProjectDuplicate
 	case errors.Is(err, projects.ErrWrite):
 		return errs.ProjectsWrite
-	case errors.Is(err, settings.ErrInvalidTheme), errors.Is(err, settings.ErrInvalidCodeBlock):
+	case errors.Is(err, settings.ErrInvalidTheme), errors.Is(err, settings.ErrInvalidCodeBlock), errors.Is(err, settings.ErrInvalidEditorWidth):
 		return errs.SettingsInvalid
 	case errors.Is(err, library.ErrUnavailable):
 		return errs.ReadFailed

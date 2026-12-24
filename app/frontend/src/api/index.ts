@@ -131,6 +131,10 @@ export function createApi(initialGen = 0, hooks: MutationHooks = {}) {
       call<unknown>(Service.retryPendingRoot(path)),
     /** 解除当前工作区绑定；文件不动。 */
     unbindRoot: (): Promise<Outcome<unknown>> => call<unknown>(Service.unbindRoot()),
+    /** 读独立编辑器宽度偏好；缺失或损坏时后端给默认值。 */
+    getEditorWidth: (): Promise<Outcome<number>> => call<number>(Service.getEditorWidth()),
+    updateEditorWidth: (width: number): Promise<Outcome<number>> =>
+      call<number>(Service.updateEditorWidth(width)),
     /** 读用户级设置；缺失或损坏时后端给默认值。 */
     getFonts: (): Promise<Outcome<Fonts>> => call<Fonts>(Service.getFonts()),
     updateFonts: (previous: Fonts, next: Fonts): Promise<Outcome<Fonts>> =>

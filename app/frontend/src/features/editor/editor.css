@@ -8,14 +8,14 @@
   overflow-y: auto;
 }
 
-/* 纸面默认撑满编辑区高度，空笔记也保持舒适的书写面积；宽度略宽于 792px 阅读栏。 */
+/* 纸面默认撑满编辑区高度，空笔记也保持舒适的书写面积；默认 856px，可拖动右缘握柄调整。 */
 .paper {
   position: relative;
   display: flex;
   flex: 1 0 auto;
   flex-direction: column;
   width: 100%;
-  max-width: 856px;
+  max-width: var(--paper-width, 856px);
   margin: 0 auto;
   /* 左侧给块柄（-64px）和插入按钮（-34px）留槽位，悬停时不伸出纸面或撑出横向滚动。 */
   padding: 26px clamp(24px, 3.6vw, 56px) 30px clamp(72px, 5.4vw, 76px);
@@ -217,4 +217,50 @@
   background: var(--brand);
   opacity: 0;
   pointer-events: none;
+}
+
+/* 纸面右缘宽度握柄：居中伸缩，避开左侧块柄槽位和头部工具条。 */
+.paper__width-handle {
+  position: absolute;
+  top: 34px;
+  right: -6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 12px;
+  height: 48px;
+  border-radius: var(--radius-full);
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+}
+
+.paper__width-handle::before {
+  width: 4px;
+  height: 26px;
+  border-radius: var(--radius-full);
+  background: var(--border-strong);
+  content: "";
+  transition: var(--motion-transition-control);
+}
+
+.paper__width-handle:hover::before,
+.paper__width-handle:focus-visible::before,
+.paper__width-handle[data-dragging="true"]::before {
+  height: 34px;
+  background: var(--brand);
+}
+
+.paper__width-handle:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+
+.editor[data-resizing="true"] {
+  cursor: col-resize;
+  user-select: none;
+}
+
+.editor[data-resizing="true"] * {
+  cursor: col-resize !important;
 }

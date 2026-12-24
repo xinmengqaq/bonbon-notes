@@ -42,8 +42,10 @@ func main() {
 			TitleBarStyle:     mygo.TitleBarHidden,
 			TitleBarHeight:    40,
 			HideWindowButtons: true,
-			URL:               "/",
-			StateKey:          "main",
+			// 只让页面右上角的按钮最大化；去掉系统最大化能力后双击拖动区不再切换最大化。
+			DisableMaximize: true,
+			URL:             "/",
+			StateKey:        "main",
 		})
 		win.OnClose(newCloser(win).handleClose)
 	})

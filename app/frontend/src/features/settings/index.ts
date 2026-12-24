@@ -2,6 +2,8 @@ export { SettingsButton } from "./SettingsButton.tsx";
 export type { SettingsButtonProps } from "./SettingsButton.tsx";
 export { SettingsDialog } from "./SettingsDialog.tsx";
 export type { SettingsDialogProps } from "./SettingsDialog.tsx";
+export { createEditorWidthStore } from "./editorWidth.ts";
+export type { EditorWidthDeps, EditorWidthStore } from "./editorWidth.ts";
 export { createSettingsStore } from "./store.ts";
 export type {
   SettingsDeps,

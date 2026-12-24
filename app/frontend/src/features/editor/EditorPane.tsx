@@ -1,4 +1,5 @@
 import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import type { CSSProperties } from "react";
 import type { DocumentEditor as EditorComponent } from "md-blockkit/editor";
 import type { DocumentEditorHandle, ImageDraft } from "md-blockkit";
 import { noteKey, targetOfNote } from "../../shared/target.ts";
@@ -12,6 +13,7 @@ import {
 } from "../../ui-kit/index.ts";
 import type { EditorStore, WordCountSample } from "./store.ts";
 import { countBlocks, formatStamp, wordCountDirection } from "./store.ts";
+import { EditorWidthHandle } from "./EditorWidthHandle.tsx";
 import type { createViewport } from "./viewport.ts";
 import "./editor.css";
 
@@ -19,6 +21,9 @@ export interface EditorPaneProps {
   DocumentEditor: typeof EditorComponent;
   viewport: ReturnType<typeof createViewport>;
   blossom: boolean;
+  /** 纸面宽度偏好；拖动右缘握柄调整，全局用户级。 */
+  editorWidth: number;
+  onEditorWidthChange: (width: number) => void;
   /** 正在编辑的正文，归 editor/store.ts。 */
   store: EditorStore;
   /** 当前页签对应的那篇笔记；切页签时只换这篇。 */
@@ -42,6 +47,8 @@ export function EditorPane({
   DocumentEditor,
   viewport,
   blossom,
+  editorWidth,
+  onEditorWidthChange,
   store,
   note,
   onEdit,
@@ -59,6 +66,7 @@ export function EditorPane({
   );
   const mode = useSyncExternalStore(store.subscribe, store.mode, store.mode);
   const scrollArea = useRef<HTMLDivElement>(null);
+  const paperRef = useRef<HTMLElement>(null);
   const editorRef = useRef<DocumentEditorHandle>(null);
   const key = noteKey(ref);
   useLayoutEffect(() => viewport.attach(scrollArea.current!, key), [viewport, key]);
@@ -116,7 +124,14 @@ export function EditorPane({
 
   return (
     <div className="editor" ref={scrollArea}>
-      <article className="paper" id="editor-panel" role="tabpanel" aria-label={note.title}>
+      <article
+        className="paper"
+        id="editor-panel"
+        role="tabpanel"
+        aria-label={note.title}
+        ref={paperRef}
+        style={{ "--paper-width": `${editorWidth}px` } as CSSProperties}
+      >
         <i className="paper__tape" aria-hidden="true" />
         <header className="paper__head">
           <p className="paper__meta">
@@ -149,12 +164,19 @@ export function EditorPane({
             mode={retryEdit ? "edit" : mode}
             colorSwatches={blossom ? blossomSwatches : undefined}
             minHeight={420}
+            showSlashMenu
             onSaveShortcut={onSaveShortcut}
             imageDrafts={imageDrafts}
             onImageDraftCreate={onImageDraftCreate}
             onImageDraftRelease={onImageDraftRelease}
           />
         </div>
+        <EditorWidthHandle
+          width={editorWidth}
+          onCommit={onEditorWidthChange}
+          paperRef={paperRef}
+          containerRef={scrollArea}
+        />
       </article>
     </div>
   );
