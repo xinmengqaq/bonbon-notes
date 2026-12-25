@@ -71,7 +71,7 @@ func TestListReadsWhatIsOnDisk(t *testing.T) {
 	}
 
 	march, ok := byPath["notes/三月.md"]
-	if !ok || march.ID != "7f3a2c" || march.Title != "三月" || march.Body != "\n正文一\n" {
+	if !ok || march.Title != "三月" || march.Body != "\n正文一\n" {
 		t.Errorf("三月 = %+v", march)
 	}
 	if len(march.Tags) != 2 {
@@ -79,12 +79,12 @@ func TestListReadsWhatIsOnDisk(t *testing.T) {
 	}
 
 	loose, ok := byPath["随手记.md"]
-	if !ok || loose.ID == "" || loose.Body != "想到就写。\n" || loose.Tags == nil {
+	if !ok || loose.Body != "想到就写。\n" || loose.Tags == nil {
 		t.Errorf("随手记 = %+v", loose)
 	}
 
 	broken, ok := byPath["notes/坏掉.md"]
-	if !ok || !strings.Contains(broken.Body, "[unclosed") || broken.ID == "" {
+	if !ok || !strings.Contains(broken.Body, "[unclosed") {
 		t.Errorf("坏掉 = %+v, want it kept with its text", broken)
 	}
 }
@@ -107,7 +107,7 @@ func TestListShapeOnTheWire(t *testing.T) {
 		t.Fatal(err)
 	}
 	gen := genOf(s)
-	want := `{"ok":true,"data":{"gen":` + strconv.FormatUint(gen, 10) + `,"notes":[{"id":"abc","tags":[],"created":"2026-12-01T09:00:00Z","updated":"2026-12-01T09:00:00Z","title":"待办","path":"notes/待办.md","body":"买牛奶\n","mtime":` + strconv.FormatInt(mod.UnixMilli(), 10) + `}]}}`
+	want := `{"ok":true,"data":{"gen":` + strconv.FormatUint(gen, 10) + `,"notes":[{"tags":[],"title":"待办","path":"notes/待办.md","body":"买牛奶\n","mtime":` + strconv.FormatInt(mod.UnixMilli(), 10) + `}]}}`
 	if string(b) != want {
 		t.Errorf("wire =\n%s\nwant\n%s", b, want)
 	}
@@ -181,11 +181,8 @@ func TestCreateWritesANote(t *testing.T) {
 	title := "四月的信"
 	tags := []string{"日记", "春"}
 
-	n := mustCreate(t, s, MetaInput{ID: "ignored", Title: &title, Tags: &tags})
+	n := mustCreate(t, s, MetaInput{Title: &title, Tags: &tags})
 
-	if n.ID == "" || n.ID == "ignored" {
-		t.Errorf("id = %q, want a fresh id", n.ID)
-	}
 	if n.Title != title || n.Path != "四月的信.md" {
 		t.Errorf("title/path = %q/%q", n.Title, n.Path)
 	}
@@ -194,9 +191,6 @@ func TestCreateWritesANote(t *testing.T) {
 	}
 	if !slices.Equal(n.Tags, tags) {
 		t.Errorf("tags = %v, want %v", n.Tags, tags)
-	}
-	if !n.Created.Equal(savedAt) || !n.Updated.Equal(savedAt) {
-		t.Errorf("created/updated = %v/%v, want %v", n.Created, n.Updated, savedAt)
 	}
 	if n.MTime == 0 {
 		t.Error("mtime = 0, want the time of the file it wrote")
@@ -210,12 +204,13 @@ func TestCreateWritesANote(t *testing.T) {
 	if n.MTime != info.ModTime().UnixMilli() {
 		t.Errorf("returned mtime = %d, on disk %d", n.MTime, info.ModTime().UnixMilli())
 	}
-	disk := note.Parse(n.Path, []byte(readFile(t, path)), info.ModTime())
-	if disk.ID != n.ID || disk.Body != "" || disk.Cover != "" || !slices.Equal(disk.Tags, tags) {
-		t.Errorf("on disk = %+v", disk)
+	content := readFile(t, path)
+	if strings.Contains(content, "created:") || strings.Contains(content, "updated:") {
+		t.Errorf("new note wrote legacy time fields:\n%s", content)
 	}
-	if !disk.Created.Equal(savedAt) || !disk.Updated.Equal(savedAt) {
-		t.Errorf("on disk created/updated = %v/%v", disk.Created, disk.Updated)
+	disk := note.Parse(n.Path, []byte(content), info.ModTime())
+	if disk.Body != "" || disk.Cover != "" || !slices.Equal(disk.Tags, tags) {
+		t.Errorf("on disk = %+v", disk)
 	}
 }
 
@@ -356,7 +351,7 @@ func TestCreatePutsTheNoteInTheIndex(t *testing.T) {
 		t.Fatalf("SaveBody() after Create() = %+v", res)
 	}
 	saved := res.Data.(note.Note)
-	if saved.ID != n.ID || saved.Path != n.Path || saved.Body != "想到就写。\n" {
+	if saved.Path != n.Path || saved.Body != "想到就写。\n" {
 		t.Errorf("saved = %+v", saved)
 	}
 }
@@ -401,17 +396,11 @@ func TestDuplicateCopiesBodyAndTags(t *testing.T) {
 		t.Fatalf("Duplicate() = %+v", res)
 	}
 	dup := res.Data.(note.Note)
-	if dup.ID == "" || dup.ID == src.ID {
-		t.Errorf("id = %q, want a fresh one", dup.ID)
-	}
 	if dup.Path != "notes/三月 (2).md" || dup.Title != "三月 (2)" {
 		t.Errorf("title/path = %q/%q", dup.Title, dup.Path)
 	}
 	if dup.Body != src.Body || !slices.Equal(dup.Tags, src.Tags) {
 		t.Errorf("copy = %+v, want the body and tags of %+v", dup, src)
-	}
-	if !dup.Created.Equal(savedAt) || !dup.Updated.Equal(savedAt) {
-		t.Errorf("created/updated = %v/%v, want %v", dup.Created, dup.Updated, savedAt)
 	}
 	// 源封面文件不在磁盘上：副本照样成功，只是不带封面。
 	if dup.Cover != "" {
@@ -430,16 +419,16 @@ func TestDuplicateCopiesBodyAndTags(t *testing.T) {
 	if strings.Contains(content, "cover:") {
 		t.Errorf("the copy kept a cover:\n%s", content)
 	}
+	if strings.Contains(content, "created:") || strings.Contains(content, "updated:") {
+		t.Errorf("the copy wrote legacy time fields:\n%s", content)
+	}
 	disk := note.Parse(dup.Path, []byte(content), info.ModTime())
-	if disk.ID != dup.ID || disk.Body != src.Body || !slices.Equal(disk.Tags, src.Tags) {
+	if disk.Body != src.Body || !slices.Equal(disk.Tags, src.Tags) {
 		t.Errorf("on disk = %+v", disk)
 	}
 
 	if after := readFile(t, srcPath); after != srcBefore {
 		t.Error("the source file was changed")
-	}
-	if again := note.Parse(src.Path, []byte(srcBefore), time.Time{}); again.ID != src.ID {
-		t.Errorf("source id = %q, want %q", again.ID, src.ID)
 	}
 }
 
@@ -500,22 +489,16 @@ func TestDuplicateRejectsBadTargetsWithoutWriting(t *testing.T) {
 	b := findNote(t, list, "b.md")
 	before := noteFiles(t, root)
 
-	unknown := NoteRefInput{ID: "没有这篇", Path: "a.md", BaseMTime: a.MTime, Gen: genOf(s)}
+	unknown := NoteRefInput{Path: "missing.md", BaseMTime: a.MTime, Gen: genOf(s)}
 	if res := s.Duplicate(unknown); res.OK || res.Code != 1001 {
-		t.Errorf("unknown id: Duplicate() = %+v, want 1001", res)
+		t.Errorf("unknown path: Duplicate() = %+v, want 1001", res)
 	}
-	// (b.md, dup) 属于另一份同 ID 文件；显式路径选中它，不会自动落到 a.md。
 	res := s.Duplicate(refOf(s, b))
 	if !res.OK {
-		t.Errorf("Duplicate(explicit duplicate path) = %+v, want ok", res)
+		t.Errorf("Duplicate(explicit path) = %+v, want ok", res)
 	}
 	if after := noteFiles(t, root); len(after) != len(before)+1 {
 		t.Errorf("duplicate wrote files = %v, want one more note", after)
-	}
-	mismatch := refOf(s, a)
-	mismatch.Path = "missing.md"
-	if res := s.Duplicate(mismatch); res.OK || res.Code != 1001 {
-		t.Errorf("path not indexed: Duplicate() = %+v, want 1001", res)
 	}
 }
 
@@ -589,7 +572,7 @@ func TestDeleteKeepsTheNoteWhenTheTrashFails(t *testing.T) {
 	if _, err := os.Stat(path); err != nil {
 		t.Errorf("the file is gone after a failed trash: %v", err)
 	}
-	if got := findNote(t, listed(t, s), "notes/三月.md"); got.ID != n.ID {
+	if got := findNote(t, listed(t, s), "notes/三月.md"); got.Path != n.Path || got.MTime != n.MTime {
 		t.Errorf("listed note = %+v, want the kept one", got)
 	}
 	// 索引还在：拿删除前返回的 mtime 仍然存得进去。
@@ -634,14 +617,9 @@ func TestDeleteRejectsBadTargets(t *testing.T) {
 		return "", errors.New("unexpected")
 	})
 
-	unknown := NoteRefInput{ID: "没有这篇", Path: "a.md", BaseMTime: a.MTime, Gen: genOf(s)}
+	unknown := NoteRefInput{Path: "missing.md", BaseMTime: a.MTime, Gen: genOf(s)}
 	if res := s.Delete(unknown); res.OK || res.Code != 1001 {
-		t.Errorf("unknown id: Delete() = %+v, want 1001", res)
-	}
-	mismatch := refOf(s, a)
-	mismatch.Path = "missing.md"
-	if res := s.Delete(mismatch); res.OK || res.Code != 1001 {
-		t.Errorf("path not indexed: Delete() = %+v, want 1001", res)
+		t.Errorf("unknown path: Delete() = %+v, want 1001", res)
 	}
 	if len(*called) != 0 {
 		t.Errorf("trash was called with %v", *called)
@@ -696,8 +674,8 @@ func TestLibraryRequestsWithoutARootAreUnavailable(t *testing.T) {
 
 	for op, res := range map[string]Result{
 		"Create":    s.Create(MetaInput{Title: &title, Gen: 1}),
-		"Duplicate": s.Duplicate(NoteRefInput{ID: "x", Path: "x.md", BaseMTime: 1, Gen: 1}),
-		"Delete":    s.Delete(NoteRefInput{ID: "x", Path: "x.md", BaseMTime: 1, Gen: 1}),
+		"Duplicate": s.Duplicate(NoteRefInput{Path: "x.md", BaseMTime: 1, Gen: 1}),
+		"Delete":    s.Delete(NoteRefInput{Path: "x.md", BaseMTime: 1, Gen: 1}),
 	} {
 		if res.OK || res.Code != 2003 || res.Op != op {
 			t.Errorf("%s = %+v, want 2003", op, res)

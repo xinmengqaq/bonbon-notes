@@ -18,7 +18,7 @@ import (
 	"tangzhi/internal/note"
 )
 
-func TestDeleteOneOfDuplicateIDKeepsSurvivorAndRejectsOldTarget(t *testing.T) {
+func TestDeleteOneOfDuplicateContentKeepsSurvivorAndRejectsOldTarget(t *testing.T) {
 	root := t.TempDir()
 	writeNote(t, root, "notes/a.md", "---\nid: dup\n---\n同内容\n")
 	writeNote(t, root, "notes/b.md", "---\nid: dup\n---\n同内容\n")
@@ -38,14 +38,11 @@ func TestDeleteOneOfDuplicateIDKeepsSurvivorAndRejectsOldTarget(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.pollWatch()
-	if len(*events) != 1 || (*events)[0].Kind != "removed" || (*events)[0].ID != "dup" || (*events)[0].Path != "notes/a.md" || (*events)[0].Gen != genOf(s) {
+	if len(*events) != 1 || (*events)[0].Kind != "removed" || (*events)[0].Path != "notes/a.md" || (*events)[0].Gen != genOf(s) {
 		t.Fatalf("events = %+v, want one removed for notes/a.md", *events)
 	}
-	paths, seen := snapshotServiceIndex(s)
-	if !slices.Equal(paths["dup"], []string{"notes/b.md"}) {
-		t.Errorf("paths = %v, want only notes/b.md", paths)
-	}
-	if len(seen) != 1 || seen["notes/b.md"].ID != "dup" {
+	seen := snapshotServiceIndex(s)
+	if len(seen) != 1 || seen["notes/b.md"].Path != "notes/b.md" {
 		t.Errorf("seen = %v, want only notes/b.md", seen)
 	}
 	if got := listPaths(listed(t, s)); !slices.Equal(got, []string{"notes/b.md"}) {
@@ -65,11 +62,11 @@ func TestDeleteOneOfDuplicateIDKeepsSurvivorAndRejectsOldTarget(t *testing.T) {
 	showInFolder = func(string) {}
 	beforeB := readFile(t, filepath.Join(root, "notes", "b.md"))
 
-	oldSave := SaveInput{ID: "dup", Path: "notes/a.md", Body: "x", BaseMTime: a.MTime, Gen: gen}
-	oldMeta := MetaInput{ID: "dup", Path: "notes/a.md", BaseMTime: a.MTime, Gen: gen, Tags: &tags}
-	oldRef := NoteRefInput{ID: "dup", Path: "notes/a.md", BaseMTime: a.MTime, Gen: gen}
-	oldImage := ImageInput{ID: "dup", Path: "notes/a.md", Data: pngData, BaseMTime: a.MTime, Gen: gen}
-	oldMenu := NoteMenuInput{ID: "dup", Path: "notes/a.md", Gen: gen}
+	oldSave := SaveInput{Path: "notes/a.md", Body: "x", BaseMTime: a.MTime, Gen: gen}
+	oldMeta := MetaInput{Path: "notes/a.md", BaseMTime: a.MTime, Gen: gen, Tags: &tags}
+	oldRef := NoteRefInput{Path: "notes/a.md", BaseMTime: a.MTime, Gen: gen}
+	oldImage := ImageInput{Path: "notes/a.md", Data: pngData, BaseMTime: a.MTime, Gen: gen}
+	oldMenu := NoteMenuInput{Path: "notes/a.md", Gen: gen}
 	for name, res := range map[string]Result{
 		"SaveBody":     s.SaveBody(oldSave),
 		"UpdateMeta":   s.UpdateMeta(oldMeta),
@@ -133,11 +130,11 @@ func TestOldTargetBeforeWatchPollCannotReachSurvivor(t *testing.T) {
 	tags := []string{"旧请求"}
 	pngData := b64(coverPNG(t, 2, 2, true))
 
-	oldSave := SaveInput{ID: "dup", Path: "notes/a.md", Body: "x", BaseMTime: a.MTime, Gen: gen}
-	oldMeta := MetaInput{ID: "dup", Path: "notes/a.md", BaseMTime: a.MTime, Gen: gen, Tags: &tags}
-	oldRef := NoteRefInput{ID: "dup", Path: "notes/a.md", BaseMTime: a.MTime, Gen: gen}
-	oldImage := ImageInput{ID: "dup", Path: "notes/a.md", Data: pngData, BaseMTime: a.MTime, Gen: gen}
-	oldMenu := NoteMenuInput{ID: "dup", Path: "notes/a.md", Gen: gen}
+	oldSave := SaveInput{Path: "notes/a.md", Body: "x", BaseMTime: a.MTime, Gen: gen}
+	oldMeta := MetaInput{Path: "notes/a.md", BaseMTime: a.MTime, Gen: gen, Tags: &tags}
+	oldRef := NoteRefInput{Path: "notes/a.md", BaseMTime: a.MTime, Gen: gen}
+	oldImage := ImageInput{Path: "notes/a.md", Data: pngData, BaseMTime: a.MTime, Gen: gen}
+	oldMenu := NoteMenuInput{Path: "notes/a.md", Gen: gen}
 	for name, res := range map[string]Result{
 		"SaveBody":     s.SaveBody(oldSave),
 		"UpdateMeta":   s.UpdateMeta(oldMeta),
@@ -164,7 +161,7 @@ func TestOldTargetBeforeWatchPollCannotReachSurvivor(t *testing.T) {
 	}
 }
 
-func TestRenameEventCarriesPreviousPathAndOldTargetIsRejected(t *testing.T) {
+func TestRenameEventIsRemovedAndAddedAndOldTargetIsRejected(t *testing.T) {
 	root := t.TempDir()
 	writeNote(t, root, "notes/a.md", "---\nid: A\n---\n正文未变\n")
 	s := startWith(t, root)
@@ -174,30 +171,33 @@ func TestRenameEventCarriesPreviousPathAndOldTargetIsRejected(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.pollWatch()
-	if len(*events) != 1 {
-		t.Fatalf("events = %+v, want one updated rename", *events)
+	if len(*events) != 2 {
+		t.Fatalf("events = %+v, want removed notes/a.md and added notes/c.md", *events)
 	}
-	ev := (*events)[0]
-	if ev.Kind != "updated" || ev.Gen != genOf(s) || ev.Path != "notes/c.md" || ev.PreviousPath != "notes/a.md" ||
-		ev.Note == nil || ev.Note.ID != "A" || ev.Note.Path != "notes/c.md" || ev.Note.Body != "正文未变\n" {
-		t.Fatalf("event = %+v, want updated with previousPath notes/a.md and path notes/c.md", ev)
+	removed, added := (*events)[0], (*events)[1]
+	if removed.Kind != "removed" || removed.Gen != genOf(s) || removed.Path != "notes/a.md" || removed.Note != nil {
+		t.Fatalf("removed event = %+v, want removed notes/a.md", removed)
 	}
-	paths, seen := snapshotServiceIndex(s)
-	if !slices.Equal(paths["A"], []string{"notes/c.md"}) || len(seen) != 1 || seen["notes/c.md"].ID != "A" {
-		t.Errorf("paths=%v seen=%v, want only notes/c.md", paths, seen)
+	if added.Kind != "added" || added.Gen != genOf(s) || added.Path != "notes/c.md" ||
+		added.Note == nil || added.Note.Path != "notes/c.md" || added.Note.Body != "正文未变\n" {
+		t.Fatalf("added event = %+v, want added notes/c.md", added)
 	}
-	if res := s.SaveBody(SaveInput{ID: "A", Path: "notes/a.md", Body: "x", BaseMTime: old.MTime, Gen: genOf(s)}); res.OK || res.Code != 1001 {
+	seen := snapshotServiceIndex(s)
+	if len(seen) != 1 || seen["notes/c.md"].Path != "notes/c.md" {
+		t.Errorf("seen=%v, want only notes/c.md", seen)
+	}
+	if res := s.SaveBody(SaveInput{Path: "notes/a.md", Body: "x", BaseMTime: old.MTime, Gen: genOf(s)}); res.OK || res.Code != 1001 {
 		t.Errorf("SaveBody(old rename path) = %+v, want 1001", res)
 	}
-	if res := s.Delete(NoteRefInput{ID: "A", Path: "notes/a.md", BaseMTime: old.MTime, Gen: genOf(s)}); res.OK || res.Code != 1001 {
+	if res := s.Delete(NoteRefInput{Path: "notes/a.md", BaseMTime: old.MTime, Gen: genOf(s)}); res.OK || res.Code != 1001 {
 		t.Errorf("Delete(old rename path) = %+v, want 1001", res)
 	}
-	if res := s.SaveBody(saveOf(s, *ev.Note, "\n新路径保存\n")); !res.OK {
+	if res := s.SaveBody(saveOf(s, *added.Note, "\n新路径保存\n")); !res.OK {
 		t.Errorf("SaveBody(new rename target) = %+v, want ok", res)
 	}
 }
 
-func TestCopySameIDStaysAddedAndBothPathsWritable(t *testing.T) {
+func TestCopyStaysAddedAndBothPathsWritable(t *testing.T) {
 	root := t.TempDir()
 	writeNote(t, root, "notes/a.md", "---\nid: A\n---\n原篇\n")
 	s := startWith(t, root)
@@ -205,12 +205,12 @@ func TestCopySameIDStaysAddedAndBothPathsWritable(t *testing.T) {
 	events := captureWatch(s)
 	writeNote(t, root, "notes/b.md", "---\nid: A\n---\n副本\n")
 	s.pollWatch()
-	if len(*events) != 1 || (*events)[0].Kind != "added" || (*events)[0].Path != "notes/b.md" || (*events)[0].PreviousPath != "" {
+	if len(*events) != 1 || (*events)[0].Kind != "added" || (*events)[0].Path != "notes/b.md" {
 		t.Fatalf("events = %+v, want one added copy at notes/b.md", *events)
 	}
-	paths, seen := snapshotServiceIndex(s)
-	if !slices.Equal(paths["A"], []string{"notes/a.md", "notes/b.md"}) || len(seen) != 2 {
-		t.Fatalf("paths=%v seen=%v, want both paths", paths, seen)
+	seen := snapshotServiceIndex(s)
+	if len(seen) != 2 {
+		t.Fatalf("seen=%v, want both paths", seen)
 	}
 	a := seen["notes/a.md"]
 	b := seen["notes/b.md"]
@@ -264,7 +264,7 @@ func TestUpdateMetaRejectsBodyAndRequiresCurrentBase(t *testing.T) {
 	body := "草稿正文"
 	title := "四月"
 
-	res := s.UpdateMeta(MetaInput{ID: n.ID, Path: n.Path, BaseMTime: n.MTime, Gen: genOf(s), Title: &title, Body: &body})
+	res := s.UpdateMeta(MetaInput{Path: n.Path, BaseMTime: n.MTime, Gen: genOf(s), Title: &title, Body: &body})
 	if res.OK || res.Code != 1004 || res.Op != "UpdateMeta" {
 		t.Fatalf("UpdateMeta(with body) = %+v, want 1004 MetaInvalid", res)
 	}
@@ -276,7 +276,7 @@ func TestUpdateMetaRejectsBodyAndRequiresCurrentBase(t *testing.T) {
 	}
 
 	tags := []string{"新标签"}
-	res = s.UpdateMeta(MetaInput{ID: n.ID, Path: n.Path, BaseMTime: n.MTime - 1000, Gen: genOf(s), Tags: &tags})
+	res = s.UpdateMeta(MetaInput{Path: n.Path, BaseMTime: n.MTime - 1000, Gen: genOf(s), Tags: &tags})
 	if res.OK || res.Code != 2004 || res.Op != "UpdateMeta" {
 		t.Errorf("UpdateMeta(stale baseMtime) = %+v, want 2004", res)
 	}
@@ -313,11 +313,11 @@ func TestCreateRequiresGenerationAndWritesBody(t *testing.T) {
 		t.Errorf("created note = %+v", n)
 	}
 	disk := note.Parse(n.Path, []byte(readFile(t, filepath.Join(root, "草稿.md"))), mustStat(t, filepath.Join(root, "草稿.md")).ModTime())
-	if disk.ID != n.ID || disk.Body != "\n另存正文\n" {
+	if disk.Body != "\n另存正文\n" {
 		t.Errorf("on disk = %+v", disk)
 	}
-	if paths, seen := snapshotServiceIndex(s); !slices.Equal(paths[n.ID], []string{"草稿.md"}) || seen["草稿.md"].Body != "\n另存正文\n" {
-		t.Errorf("index paths=%v seen=%v", paths, seen)
+	if seen := snapshotServiceIndex(s); seen["草稿.md"].Body != "\n另存正文\n" {
+		t.Errorf("index seen=%v", seen)
 	}
 }
 
@@ -343,25 +343,25 @@ func TestWriteRequestsRejectMissingTargetEvidence(t *testing.T) {
 		res  Result
 		code int
 	}{
-		{"SaveBody missing path", s.SaveBody(SaveInput{ID: n.ID, Body: "x", BaseMTime: n.MTime, Gen: gen}), 1001},
-		{"SaveBody missing base", s.SaveBody(SaveInput{ID: n.ID, Path: n.Path, Body: "x", Gen: gen}), 1001},
-		{"SaveBody missing gen", s.SaveBody(SaveInput{ID: n.ID, Path: n.Path, Body: "x", BaseMTime: n.MTime}), 1001},
-		{"SaveBody wrong path", s.SaveBody(SaveInput{ID: n.ID, Path: "notes/别的.md", Body: "x", BaseMTime: n.MTime, Gen: gen}), 1001},
-		{"UpdateMeta missing path", s.UpdateMeta(MetaInput{ID: n.ID, BaseMTime: n.MTime, Gen: gen, Tags: &tags}), 1001},
-		{"UpdateMeta missing base", s.UpdateMeta(MetaInput{ID: n.ID, Path: n.Path, Gen: gen, Tags: &tags}), 1001},
-		{"UpdateMeta missing gen", s.UpdateMeta(MetaInput{ID: n.ID, Path: n.Path, BaseMTime: n.MTime, Tags: &tags}), 1001},
-		{"UpdateMeta wrong path", s.UpdateMeta(MetaInput{ID: n.ID, Path: "notes/别的.md", BaseMTime: n.MTime, Gen: gen, Title: &title}), 1001},
-		{"Duplicate missing path", s.Duplicate(NoteRefInput{ID: n.ID, BaseMTime: n.MTime, Gen: gen}), 1001},
-		{"Duplicate missing base", s.Duplicate(NoteRefInput{ID: n.ID, Path: n.Path, Gen: gen}), 1001},
-		{"Duplicate missing gen", s.Duplicate(NoteRefInput{ID: n.ID, Path: n.Path, BaseMTime: n.MTime}), 1001},
-		{"Delete missing path", s.Delete(NoteRefInput{ID: n.ID, BaseMTime: n.MTime, Gen: gen}), 1001},
-		{"Delete missing base", s.Delete(NoteRefInput{ID: n.ID, Path: n.Path, Gen: gen}), 1001},
-		{"Delete missing gen", s.Delete(NoteRefInput{ID: n.ID, Path: n.Path, BaseMTime: n.MTime}), 1001},
-		{"SaveImage missing path", s.SaveImage(ImageInput{ID: n.ID, Data: pngData, BaseMTime: n.MTime, Gen: gen}), 1001},
-		{"SaveImage missing base", s.SaveImage(ImageInput{ID: n.ID, Path: n.Path, Data: pngData, Gen: gen}), 1001},
-		{"SaveImage missing gen", s.SaveImage(ImageInput{ID: n.ID, Path: n.Path, Data: pngData, BaseMTime: n.MTime}), 1001},
-		{"OpenNoteMenu missing path", s.OpenNoteMenu(context.Background(), NoteMenuInput{ID: n.ID, Gen: gen}), 1001},
-		{"OpenNoteMenu missing gen", s.OpenNoteMenu(context.Background(), NoteMenuInput{ID: n.ID, Path: n.Path}), 1001},
+		{"SaveBody missing path", s.SaveBody(SaveInput{Body: "x", BaseMTime: n.MTime, Gen: gen}), 1001},
+		{"SaveBody missing base", s.SaveBody(SaveInput{Path: n.Path, Body: "x", Gen: gen}), 1001},
+		{"SaveBody missing gen", s.SaveBody(SaveInput{Path: n.Path, Body: "x", BaseMTime: n.MTime}), 1001},
+		{"SaveBody wrong path", s.SaveBody(SaveInput{Path: "notes/别的.md", Body: "x", BaseMTime: n.MTime, Gen: gen}), 1001},
+		{"UpdateMeta missing path", s.UpdateMeta(MetaInput{BaseMTime: n.MTime, Gen: gen, Tags: &tags}), 1001},
+		{"UpdateMeta missing base", s.UpdateMeta(MetaInput{Path: n.Path, Gen: gen, Tags: &tags}), 1001},
+		{"UpdateMeta missing gen", s.UpdateMeta(MetaInput{Path: n.Path, BaseMTime: n.MTime, Tags: &tags}), 1001},
+		{"UpdateMeta wrong path", s.UpdateMeta(MetaInput{Path: "notes/别的.md", BaseMTime: n.MTime, Gen: gen, Title: &title}), 1001},
+		{"Duplicate missing path", s.Duplicate(NoteRefInput{BaseMTime: n.MTime, Gen: gen}), 1001},
+		{"Duplicate missing base", s.Duplicate(NoteRefInput{Path: n.Path, Gen: gen}), 1001},
+		{"Duplicate missing gen", s.Duplicate(NoteRefInput{Path: n.Path, BaseMTime: n.MTime}), 1001},
+		{"Delete missing path", s.Delete(NoteRefInput{BaseMTime: n.MTime, Gen: gen}), 1001},
+		{"Delete missing base", s.Delete(NoteRefInput{Path: n.Path, Gen: gen}), 1001},
+		{"Delete missing gen", s.Delete(NoteRefInput{Path: n.Path, BaseMTime: n.MTime}), 1001},
+		{"SaveImage missing path", s.SaveImage(ImageInput{Data: pngData, BaseMTime: n.MTime, Gen: gen}), 1001},
+		{"SaveImage missing base", s.SaveImage(ImageInput{Path: n.Path, Data: pngData, Gen: gen}), 1001},
+		{"SaveImage missing gen", s.SaveImage(ImageInput{Path: n.Path, Data: pngData, BaseMTime: n.MTime}), 1001},
+		{"OpenNoteMenu missing path", s.OpenNoteMenu(context.Background(), NoteMenuInput{Gen: gen}), 1001},
+		{"OpenNoteMenu missing gen", s.OpenNoteMenu(context.Background(), NoteMenuInput{Path: n.Path}), 1001},
 		{"Create missing gen", s.Create(MetaInput{Title: &title}), 1001},
 	}
 	for _, c := range cases {
@@ -409,12 +409,12 @@ func TestStaleGenerationRejectsAllWriteRequestsAfterRootSwitch(t *testing.T) {
 		name string
 		res  Result
 	}{
-		{"SaveBody", s.SaveBody(SaveInput{ID: n.ID, Path: n.Path, Body: "x", BaseMTime: n.MTime, Gen: oldGen})},
-		{"UpdateMeta", s.UpdateMeta(MetaInput{ID: n.ID, Path: n.Path, BaseMTime: n.MTime, Gen: oldGen, Tags: &tags})},
+		{"SaveBody", s.SaveBody(SaveInput{Path: n.Path, Body: "x", BaseMTime: n.MTime, Gen: oldGen})},
+		{"UpdateMeta", s.UpdateMeta(MetaInput{Path: n.Path, BaseMTime: n.MTime, Gen: oldGen, Tags: &tags})},
 		{"Duplicate", s.Duplicate(oldRef)},
 		{"Delete", s.Delete(oldRef)},
-		{"SaveImage", s.SaveImage(ImageInput{ID: n.ID, Path: n.Path, Data: pngData, BaseMTime: n.MTime, Gen: oldGen})},
-		{"OpenNoteMenu", s.OpenNoteMenu(context.Background(), NoteMenuInput{ID: n.ID, Path: n.Path, Gen: oldGen})},
+		{"SaveImage", s.SaveImage(ImageInput{Path: n.Path, Data: pngData, BaseMTime: n.MTime, Gen: oldGen})},
+		{"OpenNoteMenu", s.OpenNoteMenu(context.Background(), NoteMenuInput{Path: n.Path, Gen: oldGen})},
 		{"Create", s.Create(MetaInput{Title: &title, Gen: oldGen})},
 	}
 	for _, c := range cases {
@@ -454,7 +454,7 @@ func TestOpenNoteMenuUsesExplicitPathAndRejectsMissingTarget(t *testing.T) {
 	}
 	showInFolder = func(p string) { shown = p }
 
-	res := s.OpenNoteMenu(context.Background(), NoteMenuInput{ID: b.ID, Path: b.Path, Gen: genOf(s)})
+	res := s.OpenNoteMenu(context.Background(), NoteMenuInput{Path: b.Path, Gen: genOf(s)})
 	if !res.OK || res.Data != "" {
 		t.Fatalf("OpenNoteMenu(b target) = %+v, want ok with no action", res)
 	}
@@ -464,14 +464,14 @@ func TestOpenNoteMenuUsesExplicitPathAndRejectsMissingTarget(t *testing.T) {
 
 	popups = 0
 	shown = ""
-	res = s.OpenNoteMenu(context.Background(), NoteMenuInput{ID: b.ID, Path: "missing.md", Gen: genOf(s)})
+	res = s.OpenNoteMenu(context.Background(), NoteMenuInput{Path: "missing.md", Gen: genOf(s)})
 	if res.OK || res.Code != 1001 || popups != 0 {
 		t.Errorf("OpenNoteMenu(wrong path) = %+v popups=%d, want 1001 and no popup", res, popups)
 	}
 	if err := os.Remove(filepath.Join(root, "notes", "b.md")); err != nil {
 		t.Fatal(err)
 	}
-	res = s.OpenNoteMenu(context.Background(), NoteMenuInput{ID: b.ID, Path: b.Path, Gen: genOf(s)})
+	res = s.OpenNoteMenu(context.Background(), NoteMenuInput{Path: b.Path, Gen: genOf(s)})
 	if res.OK || res.Code != 1001 || popups != 0 {
 		t.Errorf("OpenNoteMenu(deleted target) = %+v popups=%d, want 1001", res, popups)
 	}
@@ -500,9 +500,9 @@ func TestDeleteTargetsOneOfDuplicatePathsAndKeepsTheOther(t *testing.T) {
 	if got := readFile(t, filepath.Join(root, "notes", "b.md")); got != "---\nid: dup\n---\nb\n" {
 		t.Errorf("b.md changed: %q", got)
 	}
-	paths, seen := snapshotServiceIndex(s)
-	if !slices.Equal(paths["dup"], []string{"notes/b.md"}) || len(seen) != 1 || seen["notes/b.md"].ID != "dup" {
-		t.Errorf("index after deleting one duplicate: paths=%v seen=%v", paths, seen)
+	seen := snapshotServiceIndex(s)
+	if len(seen) != 1 || seen["notes/b.md"].Path != "notes/b.md" {
+		t.Errorf("index after deleting one path: seen=%v", seen)
 	}
 	if got := listPaths(listed(t, s)); !slices.Equal(got, []string{"notes/b.md"}) {
 		t.Errorf("List paths = %v, want notes/b.md", got)
@@ -521,11 +521,11 @@ func TestTargetInputFieldNamesOnTheWire(t *testing.T) {
 		in   any
 		want string
 	}{
-		{"save", SaveInput{ID: "i", Path: "p.md", Body: "b", BaseMTime: 7, Gen: 3}, `{"id":"i","path":"p.md","body":"b","baseMtime":7,"gen":3}`},
-		{"note ref", NoteRefInput{ID: "i", Path: "p.md", BaseMTime: 7, Gen: 3}, `{"id":"i","path":"p.md","baseMtime":7,"gen":3}`},
-		{"image", ImageInput{ID: "i", Data: "d", Path: "p.md", BaseMTime: 7, Gen: 3}, `{"id":"i","data":"d","path":"p.md","baseMtime":7,"gen":3}`},
-		{"note menu", NoteMenuInput{ID: "i", Path: "p.md", Gen: 3, X: 1, Y: 2}, `{"id":"i","path":"p.md","gen":3,"x":1,"y":2}`},
-		{"meta", MetaInput{ID: "i", Path: "p.md", BaseMTime: 7, Gen: 3}, `{"id":"i","path":"p.md","baseMtime":7,"gen":3}`},
+		{"save", SaveInput{Path: "p.md", Body: "b", BaseMTime: 7, Gen: 3}, `{"path":"p.md","body":"b","baseMtime":7,"gen":3}`},
+		{"note ref", NoteRefInput{Path: "p.md", BaseMTime: 7, Gen: 3}, `{"path":"p.md","baseMtime":7,"gen":3}`},
+		{"image", ImageInput{Data: "d", Path: "p.md", BaseMTime: 7, Gen: 3}, `{"data":"d","path":"p.md","baseMtime":7,"gen":3}`},
+		{"note menu", NoteMenuInput{Path: "p.md", Gen: 3, X: 1, Y: 2}, `{"path":"p.md","gen":3,"x":1,"y":2}`},
+		{"meta", MetaInput{Path: "p.md", BaseMTime: 7, Gen: 3}, `{"path":"p.md","baseMtime":7,"gen":3}`},
 	}
 	for _, c := range cases {
 		b, err := json.Marshal(c.in, jsontext.EscapeForJS(true))
@@ -579,9 +579,9 @@ func TestSharedCoverDeleteKeepsCoverUntilLastCopy(t *testing.T) {
 	if got := readFile(t, bFull); !strings.Contains(got, "cover: "+coverRel) {
 		t.Errorf("b lost its shared cover reference: %q", got)
 	}
-	paths, seen := snapshotServiceIndex(s)
-	if !slices.Equal(paths["shared"], []string{"notes/b.md"}) || len(seen) != 1 || seen["notes/b.md"].Cover != coverRel {
-		t.Errorf("index after Delete(a): paths=%v seen=%v, want only b with shared cover", paths, seen)
+	seen := snapshotServiceIndex(s)
+	if len(seen) != 1 || seen["notes/b.md"].Cover != coverRel {
+		t.Errorf("index after Delete(a): seen=%v, want only b with shared cover", seen)
 	}
 	if notes := listed(t, s); len(notes) != 1 || notes[0].Cover != coverRel {
 		t.Errorf("List after Delete(a) = %v, want b with shared cover", notes)
@@ -600,9 +600,9 @@ func TestSharedCoverDeleteKeepsCoverUntilLastCopy(t *testing.T) {
 			t.Errorf("%s still exists after last Delete: %v", p, err)
 		}
 	}
-	paths, seen = snapshotServiceIndex(s)
-	if len(paths) != 0 || len(seen) != 0 {
-		t.Errorf("index after last Delete: paths=%v seen=%v, want empty", paths, seen)
+	seen = snapshotServiceIndex(s)
+	if len(seen) != 0 {
+		t.Errorf("index after last Delete: seen=%v, want empty", seen)
 	}
 }
 
@@ -611,7 +611,7 @@ func TestSharedCoverClearKeepsCoverUntilLastReference(t *testing.T) {
 	aFull := filepath.Join(root, "notes", "a.md")
 	bFull := filepath.Join(root, "notes", "b.md")
 
-	res := s.UpdateMeta(MetaInput{ID: a.ID, Path: a.Path, BaseMTime: a.MTime, Gen: genOf(s), Cover: &CoverInput{Data: ""}})
+	res := s.UpdateMeta(MetaInput{Path: a.Path, BaseMTime: a.MTime, Gen: genOf(s), Cover: &CoverInput{Data: ""}})
 	if !res.OK {
 		t.Fatalf("UpdateMeta(clear a) = %+v", res)
 	}
@@ -628,13 +628,12 @@ func TestSharedCoverClearKeepsCoverUntilLastReference(t *testing.T) {
 	if got := readFile(t, bFull); !strings.Contains(got, "cover: "+coverRel) {
 		t.Errorf("b lost its shared cover reference: %q", got)
 	}
-	paths, seen := snapshotServiceIndex(s)
-	if !slices.Equal(paths["shared"], []string{"notes/a.md", "notes/b.md"}) ||
-		len(seen) != 2 || seen["notes/a.md"].Cover != "" || seen["notes/b.md"].Cover != coverRel {
-		t.Errorf("index after clearing a: paths=%v seen=%v, want a cleared and b still referencing cover", paths, seen)
+	seen := snapshotServiceIndex(s)
+	if len(seen) != 2 || seen["notes/a.md"].Cover != "" || seen["notes/b.md"].Cover != coverRel {
+		t.Errorf("index after clearing a: seen=%v, want a cleared and b still referencing cover", seen)
 	}
 
-	res = s.UpdateMeta(MetaInput{ID: seen["notes/b.md"].ID, Path: "notes/b.md", BaseMTime: seen["notes/b.md"].MTime, Gen: genOf(s), Cover: &CoverInput{Data: ""}})
+	res = s.UpdateMeta(MetaInput{Path: "notes/b.md", BaseMTime: seen["notes/b.md"].MTime, Gen: genOf(s), Cover: &CoverInput{Data: ""}})
 	if !res.OK {
 		t.Fatalf("UpdateMeta(clear b) = %+v", res)
 	}
@@ -648,7 +647,7 @@ func TestSharedCoverClearKeepsCoverUntilLastReference(t *testing.T) {
 	if got := readFile(t, bFull); strings.Contains(got, "cover:") {
 		t.Errorf("b still references cover on disk: %q", got)
 	}
-	_, seen = snapshotServiceIndex(s)
+	seen = snapshotServiceIndex(s)
 	if seen["notes/a.md"].Cover != "" || seen["notes/b.md"].Cover != "" {
 		t.Errorf("index covers after clearing both = %q/%q, want empty", seen["notes/a.md"].Cover, seen["notes/b.md"].Cover)
 	}
@@ -658,7 +657,7 @@ func TestSharedCoverReplaceKeepsCoverUntilLastReference(t *testing.T) {
 	s, root, coverRel, coverFull, coverData, a, _ := setupSharedCoverNotes(t)
 	bFull := filepath.Join(root, "notes", "b.md")
 
-	res := s.UpdateMeta(MetaInput{ID: a.ID, Path: a.Path, BaseMTime: a.MTime, Gen: genOf(s), Cover: &CoverInput{Data: b64(coverPNG(t, 6, 6, true))}})
+	res := s.UpdateMeta(MetaInput{Path: a.Path, BaseMTime: a.MTime, Gen: genOf(s), Cover: &CoverInput{Data: b64(coverPNG(t, 6, 6, true))}})
 	if !res.OK {
 		t.Fatalf("UpdateMeta(replace a cover) = %+v", res)
 	}
@@ -676,13 +675,12 @@ func TestSharedCoverReplaceKeepsCoverUntilLastReference(t *testing.T) {
 	if got := readFile(t, bFull); !strings.Contains(got, "cover: "+coverRel) {
 		t.Errorf("b lost its shared cover reference: %q", got)
 	}
-	paths, seen := snapshotServiceIndex(s)
-	if !slices.Equal(paths["shared"], []string{"notes/a.md", "notes/b.md"}) ||
-		seen["notes/a.md"].Cover != replacedA.Cover || seen["notes/b.md"].Cover != coverRel {
-		t.Errorf("index after replacing a: paths=%v seen=%v", paths, seen)
+	seen := snapshotServiceIndex(s)
+	if seen["notes/a.md"].Cover != replacedA.Cover || seen["notes/b.md"].Cover != coverRel {
+		t.Errorf("index after replacing a: seen=%v", seen)
 	}
 
-	res = s.UpdateMeta(MetaInput{ID: seen["notes/b.md"].ID, Path: "notes/b.md", BaseMTime: seen["notes/b.md"].MTime, Gen: genOf(s), Cover: &CoverInput{Data: b64(coverPNG(t, 8, 8, true))}})
+	res = s.UpdateMeta(MetaInput{Path: "notes/b.md", BaseMTime: seen["notes/b.md"].MTime, Gen: genOf(s), Cover: &CoverInput{Data: b64(coverPNG(t, 8, 8, true))}})
 	if !res.OK {
 		t.Fatalf("UpdateMeta(replace b cover) = %+v", res)
 	}
@@ -698,7 +696,7 @@ func TestSharedCoverReplaceKeepsCoverUntilLastReference(t *testing.T) {
 			t.Errorf("new cover %s missing: %v, %v", rel, info, err)
 		}
 	}
-	_, seen = snapshotServiceIndex(s)
+	seen = snapshotServiceIndex(s)
 	if seen["notes/a.md"].Cover != replacedA.Cover || seen["notes/b.md"].Cover != replacedB.Cover {
 		t.Errorf("index covers after replacing both = %q/%q", seen["notes/a.md"].Cover, seen["notes/b.md"].Cover)
 	}

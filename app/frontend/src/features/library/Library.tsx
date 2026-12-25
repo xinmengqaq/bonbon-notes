@@ -61,7 +61,7 @@ export interface LibraryProps {
   search: ReactNode;
   /** 标签气泡，由 tag-filter 模块画。 */
   tags: ReactNode;
-  /** 当前页签对应的目标身份键；同 id 两份文件按路径区分选中态。 */
+  /** 当前页签对应的路径键；按路径区分选中态。 */
   activeKey: string | null;
   /** 封面相对路径换页面能加载的地址；由 app 传。 */
   coverUrl: (cover: string) => string;

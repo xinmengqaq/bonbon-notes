@@ -40,13 +40,12 @@ export interface CreateInInput {
 }
 
 /**
- * DeleteItemTarget 是要删除的一个对象：笔记用 id、路径与发起时的版本证据；
+ * DeleteItemTarget 是要删除的一个对象：笔记用路径与发起时的版本证据；
  * 文件夹用 kind="folder"、库根相对路径与确认时的内容指纹。
- * 同一 id 不同 path 是两篇笔记；同一 id+path 的重复项由 DeleteItems 归并，证据不一致按目标失效拒绝。
+ * 同一 path 的重复项由 DeleteItems 归并，证据不一致按目标失效拒绝。
  */
 export interface DeleteItemTarget {
   kind?: string;
-  id?: string;
   path: string;
   baseMtime?: number;
   fingerprint?: string;
@@ -62,11 +61,10 @@ export interface DeleteItemsInput {
 }
 
 /**
- * DuplicateItemTarget 是一篇要复制的源笔记：id、路径与发起时的版本证据。
- * 同一 id 不同 path 是两篇笔记；同一 id+path 的重复项证据一致时只复制一次。
+ * DuplicateItemTarget 是一篇要复制的源笔记：路径与发起时的版本证据。
+ * 同一 path 的重复项证据一致时只复制一次。
  */
 export interface DuplicateItemTarget {
-  id: string;
   path: string;
   baseMtime: number;
 }
@@ -92,7 +90,6 @@ export interface Fonts {
 
 /** ImageInput 是 SaveImage 的入参；Data 的写法与封面相同，Path/BaseMTime/Gen 是目标证据。 */
 export interface ImageInput {
-  id: string;
   data: string;
   path: string;
   baseMtime: number;
@@ -106,12 +103,11 @@ export interface InspectFolderInput {
 }
 
 /**
- * ItemTarget 是移动/复制/预检的一个对象：笔记带 id、路径与发起时的版本证据；
+ * ItemTarget 是移动/复制/预检的一个对象：笔记带路径与发起时的版本证据；
  * 文件夹 kind="folder"，带库根相对路径与内容指纹证据（移动时必填，复制可省略）。
  */
 export interface ItemTarget {
   kind?: string;
-  id?: string;
   path: string;
   baseMtime?: number;
   fingerprint?: string;
@@ -134,7 +130,6 @@ export interface MediaEvent {
  * UpdateMeta 要求 Path/BaseMTime/Gen 目标证据且拒绝 Body；Create 只要求 Gen。
  */
 export interface MetaInput {
-  id: string;
   title?: string;
   tags?: string[];
   cover?: CoverInput;
@@ -152,11 +147,8 @@ export interface MoveItemsInput {
 }
 
 export interface Note {
-  id: string;
   cover?: string;
   tags: string[];
-  created: string;
-  updated: string;
   title: string;
   path: string;
   body: string;
@@ -165,19 +157,17 @@ export interface Note {
 
 /**
  * NoteMenuInput 是 OpenNoteMenu 的入参；X/Y 是页面坐标（CSS 像素），菜单开在右键处。
- * Path/ID/Gen 是打开菜单时选中的目标证据，菜单期间换库或换身份不能让旧菜单落到同 ID 的另一份文件上。
+ * Path/Gen 是打开菜单时选中的目标证据，菜单期间换库不能让旧菜单落到另一份文件上。
  */
 export interface NoteMenuInput {
-  id: string;
   path: string;
   gen: number;
   x: number;
   y: number;
 }
 
-/** NoteRefInput 是 Duplicate / Delete 的入参：同一 id 有多份时必须靠 Path 选中那一份。 */
+/** NoteRefInput 是 Duplicate / Delete 的入参：用 Path 选中目标笔记。 */
 export interface NoteRefInput {
-  id: string;
   path: string;
   baseMtime: number;
   gen: number;
@@ -201,7 +191,6 @@ export interface PrecheckItemsInput {
 
 export interface ReadNoteInput {
   gen: number;
-  id: string;
   path: string;
   baseMtime: number;
 }
@@ -235,7 +224,6 @@ export interface RevealItemInput {
 
 /** SaveInput 是 SaveBody 的入参；Path/BaseMTime/Gen 是页面发起保存时手里那篇的目标证据。 */
 export interface SaveInput {
-  id: string;
   path: string;
   body: string;
   baseMtime: number;
@@ -274,16 +262,13 @@ export interface UpdateProgress {
 
 /**
  * WatchEvent 是推给页面的外部改动；Kind 为 added / updated / removed。
- * removed 只带 ID 与 Path；added / updated 带整篇 Note 与新 Path。
- * PreviousPath 只在同一身份一对一改名时为旧路径；Gen 是生成这条变化时的库代际。
+ * removed 只带 Path；added / updated 带整篇 Note 与新 Path。Gen 是生成这条变化时的库代际。
  */
 export interface WatchEvent {
   kind: string;
   gen: number;
   note?: Note;
-  id?: string;
   path?: string;
-  previousPath?: string;
 }
 
 // ---- Services ----
@@ -291,7 +276,7 @@ export interface WatchEvent {
 export const Service = {
   bootState: bind<[], Result>("Service.BootState", () => []),
   catalog: bind<[], Result>("Service.Catalog", () => []),
-  /** CopyItems 复制笔记与文件夹到目标目录：笔记新 id/标签/独立封面，文件夹完整暂存核对后一次发布，失败不留半成品。 */
+  /** CopyItems 复制笔记与文件夹到目标目录：笔记生成新路径、标签与独立封面副本，文件夹完整暂存核对后一次发布，失败不留半成品。 */
   copyItems: bind<[CopyItemsInput], Result>("Service.CopyItems", (in_: CopyItemsInput) => [in_]),
   /** Create 带封面时写封面 + 写 md 一次事务；没有封面仍是单文件原子写。 */
   create: bind<[MetaInput], Result>("Service.Create", (in_: MetaInput) => [in_]),
@@ -314,7 +299,7 @@ export const Service = {
   /** Duplicate 复制正文、标签与独立的封面副本，写到源笔记所在的目录。 */
   duplicate: bind<[NoteRefInput], Result>("Service.Duplicate", (in_: NoteRefInput) => [in_]),
   /**
-   * DuplicateItems 批量复制笔记：锁内先核验全部源目标，再逐篇生成新 id、标签与独立封面副本，
+   * DuplicateItems 批量复制笔记：锁内先核验全部源目标，再逐篇生成标签与独立封面副本，
    * 落在各自源笔记所在目录，全部新 md 与封面副本在同一个事务里提交；成功后才更新索引与监听基线。
    */
   duplicateItems: bind<[DuplicateItemsInput], Result>("Service.DuplicateItems", (in_: DuplicateItemsInput) => [in_]),
@@ -331,7 +316,7 @@ export const Service = {
   listFolders: bind<[ListFoldersInput], Result>("Service.ListFolders", (in_: ListFoldersInput) => [in_]),
   listProjects: bind<[], Result>("Service.ListProjects", () => []),
   /**
-   * MoveItems 移动笔记与文件夹：锁内一次核验，笔记在事务里改路径，文件夹先改目录名再在事务里固定 id/改写引用；
+   * MoveItems 移动笔记与文件夹：锁内一次核验，笔记在事务里改路径，文件夹先改目录名再在事务里改写引用；
    * 全部成功后才更新索引与监听基线。
    */
   moveItems: bind<[MoveItemsInput], Result>("Service.MoveItems", (in_: MoveItemsInput) => [in_]),
@@ -356,7 +341,7 @@ export const Service = {
   rememberProject: bind<[number], Result>("Service.RememberProject", (gen: number) => [gen]),
   removeProject: bind<[Entry], Result>("Service.RemoveProject", (previous: Entry) => [previous]),
   /**
-   * RenameFolder 在同深度重命名文件夹：先核验确认指纹并固定夹内无显式 id 笔记的 id（同一事务），再改目录名；
+   * RenameFolder 在同深度重命名文件夹：先核验确认指纹与外部引用，再改目录名；
    * 有外部笔记引用夹内资源或目录不安全时整夹不动。
    */
   renameFolder: bind<[RenameFolderInput], Result>("Service.RenameFolder", (in_: RenameFolderInput) => [in_]),

@@ -52,7 +52,7 @@ func TestScanExcludesRootAppDirsConsistentlyInListAndWatch(t *testing.T) {
 	if len(*events) != 1 || (*events)[0].Kind != "updated" || (*events)[0].Note == nil || (*events)[0].Note.Path != "archive/media/笔记.md" {
 		t.Fatalf("edit events = %+v, want one updated for the nested note", *events)
 	}
-	if _, seen := snapshotServiceIndex(s); seen["archive/media/笔记.md"].Body != "嵌套附件目录笔记改长了\n" {
+	if seen := snapshotServiceIndex(s); seen["archive/media/笔记.md"].Body != "嵌套附件目录笔记改长了\n" {
 		t.Errorf("watch index body = %q", seen["archive/media/笔记.md"].Body)
 	}
 	if body := findNote(t, listed(t, s), "archive/media/笔记.md").Body; body != "嵌套附件目录笔记改长了\n" {
@@ -64,8 +64,8 @@ func TestScanExcludesRootAppDirsConsistentlyInListAndWatch(t *testing.T) {
 	if len(*events) != 2 || (*events)[1].Kind != "added" || (*events)[1].Note == nil || (*events)[1].Note.Path != "notes/子目录/新篇.md" {
 		t.Fatalf("add events = %+v, want one added for the nested note", *events)
 	}
-	if paths, seen := snapshotServiceIndex(s); !slices.Equal(paths["nested-new"], []string{"notes/子目录/新篇.md"}) || seen["notes/子目录/新篇.md"].ID != "nested-new" {
-		t.Errorf("watch index after nested add: paths=%v seen=%v", paths, seen)
+	if seen := snapshotServiceIndex(s); seen["notes/子目录/新篇.md"].Path != "notes/子目录/新篇.md" {
+		t.Errorf("watch index after nested add: seen=%v", seen)
 	}
 	if got := listPaths(listed(t, s)); !slices.Equal(got, []string{"archive/media/笔记.md", "notes/covers/说明.md", "notes/子目录/新篇.md"}) {
 		t.Errorf("List paths after nested add = %v", got)
@@ -78,8 +78,8 @@ func TestScanExcludesRootAppDirsConsistentlyInListAndWatch(t *testing.T) {
 	if len(*events) != 3 || (*events)[2].Kind != "removed" || (*events)[2].Path != "notes/子目录/新篇.md" {
 		t.Fatalf("delete events = %+v, want one removed for the nested note", *events)
 	}
-	if paths, seen := snapshotServiceIndex(s); len(paths["nested-new"]) != 0 || len(seen) != 2 {
-		t.Errorf("watch index after nested delete: paths=%v seen=%v", paths, seen)
+	if seen := snapshotServiceIndex(s); len(seen) != 2 {
+		t.Errorf("watch index after nested delete: seen=%v", seen)
 	}
 	if got := listPaths(listed(t, s)); !slices.Equal(got, want) {
 		t.Errorf("List paths after nested delete = %v, want %v", got, want)
@@ -94,7 +94,7 @@ func TestScanErrorKeepsTheIndexAndRecoversOnRetry(t *testing.T) {
 		t.Fatalf("setup List() = %v", notes)
 	}
 	events := captureWatch(s)
-	pathsBefore, seenBefore := snapshotServiceIndex(s)
+	seenBefore := snapshotServiceIndex(s)
 	moved := root + ".unavailable"
 	if err := os.Rename(root, moved); err != nil {
 		t.Fatal(err)
@@ -103,12 +103,12 @@ func TestScanErrorKeepsTheIndexAndRecoversOnRetry(t *testing.T) {
 	if res := s.List(); res.OK {
 		t.Fatalf("List() with unavailable root = %+v, want failure", res)
 	}
-	assertServiceIndexUnchanged(t, s, pathsBefore, seenBefore)
+	assertServiceIndexUnchanged(t, s, seenBefore)
 	s.pollWatch()
 	if len(*events) != 0 {
 		t.Fatalf("failed scan emitted events: %+v", *events)
 	}
-	assertServiceIndexUnchanged(t, s, pathsBefore, seenBefore)
+	assertServiceIndexUnchanged(t, s, seenBefore)
 
 	if err := os.Rename(moved, root); err != nil {
 		t.Fatal(err)

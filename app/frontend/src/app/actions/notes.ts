@@ -50,7 +50,7 @@ export function createNoteActions(deps: NoteActionDeps): NoteActions {
       run: ({ target }) => {
         const resolved = resolve(target);
         const note = deps.api.cache.get(resolved.path);
-        if (note !== undefined && note.id === resolved.id) {
+        if (note !== undefined) {
           deps.form.open(note, resolved);
         }
       },
@@ -89,14 +89,13 @@ function requestTargetFor(
   },
 ): NoteTarget {
   const resolved = api.resolveTarget?.(target) ?? target;
-  const confirmed = api.cache?.confirmed?.({ id: resolved.id, path: resolved.path });
+  const confirmed = api.cache?.confirmed?.({ path: resolved.path });
   if (
     confirmed !== undefined &&
-    confirmed.id === resolved.id &&
     confirmed.path === resolved.path &&
     confirmed.mtime >= resolved.baseMtime
   ) {
-    return { id: resolved.id, path: resolved.path, baseMtime: confirmed.mtime };
+    return { path: resolved.path, baseMtime: confirmed.mtime };
   }
   return resolved;
 }

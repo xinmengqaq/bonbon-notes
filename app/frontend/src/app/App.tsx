@@ -12,7 +12,7 @@ import {
 } from "../features/library/index.ts";
 import type { FolderRenameView, LibraryMenuActionId, LibraryMenuTarget } from "../features/library/index.ts";
 import { CommandPalette, SearchField } from "../features/search/index.ts";
-import { SettingsButton, SettingsDialog } from "../features/settings/index.ts";
+import { SettingsButton, SettingsDialog, UpdateNotice } from "../features/settings/index.ts";
 import { Projects } from "../features/projects/index.ts";
 import { MainEmpty, Shell, ToastHost, WindowControls } from "../features/shell/index.ts";
 import { TagFilter } from "../features/tag-filter/index.ts";
@@ -370,7 +370,7 @@ export function App() {
         }}
         onEdited={(note, previous) => {
           const next = targetOfNote(note);
-          if (previous.id !== next.id || previous.path !== next.path) {
+          if (previous.path !== next.path) {
             migrateTargetPath(previous, next, { workspace, editor, autosave, image });
           } else {
             autosave.retarget(next);
@@ -406,6 +406,7 @@ export function App() {
           }
         }}
       />
+      <UpdateNotice store={settings} />
       <SettingsDialog
         store={settings}
         fonts={fonts}

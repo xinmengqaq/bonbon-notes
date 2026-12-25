@@ -37,7 +37,7 @@ export interface SearchRow {
   searchTitle: string;
   searchTags: string;
   searchBody: string;
-  updated: string;
+  mtime: number;
 }
 
 /** 空查询算全中；搜索词对标题、标签、正文三个小写字段做包含判断。 */
@@ -61,7 +61,7 @@ export function matches(
  * 1. 字段权重：标题 300 > 标签 200 > 正文 100，标题命中总排在标签/正文命中之前。
  * 2. 同字段内完全匹配（+20）优先于前缀匹配（+10），都优先于普通包含（+0）。
  * 3. 多个字段都命中取最高分，不累加，避免正文长文反复命中压过标题。
- * 4. 同分按更新时间倒序（新改的在前；坏时间排最后），再相同按传入原顺序稳定兜底。
+ * 4. 同分按文件修改时间倒序（新改的在前；坏时间排最后），再相同按传入原顺序稳定兜底。
  * 匹配本身大小写不敏感：字段由目录行预先转小写，查询在这里 trim 并转小写。
  */
 const FIELD_TITLE = 300;
@@ -92,9 +92,8 @@ function rowScore(row: SearchRow, needle: string, quality?: number): number {
   );
 }
 
-function timeOf(iso: string): number {
-  const time = Date.parse(iso);
-  return Number.isNaN(time) ? Number.NEGATIVE_INFINITY : time;
+function timeOf(mtime: number): number {
+  return Number.isFinite(mtime) && mtime > 0 ? mtime : Number.NEGATIVE_INFINITY;
 }
 
 /**
@@ -114,8 +113,8 @@ export function orderRows<T extends SearchRow>(rows: readonly T[], query: string
       if (a.score !== b.score) {
         return b.score - a.score;
       }
-      const left = timeOf(a.row.updated);
-      const right = timeOf(b.row.updated);
+      const left = timeOf(a.row.mtime);
+      const right = timeOf(b.row.mtime);
       if (left !== right) {
         return left < right ? 1 : -1;
       }

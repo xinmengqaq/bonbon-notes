@@ -221,8 +221,7 @@ export function createEditActions(session: SaveSession): Pick<AutosaveStore,
           return true;
         }
         const latest = noteOf(outcome.data);
-        const identity = currentRecord?.id ?? record?.id ?? "";
-        if (latest === null || latest.path === "" || (identity !== "" && latest.id !== identity)) {
+        if (latest === null || latest.path === "") {
           if (currentRecord !== undefined) {
             failures.set(activeKey, {
               ...currentRecord,
@@ -234,7 +233,6 @@ export function createEditActions(session: SaveSession): Pick<AutosaveStore,
           return false;
         }
         const previousTarget = knownTarget(activeKey) ?? {
-          id: latest.id,
           path: latest.path,
           baseMtime: 0,
         };
@@ -279,10 +277,9 @@ export function createEditActions(session: SaveSession): Pick<AutosaveStore,
       }
       targets.set(key, { ...target });
       const record = failures.get(key);
-      if (record !== undefined && (record.id !== target.id || record.path !== target.path)) {
+      if (record !== undefined && record.path !== target.path) {
         failures.set(key, {
           ...record,
-          id: target.id,
           path: target.path,
           title: deps.titleOf(key),
         });
@@ -333,7 +330,6 @@ export function createEditActions(session: SaveSession): Pick<AutosaveStore,
         failures.set(newKey, {
           ...oldFailure,
           key: newKey,
-          id: next.id,
           path: next.path,
           title: deps.titleOf(newKey),
         });

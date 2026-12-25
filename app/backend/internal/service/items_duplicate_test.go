@@ -18,7 +18,7 @@ import (
 func duplicateItemsOf(s *Service, notes ...note.Note) DuplicateItemsInput {
 	in := DuplicateItemsInput{Gen: genOf(s)}
 	for _, n := range notes {
-		in.Items = append(in.Items, DuplicateItemTarget{ID: n.ID, Path: n.Path, BaseMTime: n.MTime})
+		in.Items = append(in.Items, DuplicateItemTarget{Path: n.Path, BaseMTime: n.MTime})
 	}
 	return in
 }
@@ -27,15 +27,13 @@ func TestDuplicateItemsCopiesBatchIntoSourceDirectories(t *testing.T) {
 	root := t.TempDir()
 	writeNote(t, root, "工作/三月.md", "---\n"+
 		"id: 7f3a2c\n"+
-		"cover: covers/7f3a2c.png\n"+
-		"created: 2026-12-01T09:00:00Z\n"+
-		"updated: 2026-12-11T14:20:00Z\n"+
+		"cover: "+library.CoversDir+"/march.png\n"+
 		"tags: [日记, 家里]\n"+
 		"---\n\n三月正文\n")
 	writeNote(t, root, "工作/三月 (2).md", "---\nid: occupied2\n---\n已占住序号\n")
 	writeNote(t, root, "学习/四月.md", "---\nid: 8a4b5c\n---\n四月正文\n")
 	writeNote(t, root, "随手记.md", "想到就写。\n")
-	coverPath := filepath.Join(root, "covers", "7f3a2c.png")
+	coverPath := filepath.Join(root, filepath.FromSlash(library.CoversDir), "march.png")
 	coverData := coverPNG(t, 6, 6, true)
 	if err := writeBytes(coverPath, coverData, 0o666); err != nil {
 		t.Fatal(err)
@@ -50,7 +48,7 @@ func TestDuplicateItemsCopiesBatchIntoSourceDirectories(t *testing.T) {
 	srcAprilBefore := readFile(t, filepath.Join(root, "学习", "四月.md"))
 	srcLooseBefore := readFile(t, filepath.Join(root, "随手记.md"))
 	events := captureWatch(s)
-	pathsBefore, seenBefore := snapshotServiceIndex(s)
+	seenBefore := snapshotServiceIndex(s)
 
 	res := s.DuplicateItems(duplicateItemsOf(s, march, april, loose))
 	if !res.OK || res.Op != "" {
@@ -62,27 +60,21 @@ func TestDuplicateItemsCopiesBatchIntoSourceDirectories(t *testing.T) {
 	}
 	gotMarch, gotApril, gotLoose := data.Notes[0], data.Notes[1], data.Notes[2]
 
-	if gotMarch.ID == "" || gotMarch.ID == march.ID || gotMarch.ID == occupied.ID {
-		t.Errorf("march copy id = %q, want a fresh id", gotMarch.ID)
-	}
 	if gotMarch.Path != "工作/三月 (3).md" || gotMarch.Title != "三月 (3)" {
 		t.Errorf("march copy path/title = %q/%q, want 工作/三月 (3).md/三月 (3)", gotMarch.Path, gotMarch.Title)
 	}
 	if gotMarch.Body != march.Body || !slices.Equal(gotMarch.Tags, []string{"日记", "家里"}) {
 		t.Errorf("march copy body/tags = %q/%v", gotMarch.Body, gotMarch.Tags)
 	}
-	if !gotMarch.Created.Equal(savedAt) || !gotMarch.Updated.Equal(savedAt) {
-		t.Errorf("march copy created/updated = %v/%v, want %v", gotMarch.Created, gotMarch.Updated, savedAt)
+	if content := readFile(t, filepath.Join(root, "工作", "三月 (3).md")); strings.Contains(content, "created:") || strings.Contains(content, "updated:") {
+		t.Errorf("march copy wrote legacy time fields:\n%s", content)
 	}
-	if gotMarch.Cover == "" || gotMarch.Cover == march.Cover || !coverRelPattern(gotMarch.ID, ".png").MatchString(gotMarch.Cover) {
-		t.Errorf("march copy cover = %q, want its own %s/<new id>-<8>.png", gotMarch.Cover, library.CoversDir)
+	if gotMarch.Cover == "" || gotMarch.Cover == march.Cover || !coverRelPattern(".png").MatchString(gotMarch.Cover) {
+		t.Errorf("march copy cover = %q, want its own %s/<12 base32>.png", gotMarch.Cover, library.CoversDir)
 	} else if got, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(gotMarch.Cover))); err != nil || !bytes.Equal(got, coverData) {
 		t.Errorf("march copy cover bytes = %q, %v; want source bytes", got, err)
 	}
 
-	if gotApril.ID == "" || gotApril.ID == april.ID {
-		t.Errorf("april copy id = %q, want a fresh id", gotApril.ID)
-	}
 	if gotApril.Path != "学习/四月 (2).md" || gotApril.Title != "四月 (2)" || gotApril.Cover != "" {
 		t.Errorf("april copy path/title/cover = %q/%q/%q", gotApril.Path, gotApril.Title, gotApril.Cover)
 	}
@@ -90,9 +82,6 @@ func TestDuplicateItemsCopiesBatchIntoSourceDirectories(t *testing.T) {
 		t.Errorf("april copy body/tags = %q/%#v, want body and empty tags list", gotApril.Body, gotApril.Tags)
 	}
 
-	if gotLoose.ID == "" || gotLoose.ID == loose.ID {
-		t.Errorf("loose copy id = %q, want a fresh id", gotLoose.ID)
-	}
 	if gotLoose.Path != "随手记 (2).md" || gotLoose.Title != "随手记 (2)" || gotLoose.Cover != "" {
 		t.Errorf("loose copy path/title/cover = %q/%q/%q", gotLoose.Path, gotLoose.Title, gotLoose.Cover)
 	}
@@ -100,13 +89,12 @@ func TestDuplicateItemsCopiesBatchIntoSourceDirectories(t *testing.T) {
 		t.Errorf("loose copy body/tags = %q/%#v", gotLoose.Body, gotLoose.Tags)
 	}
 
-	newIDs := map[string]bool{march.ID: true, april.ID: true, loose.ID: true}
-	newPaths := map[string]bool{march.Path: true, april.Path: true, loose.Path: true}
+	newPaths := map[string]bool{}
 	for _, n := range data.Notes {
-		if newIDs[n.ID] || newPaths[n.Path] {
-			t.Errorf("copy %s/%s reuses a source or batch identity", n.ID, n.Path)
+		if n.Path == march.Path || n.Path == april.Path || n.Path == loose.Path || newPaths[n.Path] {
+			t.Errorf("copy %s reuses a source or batch path", n.Path)
 		}
-		newIDs[n.ID], newPaths[n.Path] = true, true
+		newPaths[n.Path] = true
 	}
 
 	for _, tc := range []struct {
@@ -127,7 +115,7 @@ func TestDuplicateItemsCopiesBatchIntoSourceDirectories(t *testing.T) {
 			t.Errorf("%s mtime = %d, on disk %d", tc.want.Path, tc.want.MTime, info.ModTime().UnixMilli())
 		}
 		disk := note.Parse(tc.want.Path, []byte(readFile(t, full)), info.ModTime())
-		if disk.ID != tc.want.ID || disk.Body != tc.src.Body || !slices.Equal(disk.Tags, tc.src.Tags) || disk.Cover != tc.want.Cover {
+		if disk.Body != tc.src.Body || !slices.Equal(disk.Tags, tc.src.Tags) || disk.Cover != tc.want.Cover {
 			t.Errorf("%s on disk = %+v, want copy of %+v", tc.want.Path, disk, tc.src)
 		}
 	}
@@ -145,16 +133,16 @@ func TestDuplicateItemsCopiesBatchIntoSourceDirectories(t *testing.T) {
 		t.Errorf("source cover changed: %q, %v", got, err)
 	}
 
-	paths, seen := snapshotServiceIndex(s)
-	if len(paths) != len(pathsBefore)+3 || len(seen) != len(seenBefore)+3 {
-		t.Errorf("index sizes after duplicate: paths=%d seen=%d, want +3", len(paths), len(seen))
+	seen := snapshotServiceIndex(s)
+	if len(seen) != len(seenBefore)+3 {
+		t.Errorf("index size after duplicate = %d, want %d", len(seen), len(seenBefore)+3)
 	}
-	if !slices.Equal(paths[march.ID], []string{"工作/三月.md"}) || !slices.Equal(paths[gotMarch.ID], []string{gotMarch.Path}) {
-		t.Errorf("index for march copies = %v / %v", paths[march.ID], paths[gotMarch.ID])
+	for _, p := range []string{"工作/三月.md", "工作/三月 (2).md", gotMarch.Path, april.Path, gotApril.Path, loose.Path, gotLoose.Path} {
+		if _, ok := seen[p]; !ok {
+			t.Errorf("index missing %s: %v", p, seen)
+		}
 	}
-	if !slices.Equal(paths[occupied.ID], []string{"工作/三月 (2).md"}) {
-		t.Errorf("occupied note index changed: %v", paths[occupied.ID])
-	}
+	_ = occupied
 	s.pollWatch()
 	if len(*events) != 0 {
 		t.Errorf("own batch copy produced external events: %+v", *events)
@@ -177,12 +165,12 @@ func TestDuplicateItemsHandlesCoverOwnershipAndSharedCover(t *testing.T) {
 		}
 		seenCovers := map[string]bool{}
 		for _, n := range notes {
-			if n.ID == a.ID || n.Cover == "" || n.Cover == a.Cover {
-				t.Errorf("copy %s cover = %q, want its own cover", n.ID, n.Cover)
+			if n.Path == a.Path || n.Cover == "" || n.Cover == a.Cover {
+				t.Errorf("copy %s cover = %q, want its own cover", n.Path, n.Cover)
 				continue
 			}
-			if !coverRelPattern(n.ID, ".png").MatchString(n.Cover) {
-				t.Errorf("copy cover = %q, want %s/<new id>-<8>.png", n.Cover, library.CoversDir)
+			if !coverRelPattern(".png").MatchString(n.Cover) {
+				t.Errorf("copy cover = %q, want %s/<12 base32>.png", n.Cover, library.CoversDir)
 			}
 			seenCovers[n.Cover] = true
 			if got, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(n.Cover))); err != nil || !bytes.Equal(got, coverData) {
@@ -229,7 +217,7 @@ func TestDuplicateItemsHandlesCoverOwnershipAndSharedCover(t *testing.T) {
 
 	t.Run("missing app cover still copies without cover", func(t *testing.T) {
 		root := t.TempDir()
-		writeNote(t, root, "notes/源.md", "---\nid: 7f3a2c\ncover: covers/7f3a2c.png\n---\n正文\n")
+		writeNote(t, root, "notes/源.md", "---\nid: 7f3a2c\ncover: "+library.CoversDir+"/missing.png\n---\n正文\n")
 		s := startWith(t, root)
 		src := findNote(t, listed(t, s), "notes/源.md")
 
@@ -243,47 +231,15 @@ func TestDuplicateItemsHandlesCoverOwnershipAndSharedCover(t *testing.T) {
 		}
 	})
 
-	t.Run("covers dir being a file reports write failed without residue", func(t *testing.T) {
-		root := t.TempDir()
-		writeNote(t, root, "notes/源.md", "---\nid: a1\ncover: covers/a1.png\n---\n正文\n")
-		coverData := coverPNG(t, 4, 4, true)
-		if err := writeBytes(filepath.Join(root, "covers", "a1.png"), coverData, 0o666); err != nil {
-			t.Fatal(err)
-		}
-		s := startWith(t, root)
-		src := findNote(t, listed(t, s), "notes/源.md")
-		srcBefore := readFile(t, filepath.Join(root, "notes", "源.md"))
-		pathsBefore, seenBefore := snapshotServiceIndex(s)
-		content := occupyDirWithFile(t, root, library.CoversDir)
-
-		res := s.DuplicateItems(duplicateItemsOf(s, src))
-		if res.OK || res.Code != 2002 || res.Op != "DuplicateItems" {
-			t.Fatalf("DuplicateItems() = %+v, want 2002", res)
-		}
-		assertServiceIndexUnchanged(t, s, pathsBefore, seenBefore)
-		if got := readFile(t, filepath.Join(root, "notes", "源.md")); got != srcBefore {
-			t.Errorf("source note changed: %q", got)
-		}
-		if got, err := os.ReadFile(filepath.Join(root, "covers", "a1.png")); err != nil || !bytes.Equal(got, coverData) {
-			t.Errorf("source cover changed: %q, %v", got, err)
-		}
-		if got := readFile(t, filepath.Join(root, filepath.FromSlash(library.CoversDir))); got != content {
-			t.Errorf("file occupying covers dir changed: %q", got)
-		}
-		if got := notePaths(t, root); !slices.Equal(got, []string{"notes/源.md"}) {
-			t.Errorf("notes after failed copy = %v, want only source", got)
-		}
-		assertDirsEmpty(t, root, library.StagedDir, library.JournalDir)
-	})
 }
 
 func TestDuplicateItemsRetriesExternalNameAndRechecksSources(t *testing.T) {
 	t.Run("external collision rolls back and retries with next name", func(t *testing.T) {
 		root := t.TempDir()
-		writeNote(t, root, "notes/甲.md", "---\nid: a1\ncover: covers/a1.png\n---\n甲正文\n")
+		writeNote(t, root, "notes/甲.md", "---\nid: a1\ncover: "+library.CoversDir+"/a1.png\n---\n甲正文\n")
 		writeNote(t, root, "notes/乙.md", "---\nid: b2\n---\n乙正文\n")
 		coverData := coverPNG(t, 4, 4, true)
-		if err := writeBytes(filepath.Join(root, "covers", "a1.png"), coverData, 0o666); err != nil {
+		if err := writeBytes(filepath.Join(root, filepath.FromSlash(library.CoversDir), "a1.png"), coverData, 0o666); err != nil {
 			t.Fatal(err)
 		}
 		s := startWith(t, root)
@@ -292,7 +248,7 @@ func TestDuplicateItemsRetriesExternalNameAndRechecksSources(t *testing.T) {
 		b := findNote(t, list, "notes/乙.md")
 		aBefore := readFile(t, filepath.Join(root, "notes", "甲.md"))
 		bBefore := readFile(t, filepath.Join(root, "notes", "乙.md"))
-		pathsBefore, _ := snapshotServiceIndex(s)
+		seenBefore := snapshotServiceIndex(s)
 		events := captureWatch(s)
 
 		oldSync := testSync
@@ -322,31 +278,32 @@ func TestDuplicateItemsRetriesExternalNameAndRechecksSources(t *testing.T) {
 		if readFile(t, filepath.Join(root, "notes", "甲.md")) != aBefore || readFile(t, filepath.Join(root, "notes", "乙.md")) != bBefore {
 			t.Error("source notes changed")
 		}
-		if got, err := os.ReadFile(filepath.Join(root, "covers", "a1.png")); err != nil || !bytes.Equal(got, coverData) {
+		if got, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(library.CoversDir), "a1.png")); err != nil || !bytes.Equal(got, coverData) {
 			t.Errorf("source cover changed: %q, %v", got, err)
 		}
-		if !coverRelPattern(notes[0].ID, ".png").MatchString(notes[0].Cover) {
+		if !coverRelPattern(".png").MatchString(notes[0].Cover) {
 			t.Errorf("copy cover = %q, want new path", notes[0].Cover)
 		}
 		ents, err := os.ReadDir(filepath.Join(root, filepath.FromSlash(library.CoversDir)))
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(ents) != 1 || notes[0].Cover != library.CoversDir+"/"+ents[0].Name() {
-			t.Errorf("covers dir = %v, want only the final copy cover %q", ents, notes[0].Cover)
+		if len(ents) != 2 {
+			t.Errorf("covers dir = %v, want source cover plus the final copy cover %q", ents, notes[0].Cover)
 		}
 		assertDirsEmpty(t, root, library.StagedDir, library.JournalDir)
-		paths, seen := snapshotServiceIndex(s)
-		if len(paths) != len(pathsBefore)+2 || len(seen) != len(pathsBefore)+2 {
-			t.Errorf("index sizes after retry: paths=%d seen=%d, want +2", len(paths), len(seen))
+		seen := snapshotServiceIndex(s)
+		if len(seen) != len(seenBefore)+2 {
+			t.Errorf("index size after retry = %d, want %d", len(seen), len(seenBefore)+2)
 		}
-		if !slices.Contains(paths[a.ID], "notes/甲.md") || !slices.Contains(paths[notes[0].ID], notes[0].Path) ||
-			!slices.Contains(paths[notes[1].ID], notes[1].Path) {
-			t.Errorf("index after retry = %v", paths)
+		for _, p := range []string{"notes/甲.md", notes[0].Path, notes[1].Path} {
+			if _, ok := seen[p]; !ok {
+				t.Errorf("index after retry missing %s: %v", p, seen)
+			}
 		}
 		s.pollWatch()
 		for _, ev := range *events {
-			if ev.Note != nil && (ev.Note.ID == notes[0].ID || ev.Note.ID == notes[1].ID) {
+			if ev.Note != nil && (ev.Note.Path == notes[0].Path || ev.Note.Path == notes[1].Path) {
 				t.Errorf("own copy produced external event: %+v", ev)
 			}
 			if ev.Path == notes[0].Path || ev.Path == notes[1].Path {
@@ -358,16 +315,16 @@ func TestDuplicateItemsRetriesExternalNameAndRechecksSources(t *testing.T) {
 	t.Run("source change before retry rejects the whole batch", func(t *testing.T) {
 		root := t.TempDir()
 		writeNote(t, root, "notes/甲.md", "---\nid: a1\n---\n甲正文\n")
-		writeNote(t, root, "notes/乙.md", "---\nid: b2\ncover: covers/b2.png\n---\n乙正文\n")
+		writeNote(t, root, "notes/乙.md", "---\nid: b2\ncover: "+library.CoversDir+"/b2.png\n---\n乙正文\n")
 		coverData := coverPNG(t, 4, 4, true)
-		if err := writeBytes(filepath.Join(root, "covers", "b2.png"), coverData, 0o666); err != nil {
+		if err := writeBytes(filepath.Join(root, filepath.FromSlash(library.CoversDir), "b2.png"), coverData, 0o666); err != nil {
 			t.Fatal(err)
 		}
 		s := startWith(t, root)
 		list := listed(t, s)
 		a := findNote(t, list, "notes/甲.md")
 		b := findNote(t, list, "notes/乙.md")
-		pathsBefore, seenBefore := snapshotServiceIndex(s)
+		seenBefore := snapshotServiceIndex(s)
 
 		oldSync := testSync
 		t.Cleanup(func() { testSync = oldSync })
@@ -376,7 +333,7 @@ func TestDuplicateItemsRetriesExternalNameAndRechecksSources(t *testing.T) {
 			if step == "DuplicateItems:before-commit" && !once {
 				once = true
 				writeNote(t, root, "notes/甲 (2).md", "外部占位\n")
-				writeNote(t, root, "notes/乙.md", "---\nid: b2\ncover: covers/b2.png\n---\n被外部改了\n")
+				writeNote(t, root, "notes/乙.md", "---\nid: b2\ncover: "+library.CoversDir+"/b2.png\n---\n被外部改了\n")
 			}
 		}
 
@@ -393,26 +350,26 @@ func TestDuplicateItemsRetriesExternalNameAndRechecksSources(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(root, "notes", "乙 (2).md")); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("rolled-back copy still exists: %v", err)
 		}
-		if got, err := os.ReadFile(filepath.Join(root, "covers", "b2.png")); err != nil || !bytes.Equal(got, coverData) {
+		if got, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(library.CoversDir), "b2.png")); err != nil || !bytes.Equal(got, coverData) {
 			t.Errorf("source cover changed: %q, %v", got, err)
 		}
-		if !dirEmpty(t, root, library.CoversDir) {
-			t.Errorf("rolled-back cover copy remained in %s", library.CoversDir)
+		if ents, err := os.ReadDir(filepath.Join(root, filepath.FromSlash(library.CoversDir))); err != nil || len(ents) != 1 || ents[0].Name() != "b2.png" {
+			t.Errorf("covers after rollback = %v, %v; want only source b2.png", ents, err)
 		}
 		assertDirsEmpty(t, root, library.StagedDir, library.JournalDir)
-		assertServiceIndexUnchanged(t, s, pathsBefore, seenBefore)
+		assertServiceIndexUnchanged(t, s, seenBefore)
 	})
 
 	t.Run("repeated collisions exhaust retries with 2007 and no residue", func(t *testing.T) {
 		root := t.TempDir()
-		writeNote(t, root, "notes/甲.md", "---\nid: a1\ncover: covers/a1.png\n---\n甲正文\n")
+		writeNote(t, root, "notes/甲.md", "---\nid: a1\ncover: "+library.CoversDir+"/a1.png\n---\n甲正文\n")
 		coverData := coverPNG(t, 4, 4, true)
-		if err := writeBytes(filepath.Join(root, "covers", "a1.png"), coverData, 0o666); err != nil {
+		if err := writeBytes(filepath.Join(root, filepath.FromSlash(library.CoversDir), "a1.png"), coverData, 0o666); err != nil {
 			t.Fatal(err)
 		}
 		s := startWith(t, root)
 		src := findNote(t, listed(t, s), "notes/甲.md")
-		pathsBefore, seenBefore := snapshotServiceIndex(s)
+		seenBefore := snapshotServiceIndex(s)
 
 		oldSync := testSync
 		t.Cleanup(func() { testSync = oldSync })
@@ -444,24 +401,24 @@ func TestDuplicateItemsRetriesExternalNameAndRechecksSources(t *testing.T) {
 		if got := readFile(t, filepath.Join(root, "notes", "甲.md")); !strings.Contains(got, "甲正文") {
 			t.Errorf("source changed: %q", got)
 		}
-		if got, err := os.ReadFile(filepath.Join(root, "covers", "a1.png")); err != nil || !bytes.Equal(got, coverData) {
+		if got, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(library.CoversDir), "a1.png")); err != nil || !bytes.Equal(got, coverData) {
 			t.Errorf("source cover changed: %q, %v", got, err)
 		}
-		if !dirEmpty(t, root, library.CoversDir) {
-			t.Errorf("failed attempts left cover files in %s", library.CoversDir)
+		if ents, err := os.ReadDir(filepath.Join(root, filepath.FromSlash(library.CoversDir))); err != nil || len(ents) != 1 || ents[0].Name() != "a1.png" {
+			t.Errorf("covers after failed attempts = %v, %v; want only source a1.png", ents, err)
 		}
 		assertDirsEmpty(t, root, library.StagedDir, library.JournalDir)
-		assertServiceIndexUnchanged(t, s, pathsBefore, seenBefore)
+		assertServiceIndexUnchanged(t, s, seenBefore)
 	})
 }
 
 func TestDuplicateItemsRollsBackMidCommit(t *testing.T) {
 	root := t.TempDir()
-	writeNote(t, root, "notes/甲.md", "---\nid: a1\ncover: covers/a1.png\n---\n甲正文\n")
+	writeNote(t, root, "notes/甲.md", "---\nid: a1\ncover: "+library.CoversDir+"/a1.png\n---\n甲正文\n")
 	writeNote(t, root, "other/乙.md", "---\nid: b2\n---\n乙正文\n")
 	writeNote(t, root, "vanish/丙.md", "---\nid: c3\n---\n丙正文\n")
 	coverData := coverPNG(t, 4, 4, true)
-	if err := writeBytes(filepath.Join(root, "covers", "a1.png"), coverData, 0o666); err != nil {
+	if err := writeBytes(filepath.Join(root, filepath.FromSlash(library.CoversDir), "a1.png"), coverData, 0o666); err != nil {
 		t.Fatal(err)
 	}
 	s := startWith(t, root)
@@ -472,7 +429,7 @@ func TestDuplicateItemsRollsBackMidCommit(t *testing.T) {
 	aBefore := readFile(t, filepath.Join(root, "notes", "甲.md"))
 	bBefore := readFile(t, filepath.Join(root, "other", "乙.md"))
 	cBefore := readFile(t, filepath.Join(root, "vanish", "丙.md"))
-	pathsBefore, seenBefore := snapshotServiceIndex(s)
+	seenBefore := snapshotServiceIndex(s)
 
 	oldSync := testSync
 	t.Cleanup(func() { testSync = oldSync })
@@ -505,17 +462,17 @@ func TestDuplicateItemsRollsBackMidCommit(t *testing.T) {
 		readFile(t, filepath.Join(root, "vanish-moved", "丙.md")) != cBefore {
 		t.Error("source notes changed after rollback")
 	}
-	if got, err := os.ReadFile(filepath.Join(root, "covers", "a1.png")); err != nil || !bytes.Equal(got, coverData) {
+	if got, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(library.CoversDir), "a1.png")); err != nil || !bytes.Equal(got, coverData) {
 		t.Errorf("source cover changed: %q, %v", got, err)
 	}
-	if !dirEmpty(t, root, library.CoversDir) {
-		t.Errorf("rolled-back copy cover remained in %s", library.CoversDir)
+	if ents, err := os.ReadDir(filepath.Join(root, filepath.FromSlash(library.CoversDir))); err != nil || len(ents) != 1 || ents[0].Name() != "a1.png" {
+		t.Errorf("covers after rollback = %v, %v; want only source a1.png", ents, err)
 	}
 	assertDirsEmpty(t, root, library.StagedDir, library.JournalDir)
 	if got := notePaths(t, root); !slices.Equal(got, []string{"notes/甲.md", "other/乙.md", "vanish-moved/丙.md"}) {
 		t.Errorf("notes after rollback = %v", got)
 	}
-	assertServiceIndexUnchanged(t, s, pathsBefore, seenBefore)
+	assertServiceIndexUnchanged(t, s, seenBefore)
 }
 
 func TestDuplicateItemsRejectsBadTargetsWithoutWriting(t *testing.T) {
@@ -525,19 +482,16 @@ func TestDuplicateItemsRejectsBadTargetsWithoutWriting(t *testing.T) {
 	s := startWith(t, root)
 	list := listed(t, s)
 	a := findNote(t, list, "notes/甲.md")
-	b := findNote(t, list, "notes/乙.md")
-	pathsBefore, seenBefore := snapshotServiceIndex(s)
+	seenBefore := snapshotServiceIndex(s)
 	gen := genOf(s)
 
 	bad := map[string]DuplicateItemsInput{
 		"empty list":                   {Gen: gen},
-		"unknown id":                   {Gen: gen, Items: []DuplicateItemTarget{{ID: "没有这篇", Path: "notes/甲.md", BaseMTime: a.MTime}}},
-		"path not indexed":             {Gen: gen, Items: []DuplicateItemTarget{{ID: a.ID, Path: "notes/不存在.md", BaseMTime: a.MTime}}},
-		"path owned by another id":     {Gen: gen, Items: []DuplicateItemTarget{{ID: b.ID, Path: "notes/甲.md", BaseMTime: a.MTime}}},
-		"missing base mtime":           {Gen: gen, Items: []DuplicateItemTarget{{ID: a.ID, Path: "notes/甲.md", BaseMTime: 0}}},
-		"conflicting duplicate target": {Gen: gen, Items: []DuplicateItemTarget{{ID: a.ID, Path: a.Path, BaseMTime: a.MTime}, {ID: a.ID, Path: a.Path, BaseMTime: a.MTime - 1}}},
-		"stale gen":                    {Gen: gen + 1, Items: []DuplicateItemTarget{{ID: a.ID, Path: a.Path, BaseMTime: a.MTime}}},
-		"missing gen":                  {Gen: 0, Items: []DuplicateItemTarget{{ID: a.ID, Path: a.Path, BaseMTime: a.MTime}}},
+		"path not indexed":             {Gen: gen, Items: []DuplicateItemTarget{{Path: "notes/不存在.md", BaseMTime: a.MTime}}},
+		"missing base mtime":           {Gen: gen, Items: []DuplicateItemTarget{{Path: "notes/甲.md", BaseMTime: 0}}},
+		"conflicting duplicate target": {Gen: gen, Items: []DuplicateItemTarget{{Path: a.Path, BaseMTime: a.MTime}, {Path: a.Path, BaseMTime: a.MTime - 1}}},
+		"stale gen":                    {Gen: gen + 1, Items: []DuplicateItemTarget{{Path: a.Path, BaseMTime: a.MTime}}},
+		"missing gen":                  {Gen: 0, Items: []DuplicateItemTarget{{Path: a.Path, BaseMTime: a.MTime}}},
 	}
 	for name, in := range bad {
 		res := s.DuplicateItems(in)
@@ -548,11 +502,11 @@ func TestDuplicateItemsRejectsBadTargetsWithoutWriting(t *testing.T) {
 	if got := notePaths(t, root); !slices.Equal(got, []string{"notes/乙.md", "notes/甲.md"}) {
 		t.Errorf("notes after rejected requests = %v, want sources only", got)
 	}
-	assertServiceIndexUnchanged(t, s, pathsBefore, seenBefore)
+	assertServiceIndexUnchanged(t, s, seenBefore)
 
 	t.Run("no root", func(t *testing.T) {
 		noRoot := New(t.TempDir())
-		res := noRoot.DuplicateItems(DuplicateItemsInput{Gen: 1, Items: []DuplicateItemTarget{{ID: "x", Path: "x.md", BaseMTime: 1}}})
+		res := noRoot.DuplicateItems(DuplicateItemsInput{Gen: 1, Items: []DuplicateItemTarget{{Path: "x.md", BaseMTime: 1}}})
 		if res.OK || res.Code != 1001 || res.Op != "DuplicateItems" {
 			t.Fatalf("DuplicateItems() without root = %+v, want 1001", res)
 		}
@@ -571,7 +525,7 @@ func TestDuplicateItemsRejectsBadTargetsWithoutWriting(t *testing.T) {
 			t.Fatalf("DuplicateItems(duplicate target) = %+v, want ok", res)
 		}
 		notes := res.Data.(DuplicateItemsData).Notes
-		if len(notes) != 1 || notes[0].Path != "notes/甲 (2).md" || notes[0].ID == a.ID {
+		if len(notes) != 1 || notes[0].Path != "notes/甲 (2).md" {
 			t.Errorf("notes = %+v, want one fresh copy", notes)
 		}
 		if got := notePaths(t, root); !slices.Equal(got, []string{"notes/甲 (2).md", "notes/甲.md"}) {
@@ -587,7 +541,7 @@ func TestDuplicateItemsRejectsBadTargetsWithoutWriting(t *testing.T) {
 		list := listed(t, s)
 		a := findNote(t, list, "notes/甲.md")
 		b := findNote(t, list, "notes/乙.md")
-		pathsBefore, seenBefore := snapshotServiceIndex(s)
+		seenBefore := snapshotServiceIndex(s)
 		writeNote(t, root, "notes/乙.md", "---\nid: b2\n---\n乙被外部改了\n")
 
 		res := s.DuplicateItems(duplicateItemsOf(s, a, b))
@@ -600,7 +554,7 @@ func TestDuplicateItemsRejectsBadTargetsWithoutWriting(t *testing.T) {
 		if got := readFile(t, filepath.Join(root, "notes", "乙.md")); !strings.Contains(got, "乙被外部改了") {
 			t.Errorf("external source change lost: %q", got)
 		}
-		assertServiceIndexUnchanged(t, s, pathsBefore, seenBefore)
+		assertServiceIndexUnchanged(t, s, seenBefore)
 	})
 
 	t.Run("unreadable source", func(t *testing.T) {
@@ -649,17 +603,17 @@ func TestDuplicateItemsRejectsBadTargetsWithoutWriting(t *testing.T) {
 }
 
 func TestDuplicateItemsWireShape(t *testing.T) {
-	in := DuplicateItemsInput{Gen: 3, Items: []DuplicateItemTarget{{ID: "i", Path: "p.md", BaseMTime: 7}}}
+	in := DuplicateItemsInput{Gen: 3, Items: []DuplicateItemTarget{{Path: "p.md", BaseMTime: 7}}}
 	b, err := json.Marshal(in, wire)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `{"gen":3,"items":[{"id":"i","path":"p.md","baseMtime":7}]}`
+	want := `{"gen":3,"items":[{"path":"p.md","baseMtime":7}]}`
 	if string(b) != want {
 		t.Errorf("input wire = %s, want %s", b, want)
 	}
 	res := ok(DuplicateItemsData{Notes: []note.Note{{
-		Meta:  note.Meta{ID: "new", Tags: []string{}, Created: savedAt, Updated: savedAt},
+		Meta:  note.Meta{Tags: []string{}},
 		Title: "p (2)",
 		Path:  "p (2).md",
 		Body:  "正文",
@@ -669,8 +623,42 @@ func TestDuplicateItemsWireShape(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want = `{"ok":true,"data":{"notes":[{"id":"new","tags":[],"created":"2026-12-12T12:00:00Z","updated":"2026-12-12T12:00:00Z","title":"p (2)","path":"p (2).md","body":"正文","mtime":9}]}}`
+	want = `{"ok":true,"data":{"notes":[{"tags":[],"title":"p (2)","path":"p (2).md","body":"正文","mtime":9}]}}`
 	if string(b) != want {
 		t.Errorf("result wire = %s, want %s", b, want)
+	}
+}
+
+func TestDuplicateItemsCopiesLegacyRootCover(t *testing.T) {
+	root := t.TempDir()
+	legacyRel := library.LegacyCoversDir + "/old.png"
+	coverData := coverPNG(t, 6, 6, true)
+	writeNote(t, root, "notes/旧封面.md", "---\nid: legacy1\ncover: "+legacyRel+"\n---\n旧封面正文\n")
+	if err := writeBytes(filepath.Join(root, filepath.FromSlash(legacyRel)), coverData, 0o666); err != nil {
+		t.Fatal(err)
+	}
+	s := startWith(t, root)
+	src := findNote(t, listed(t, s), "notes/旧封面.md")
+
+	res := s.DuplicateItems(duplicateItemsOf(s, src))
+	if !res.OK {
+		t.Fatalf("DuplicateItems() = %+v, want ok", res)
+	}
+	data, ok := res.Data.(DuplicateItemsData)
+	if !ok || len(data.Notes) != 1 {
+		t.Fatalf("data = %T %+v, want one copied note", res.Data, res.Data)
+	}
+	dup := data.Notes[0]
+	if dup.Cover == "" || dup.Cover == legacyRel {
+		t.Fatalf("copy cover = %q, want a new independent cover", dup.Cover)
+	}
+	if !coverRelPattern(".png").MatchString(dup.Cover) {
+		t.Errorf("copy cover = %q, want %s/<12 base32>.png", dup.Cover, library.CoversDir)
+	}
+	if got, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(dup.Cover))); err != nil || !bytes.Equal(got, coverData) {
+		t.Errorf("copy cover bytes = %q, %v; want source bytes", got, err)
+	}
+	if got, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(legacyRel))); err != nil || !bytes.Equal(got, coverData) {
+		t.Errorf("legacy source cover = %q, %v; want it left untouched", got, err)
 	}
 }

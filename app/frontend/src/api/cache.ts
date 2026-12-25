@@ -8,7 +8,7 @@ import type { Note, NoteRef, TagCandidate } from "../shared/types.ts";
 type CatalogData = {gen: number; notes: CachedNote[]};
 export type ListNotes = () => Promise<Outcome<CatalogData>>;
 
-/** 副本变化通知给目录等订阅者；move 带显式旧路径，目录据此保留改名行位置而不按 id 猜。 */
+/** 副本变化通知给目录等订阅者；move 带显式旧路径，目录据此保留改名行位置。 */
 export type CacheChange =
   | { kind: "load" }
   | { kind: "upsert"; path: string }
@@ -24,20 +24,20 @@ export interface NoteCache<T extends CachedNote = CachedNote> {
   all(): T[];
   /** 按相对库根的路径取一篇（含仅供显示的乐观正文）。 */
   get(path: string): T | undefined;
-  /** 按 (path, id) 取一篇：同 id 多份时只认指定路径，不按 id 回退。 */
+  /** 按路径取一篇。 */
   getTarget(ref: NoteRef): T | undefined;
   /** 已确认的磁盘侧笔记：不含仅供显示的乐观正文；保存基线和响应核对只认它。 */
   confirmed(ref: NoteRef): T | undefined;
-  /** 按路径插入或更新已确认副本；同 id 的其他路径不动。 */
+  /** 按路径插入或更新已确认副本。 */
   add(note: Note): void;
-  /** 只更新已存在的同路径已确认副本；路径不在时不按 id 猜，也不插入。 */
+  /** 只更新已存在的同路径已确认副本；路径不在时不插入。 */
   replace(note: Note): void;
-  /** 显式旧路径 → 新路径改名；只移除该旧路径上同一身份的那篇，再登记新路径。 */
+  /** 显式旧路径 → 新路径改名；移除旧路径副本，再登记新路径。 */
   rename(previousPath: string, note: Note): void;
-  /** 外部遍历/删除：只在指定路径上确实是这篇 id 时拿掉；返回是否真的删了。 */
-  remove(path: string, id: string): boolean;
+  /** 删除指定路径副本；返回是否真的存在并删掉了。 */
+  remove(path: string): boolean;
   /** 只改显示层的乐观正文；已确认副本与版本不动，返回令牌供本次结果结算。 */
-  setOptimistic(path: string, id: string, body: string): number | null;
+  setOptimistic(path: string, body: string): number | null;
   /** 只撤掉该令牌对应的乐观正文；被后来乐观副本取代时不动。 */
   clearOptimistic(token: number): void;
   /** 整库标签候选（按篇去重计数、按首次出现顺序）；表单与 S4 共用，不随搜索/筛选缩窄。 */
@@ -101,7 +101,7 @@ type CacheMutation =
   | { kind: "add"; note: Note }
   | { kind: "replace"; note: Note }
   | { kind: "rename"; previousPath: string; note: Note }
-  | { kind: "remove"; path: string; id: string };
+  | { kind: "remove"; path: string };
 
 interface PendingLoad {
   gen: number;
@@ -121,22 +121,16 @@ function applyMutation(target: Map<string, CachedNote>, mutation: CacheMutation)
   }
   if (mutation.kind === "rename") {
     if (mutation.previousPath !== mutation.note.path) {
-      const previous = target.get(mutation.previousPath);
-      if (previous !== undefined && previous.id === mutation.note.id) {
-        target.delete(mutation.previousPath);
-      }
+      target.delete(mutation.previousPath);
     }
     target.set(mutation.note.path, mutation.note);
     return;
   }
-  const current = target.get(mutation.path);
-  if (current !== undefined && current.id === mutation.id) {
-    target.delete(mutation.path);
-  }
+  target.delete(mutation.path);
 }
 
 /**
- * 笔记副本的唯一持有者，按 path 建索引；同 id 多份按路径各留一份。
+ * 笔记副本的唯一持有者，按 path 建索引。
  * 载入失败或响应的库代际不是当前会话时保留上一份副本并原样返回失败，不覆盖。
  * 载入期间的本地/事件变更按顺序记下，快照落地后重放，避免旧 List 吞掉同代际实时变化。
  */
@@ -146,7 +140,7 @@ export function createCache(listNotes: ListNotes, currentGen: () => number, read
   /** 已确认副本（磁盘侧可信内容）。 */
   let byPath = new Map<string, CachedNote>();
   /** 仅供显示的乐观正文：SaveBody 请求发出后界面先看到，结算时只撤这一份。 */
-  const optimistic = new Map<string, { token: number; id: string; body: string }>();
+  const optimistic = new Map<string, { token: number; body: string }>();
   let tokenSeq = 0;
   let pending: PendingLoad | null = null;
   const listeners = new Set<(change: CacheChange) => void>();
@@ -175,7 +169,7 @@ export function createCache(listNotes: ListNotes, currentGen: () => number, read
       return undefined;
     }
     const over = optimistic.get(path);
-    return over !== undefined && over.id === base.id ? { ...base, body: over.body } : base;
+    return over !== undefined ? { ...base, body: over.body } : base;
   }
 
   const retained = new Map<string,number>();
@@ -196,7 +190,7 @@ export function createCache(listNotes: ListNotes, currentGen: () => number, read
     },
     ensure(ref) {
       const entry = byPath.get(ref.path);
-      if (!entry || entry.id !== ref.id) return Promise.resolve(staleListFailure());
+      if (!entry) return Promise.resolve(staleListFailure());
       if (entry.body !== undefined) {
         remember(entry);
         return Promise.resolve({ok: true, data: entry});
@@ -209,7 +203,7 @@ export function createCache(listNotes: ListNotes, currentGen: () => number, read
         if (!result.ok) return result;
         const note = noteOf(result.data);
         if (!note || gen !== currentGen() || byPath.get(entry.path) !== entry ||
-            note.id !== entry.id || note.path !== entry.path || note.mtime !== entry.mtime) {
+            note.path !== entry.path || note.mtime !== entry.mtime) {
           return staleListFailure();
         }
         byPath.set(note.path, note);
@@ -266,14 +260,14 @@ export function createCache(listNotes: ListNotes, currentGen: () => number, read
 
         // 复核已驻留正文，不能用前缀或时间戳猜测全文相同。
         if (read) {
-          for (const [path, old] of [...recent]) {
+          for (const [path] of [...recent]) {
             const entry = next.get(path);
-            if (!entry || entry.body !== undefined || old.id !== entry.id || path === refresh?.path) continue;
+            if (!entry || entry.body !== undefined || path === refresh?.path) continue;
             const result = await read(entry);
             if (pending !== job || currentGen() !== requestGen) return staleListFailure();
             if (!result.ok) return result;
             const checked = noteOf(result.data);
-            if (!checked || checked.path !== path || checked.id !== entry.id || checked.mtime !== entry.mtime) {
+            if (!checked || checked.path !== path || checked.mtime !== entry.mtime) {
               return staleListFailure();
             }
             next.set(path, checked);
@@ -303,13 +297,11 @@ export function createCache(listNotes: ListNotes, currentGen: () => number, read
     },
 
     getTarget(ref) {
-      const note = byPath.get(ref.path);
-      return note !== undefined && note.id === ref.id ? displayOf(ref.path) : undefined;
+      return byPath.has(ref.path) ? displayOf(ref.path) : undefined;
     },
 
     confirmed(ref) {
-      const note = byPath.get(ref.path);
-      return note !== undefined && note.id === ref.id ? note : undefined;
+      return byPath.get(ref.path);
     },
 
     add(note) {
@@ -319,10 +311,6 @@ export function createCache(listNotes: ListNotes, currentGen: () => number, read
       }
       byPath.set(note.path, note);
       remember(note);
-      const over = optimistic.get(note.path);
-      if (over !== undefined && over.id !== note.id) {
-        optimistic.delete(note.path);
-      }
       record({ kind: "add", note });
       notify({ kind: "upsert", path: note.path });
     },
@@ -337,10 +325,6 @@ export function createCache(listNotes: ListNotes, currentGen: () => number, read
       }
       byPath.set(note.path, note);
       remember(note);
-      const over = optimistic.get(note.path);
-      if (over !== undefined && over.id !== note.id) {
-        optimistic.delete(note.path);
-      }
       record({ kind: "replace", note });
       notify({ kind: "upsert", path: note.path });
     },
@@ -354,28 +338,17 @@ export function createCache(listNotes: ListNotes, currentGen: () => number, read
         }
         byPath.set(note.path, note);
         remember(note);
-        const over = optimistic.get(note.path);
-        if (over !== undefined && over.id !== note.id) {
-          optimistic.delete(note.path);
-        }
         record({ kind: "rename", previousPath, note });
         notify({ kind: "upsert", path: note.path });
         return;
       }
       // 路径集合变了，笔记遍历顺序可能随之改变，标签首次出现顺序也要重算。
       invalidateTagCandidates();
-      const existing = byPath.get(previousPath);
-      if (existing !== undefined && existing.id === note.id) {
-        byPath.delete(previousPath);
-        const over = optimistic.get(previousPath);
-        if (over !== undefined && over.id === note.id) {
-          optimistic.delete(previousPath);
-          optimistic.set(note.path, over);
-        }
-      }
-      const replacing = optimistic.get(note.path);
-      if (replacing !== undefined && replacing.id !== note.id) {
-        optimistic.delete(note.path);
+      byPath.delete(previousPath);
+      const over = optimistic.get(previousPath);
+      if (over !== undefined) {
+        optimistic.delete(previousPath);
+        optimistic.set(note.path, over);
       }
       byPath.set(note.path, note);
       remember(note);
@@ -383,29 +356,25 @@ export function createCache(listNotes: ListNotes, currentGen: () => number, read
       notify({ kind: "move", previousPath, path: note.path });
     },
 
-    remove(path, id) {
-      const current = byPath.get(path);
-      if (current === undefined || current.id !== id) {
+    remove(path) {
+      if (!byPath.has(path)) {
         return false;
       }
       byPath.delete(path);
       recent.delete(path);
-      if (optimistic.get(path)?.id === id) {
-        optimistic.delete(path);
-      }
+      optimistic.delete(path);
       invalidateTagCandidates();
-      record({ kind: "remove", path, id });
+      record({ kind: "remove", path });
       notify({ kind: "remove", path });
       return true;
     },
 
-    setOptimistic(path, id, body) {
-      const base = byPath.get(path);
-      if (base === undefined || base.id !== id) {
+    setOptimistic(path, body) {
+      if (!byPath.has(path)) {
         return null;
       }
       tokenSeq += 1;
-      optimistic.set(path, { token: tokenSeq, id, body });
+      optimistic.set(path, { token: tokenSeq, body });
       notify({ kind: "upsert", path });
       return tokenSeq;
     },

@@ -1,6 +1,5 @@
 import type { Outcome } from "../../shared/call.ts";
 import { messageOf } from "../../shared/errors.ts";
-import { parseNoteKey } from "../../shared/target.ts";
 import type { Note, NoteTarget } from "../../shared/types.ts";
 import type { SaveFailureKind, Timers, AutosaveDeps, SaveFailure, CloseChoice } from "./store.ts";
 
@@ -19,9 +18,7 @@ const DEFAULT_TIMERS: Timers = {
 };
 
 export function sameTarget(a: NoteTarget | undefined, b: NoteTarget): boolean {
-  return (
-    a !== undefined && a.id === b.id && a.path === b.path && a.baseMtime === b.baseMtime
-  );
+  return a !== undefined && a.path === b.path && a.baseMtime === b.baseMtime;
 }
 
 export function acceptedTarget(
@@ -33,7 +30,6 @@ export function acceptedTarget(
     return null;
   }
   if (
-    saved.id !== sent.id ||
     saved.path !== sent.path ||
     saved.body !== body ||
     typeof saved.mtime !== "number" ||
@@ -41,7 +37,7 @@ export function acceptedTarget(
   ) {
     return null;
   }
-  return { id: saved.id, path: saved.path, baseMtime: saved.mtime };
+  return { path: saved.path, baseMtime: saved.mtime };
 }
 
 interface SaveStatus {
@@ -213,8 +209,7 @@ export function createSaveSession(deps: AutosaveDeps) {
     if (fallback !== undefined) {
       return fallback;
     }
-    const ref = parseNoteKey(key);
-    return ref === null ? undefined : { ...ref, baseMtime: 0 };
+    return key === "" ? undefined : { path: key, baseMtime: 0 };
   }
 
   function failureFields(
@@ -228,8 +223,7 @@ export function createSaveSession(deps: AutosaveDeps) {
     const previous = failures.get(key);
     const isConflict = kind === "external" || kind === "missing";
     return {
-      id: target?.id ?? previous?.id ?? "",
-      path: target?.path ?? previous?.path ?? "",
+      path: target?.path ?? previous?.path ?? key,
       title: deps.titleOf(key),
       message,
       code,
@@ -423,9 +417,9 @@ export function createSaveSession(deps: AutosaveDeps) {
   }
 
   function fallbackTarget(record: SaveFailure | undefined): NoteTarget | undefined {
-    return record === undefined || record.id === "" || record.path === ""
+    return record === undefined || record.path === ""
       ? undefined
-      : { id: record.id, path: record.path, baseMtime: 0 };
+      : { path: record.path, baseMtime: 0 };
   }
 
   function currentFailure(): SaveFailure | null {

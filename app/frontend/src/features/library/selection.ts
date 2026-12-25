@@ -9,20 +9,20 @@ import { buildTree } from "./tree.ts";
 import type { TreeRow } from "./tree.ts";
 
 export type SelectionItem =
-  | { kind: "note"; id: string; path: string }
+  | { kind: "note"; path: string }
   | { kind: "folder"; path: string };
 
-export function noteSelectionItem(ref: Pick<NoteRef, "id" | "path">): SelectionItem {
-  return { kind: "note", id: ref.id, path: ref.path };
+export function noteSelectionItem(ref: Pick<NoteRef, "path">): SelectionItem {
+  return { kind: "note", path: ref.path };
 }
 
 export function folderSelectionItem(path: string): SelectionItem {
   return { kind: "folder", path };
 }
 
-/** 选中对象的身份键：笔记按路径 + id，文件夹按路径，互不混淆。 */
+/** 选中对象的身份键：笔记与文件夹都按路径，类型前缀互不混淆。 */
 export function selectionKey(item: SelectionItem): string {
-  return item.kind === "note" ? `note|${item.path}|${item.id}` : `folder|${item.path}`;
+  return item.kind === "note" ? `note|${item.path}` : `folder|${item.path}`;
 }
 
 export function sameSelectionItem(a: SelectionItem, b: SelectionItem): boolean {
@@ -436,7 +436,7 @@ export function createSelectionStore(): SelectionStore {
 }
 
 /** 把可见树行按同样的顺序转成选择项（文件夹行 + 笔记行）。 */
-export function selectionItemsFromTreeRows<T extends { id: string; path: string }>(
+export function selectionItemsFromTreeRows<T extends { path: string }>(
   rows: readonly TreeRow<T>[],
 ): SelectionItem[] {
   return rows.map((row) =>
@@ -445,7 +445,7 @@ export function selectionItemsFromTreeRows<T extends { id: string; path: string 
 }
 
 /** 树模式下按折叠集合与可信目录枚举派生当前可见选择项；筛选模式直接由结果行映射笔记项。 */
-export function selectionItemsInTree<T extends { id: string; path: string }>(
+export function selectionItemsInTree<T extends { path: string }>(
   rows: readonly T[],
   collapsed: ReadonlySet<string>,
   folders: readonly string[] = [],

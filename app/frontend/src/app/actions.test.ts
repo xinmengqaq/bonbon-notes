@@ -51,15 +51,12 @@ import type {
   PrecheckItemsData,
 } from "../shared/types.ts";
 
-function note(id: string, title = "一", path = `${title}.md`): Note {
+function note(_name: string, title = "一", path = `${title}.md`): Note {
   return {
-    id,
     title,
     path,
     tags: [],
     body: "正文",
-    created: "2026-12-01T09:00:00Z",
-    updated: "2026-12-01T09:00:00Z",
     mtime: 111,
   };
 }
@@ -130,7 +127,7 @@ test("动作表按固定 id 顺序给出三个菜单项，未知 id 不触发任
   assert.deepEqual(h.failures, []);
 });
 
-test("编辑打开捕获目标的副本与目标快照；路径上已不是同 id 时不打开表单", async () => {
+test("编辑打开捕获目标的当前副本与目标快照；路径没有副本时不打开表单", async () => {
   const h = actionHarness();
   const target = targetOfNote(h.first);
 
@@ -139,17 +136,19 @@ test("编辑打开捕获目标的副本与目标快照；路径上已不是同 i
 
   assert.equal(
     await h.actions.table.run("edit", {
-      target: { id: "n1", path: "别的.md", baseMtime: 111 },
+      target: { path: "别的.md", baseMtime: 111 },
     }),
     true,
   );
+  const samePath = { path: h.first.path, baseMtime: 222 };
   assert.equal(
-    await h.actions.table.run("edit", {
-      target: { id: "other", path: h.first.path, baseMtime: 111 },
-    }),
+    await h.actions.table.run("edit", { target: samePath }),
     true,
   );
-  assert.equal(h.opened.length, 1);
+  assert.deepEqual(h.opened, [
+    { note: h.first, target },
+    { note: h.first, target: samePath },
+  ]);
 });
 
 test("复制把捕获目标原样传下去；失败原样交给失败反馈（含 2008），成功不反馈", async () => {
@@ -181,7 +180,7 @@ test("删除动作只请求打开确认框并捕获目标，不直接调删除",
 });
 
 test("目录菜单动作按对象分发：笔记动作交回动作表，在文件夹中显示与打开工作区文件夹走只读入口并反馈失败", async () => {
-  const target: NoteTarget = { id: "n1", path: "工作/一.md", baseMtime: 111 };
+  const target: NoteTarget = { path: "工作/一.md", baseMtime: 111 };
   const ran: { id: string; context: NoteActionContext }[] = [];
   const revealed: string[] = [];
   const clipboard: string[] = [];
@@ -272,7 +271,7 @@ test("目录菜单动作按对象分发：笔记动作交回动作表，在文�
   assert.equal(
     await runLibraryMenuAction(
       "copy",
-      { kind: "multi", items: [{ kind: "folder", path: "工作" }, { kind: "note", id: "n1", path: "根.md" }] },
+      { kind: "multi", items: [{ kind: "folder", path: "工作" }, { kind: "note", path: "根.md" }] },
       deps,
     ),
     true,
@@ -281,7 +280,7 @@ test("目录菜单动作按对象分发：笔记动作交回动作表，在文�
   assert.deepEqual(requestedCopies, [
     [noteSelectionItem(target)],
     [{ kind: "folder", path: "工作" }],
-    [{ kind: "folder", path: "工作" }, { kind: "note", id: "n1", path: "根.md" }],
+    [{ kind: "folder", path: "工作" }, { kind: "note", path: "根.md" }],
   ]);
 
   // 剪切只回传对象快照到会话剪贴板，空白不触发。
@@ -290,7 +289,7 @@ test("目录菜单动作按对象分发：笔记动作交回动作表，在文�
   assert.equal(
     await runLibraryMenuAction(
       "cut",
-      { kind: "multi", items: [{ kind: "folder", path: "工作" }, { kind: "note", id: "n1", path: "根.md" }] },
+      { kind: "multi", items: [{ kind: "folder", path: "工作" }, { kind: "note", path: "根.md" }] },
       deps,
     ),
     true,
@@ -299,7 +298,7 @@ test("目录菜单动作按对象分发：笔记动作交回动作表，在文�
   assert.deepEqual(requestedCuts, [
     [noteSelectionItem(target)],
     [{ kind: "folder", path: "工作" }],
-    [{ kind: "folder", path: "工作" }, { kind: "note", id: "n1", path: "根.md" }],
+    [{ kind: "folder", path: "工作" }, { kind: "note", path: "根.md" }],
   ]);
 
   assert.equal(await runLibraryMenuAction("paste", noteContext, deps), true);
@@ -357,8 +356,8 @@ test("目录菜单动作按对象分发：笔记动作交回动作表，在文�
   const multiNotes: LibraryMenuTarget = {
     kind: "multi",
     items: [
-      { kind: "note", id: "n1", path: "工作/一.md" },
-      { kind: "note", id: "n2", path: "根.md" },
+      { kind: "note", path: "工作/一.md" },
+      { kind: "note", path: "根.md" },
     ],
   };
   const multiFolders: LibraryMenuTarget = {
@@ -372,7 +371,7 @@ test("目录菜单动作按对象分发：笔记动作交回动作表，在文�
     kind: "multi",
     items: [
       { kind: "folder", path: "工作" },
-      { kind: "note", id: "n1", path: "工作/一.md" },
+      { kind: "note", path: "工作/一.md" },
     ],
   };
   assert.equal(await runLibraryMenuAction("delete-many", noteContext, deps), false);
@@ -395,8 +394,8 @@ test("目录菜单动作按对象分发：笔记动作交回动作表，在文�
     kind: "multi",
     items: [
       { kind: "folder", path: "工作" },
-      { kind: "note", id: "n1", path: "工作/一.md" },
-      { kind: "note", id: "n2", path: "根.md" },
+      { kind: "note", path: "工作/一.md" },
+      { kind: "note", path: "根.md" },
     ],
   };
   assert.equal(await runLibraryMenuAction("copy-relative-path", multiContext, deps), true);
@@ -431,7 +430,7 @@ function removeHarness(options: {
   nextActive?: NoteTarget | null;
   resolveTarget?: (target: NoteTarget) => NoteTarget;
   flushTarget?: (key: string) => Promise<TargetSaveResult>;
-  cancelTarget?: (target: { id: string; path: string }) => void;
+  cancelTarget?: (target: { path: string }) => void;
 } = {}) {
   const calls: string[] = [];
   const flushed: string[] = [];
@@ -440,7 +439,7 @@ function removeHarness(options: {
   const deps = {
     api: {
       remove: async (target: NoteTarget) => {
-        calls.push(`remove:${target.id}:${target.path}:${target.baseMtime}`);
+        calls.push(`remove:${target.path}:${target.baseMtime}`);
         return outcome;
       },
       ...(options.resolveTarget === undefined ? {} : { resolveTarget: options.resolveTarget }),
@@ -453,7 +452,7 @@ function removeHarness(options: {
       forget: (key: string) => calls.push(`autosave.forget:${key}`),
     },
     editor: {
-      forget: (ref: { id: string; path: string }) =>
+      forget: (ref: { path: string }) =>
         calls.push(`editor.forget:${noteKey(ref)}`),
     },
     ...(options.cancelTarget === undefined
@@ -470,7 +469,7 @@ function removeHarness(options: {
       },
     },
     leaveEditor: () => calls.push("leaveEditor"),
-    prepareBody: (ref: { id: string; path: string }) =>
+    prepareBody: (ref: { path: string }) =>
       calls.push(`prepareBody:${noteKey(ref)}`),
     reportFailure: (title: string, failure: { code: number; message: string }) => {
       calls.push(`reportFailure:${title}:${failure.code}`);
@@ -481,25 +480,25 @@ function removeHarness(options: {
 }
 
 test("删除失败只走失败反馈，不动草稿、页签与相邻页", async () => {
-  const target: NoteTarget = { id: "n1", path: "一.md", baseMtime: 111 };
+  const target: NoteTarget = { path: "一.md", baseMtime: 111 };
   const h = removeHarness({
     outcome: { ok: false, code: 2008, message: "回滚失败" },
-    nextActive: { id: "n2", path: "二.md", baseMtime: 222 },
+    nextActive: { path: "二.md", baseMtime: 222 },
   });
 
   await removeNote(target, h.deps);
-  assert.deepEqual(h.calls, ["remove:n1:一.md:111", "reportFailure:没能删掉这一页:2008"]);
+  assert.deepEqual(h.calls, ["remove:一.md:111", "reportFailure:没能删掉这一页:2008"]);
 });
 
 test("删除成功只清被删目标的自动保存与草稿、关对应页签，再准备相邻页正文", async () => {
-  const target: NoteTarget = { id: "n1", path: "一.md", baseMtime: 111 };
+  const target: NoteTarget = { path: "一.md", baseMtime: 111 };
   const key = noteKey(target);
-  const next: NoteTarget = { id: "n2", path: "二.md", baseMtime: 222 };
+  const next: NoteTarget = { path: "二.md", baseMtime: 222 };
   const h = removeHarness({ nextActive: next });
 
   await removeNote(target, h.deps);
   assert.deepEqual(h.calls, [
-    "remove:n1:一.md:111",
+    "remove:一.md:111",
     `autosave.forget:${key}`,
     `editor.forget:${key}`,
     "leaveEditor",
@@ -510,15 +509,15 @@ test("删除成功只清被删目标的自动保存与草稿、关对应页签�
 });
 
 test("删除成功取消该目标的未完成图片任务；回收失败不取消", async () => {
-  const target: NoteTarget = { id: "n1", path: "一.md", baseMtime: 111 };
-  const cancelled: { id: string; path: string }[] = [];
+  const target: NoteTarget = { path: "一.md", baseMtime: 111 };
+  const cancelled: { path: string }[] = [];
   const success = removeHarness({
     nextActive: null,
     cancelTarget: (ref) => cancelled.push(ref),
   });
 
   await removeNote(target, success.deps);
-  assert.deepEqual(cancelled, [{ id: "n1", path: "一.md" }]);
+  assert.deepEqual(cancelled, [{ path: "一.md" }]);
 
   const failed = removeHarness({
     outcome: { ok: false, code: 5002, message: "没法移进系统回收站，文件还在原处" },
@@ -529,13 +528,13 @@ test("删除成功取消该目标的未完成图片任务；回收失败不取�
 });
 
 test("删除后没有相邻页时不准备正文", async () => {
-  const target: NoteTarget = { id: "n1", path: "一.md", baseMtime: 111 };
+  const target: NoteTarget = { path: "一.md", baseMtime: 111 };
   const key = noteKey(target);
   const h = removeHarness({ nextActive: null });
 
   await removeNote(target, h.deps);
   assert.deepEqual(h.calls, [
-    "remove:n1:一.md:111",
+    "remove:一.md:111",
     `autosave.forget:${key}`,
     `editor.forget:${key}`,
     "leaveEditor",
@@ -545,8 +544,8 @@ test("删除后没有相邻页时不准备正文", async () => {
 });
 
 test("删除确认快照经本地映射改名后，删除请求与清理都作用于新路径目标", async () => {
-  const oldTarget: NoteTarget = { id: "n1", path: "一.md", baseMtime: 111 };
-  const nextTarget: NoteTarget = { id: "n1", path: "改名.md", baseMtime: 222 };
+  const oldTarget: NoteTarget = { path: "一.md", baseMtime: 111 };
+  const nextTarget: NoteTarget = { path: "改名.md", baseMtime: 222 };
   const h = removeHarness({
     nextActive: null,
     resolveTarget: (target) => (target.path === "一.md" ? nextTarget : target),
@@ -555,7 +554,7 @@ test("删除确认快照经本地映射改名后，删除请求与清理都作�
 
   await removeNote(oldTarget, h.deps);
   assert.deepEqual(h.calls, [
-    "remove:n1:改名.md:222",
+    "remove:改名.md:222",
     `autosave.forget:${nextKey}`,
     `editor.forget:${nextKey}`,
     "leaveEditor",
@@ -565,7 +564,7 @@ test("删除确认快照经本地映射改名后，删除请求与清理都作�
 });
 
 test("#4 删除前单篇保存失败时停止：不调 Delete、不清草稿与页签", async () => {
-  const target: NoteTarget = { id: "n1", path: "一.md", baseMtime: 111 };
+  const target: NoteTarget = { path: "一.md", baseMtime: 111 };
   const h = removeHarness({
     flushTarget: async () => ({
       ok: false,
@@ -582,7 +581,7 @@ test("#4 删除前单篇保存失败时停止：不调 Delete、不清草稿与�
 });
 
 test("#4 删除前保存抛错按失败停止，不发删除请求", async () => {
-  const target: NoteTarget = { id: "n1", path: "一.md", baseMtime: 111 };
+  const target: NoteTarget = { path: "一.md", baseMtime: 111 };
   const h = removeHarness({
     flushTarget: async () => {
       throw new Error("桥断了");
@@ -596,12 +595,12 @@ test("#4 删除前保存抛错按失败停止，不发删除请求", async () =>
 });
 
 test("#4 删除使用单篇保存确认后的最新目标版本", async () => {
-  const target: NoteTarget = { id: "n1", path: "一.md", baseMtime: 111 };
+  const target: NoteTarget = { path: "一.md", baseMtime: 111 };
   const key = noteKey(target);
   const h = removeHarness({
     flushTarget: async () => ({
       ok: true,
-      target: { id: "n1", path: "一.md", baseMtime: 222 },
+      target: { path: "一.md", baseMtime: 222 },
     }),
   });
 
@@ -609,7 +608,7 @@ test("#4 删除使用单篇保存确认后的最新目标版本", async () => {
 
   assert.deepEqual(h.flushed, [key]);
   assert.deepEqual(h.calls, [
-    "remove:n1:一.md:222",
+    "remove:一.md:222",
     `autosave.forget:${key}`,
     `editor.forget:${key}`,
     "leaveEditor",
@@ -619,12 +618,12 @@ test("#4 删除使用单篇保存确认后的最新目标版本", async () => {
 });
 
 test("#4 保存成功但回收失败：保留最新保存的目标与页面状态，允许重新删除", async () => {
-  const target: NoteTarget = { id: "n1", path: "一.md", baseMtime: 111 };
+  const target: NoteTarget = { path: "一.md", baseMtime: 111 };
   const key = noteKey(target);
   const h = removeHarness({
     flushTarget: async () => ({
       ok: true,
-      target: { id: "n1", path: "一.md", baseMtime: 222 },
+      target: { path: "一.md", baseMtime: 222 },
     }),
     outcome: { ok: false, code: 5002, message: "没法移进系统回收站，文件还在原处" },
   });
@@ -632,7 +631,7 @@ test("#4 保存成功但回收失败：保留最新保存的目标与页面状�
   await removeNote(target, h.deps);
 
   assert.deepEqual(h.flushed, [key]);
-  assert.deepEqual(h.calls, ["remove:n1:一.md:222", "reportFailure:没能删掉这一页:5002"]);
+  assert.deepEqual(h.calls, ["remove:一.md:222", "reportFailure:没能删掉这一页:5002"]);
   assert.equal(h.failures[0]?.message, "没法移进系统回收站，文件还在原处");
 });
 
@@ -712,8 +711,8 @@ test("批量删除逐篇等待保存，用最新目标发一次 deleteItems，�
   const a = note("n1", "一", "工作/一.md");
   const b = note("n2", "二", "学习/二.md");
   const kept = note("n3", "三", "根.md");
-  const updatedB: NoteTarget = { id: "n2", path: "学习/二.md", baseMtime: 222 };
-  const next: NoteTarget = { id: "n3", path: "根.md", baseMtime: 333 };
+  const updatedB: NoteTarget = { path: "学习/二.md", baseMtime: 222 };
+  const next: NoteTarget = { path: "根.md", baseMtime: 333 };
   const h = batchHarness({
     notes: [a, b, kept],
     flushTarget: async (key) =>
@@ -722,8 +721,8 @@ test("批量删除逐篇等待保存，用最新目标发一次 deleteItems，�
       ok: true,
       data: {
         deleted: [
-          { id: "n1", path: "工作/一.md" },
-          { id: "n2", path: "学习/二.md" },
+          { path: "工作/一.md" },
+          { path: "学习/二.md" },
         ],
       },
     },
@@ -736,8 +735,8 @@ test("批量删除逐篇等待保存，用最新目标发一次 deleteItems，�
   assert.deepEqual(h.flushed, [noteKey(a), noteKey(b)]);
   assert.deepEqual(h.deleteCalls, [
     [
-      { id: "n1", path: "工作/一.md", baseMtime: 111 },
-      { id: "n2", path: "学习/二.md", baseMtime: 222 },
+      { path: "工作/一.md", baseMtime: 111 },
+      { path: "学习/二.md", baseMtime: 222 },
     ],
   ]);
   assert.deepEqual(h.calls, [
@@ -766,7 +765,7 @@ test("批量删除只清理返回的已删列表，未列入的对象不动", as
   const b = note("n2", "二", "二.md");
   const h = batchHarness({
     notes: [a, b],
-    outcome: { ok: true, data: { deleted: [{ id: "n1", path: "一.md" }] } },
+    outcome: { ok: true, data: { deleted: [{ path: "一.md" }] } },
     nextActive: null,
   });
 
@@ -840,9 +839,9 @@ test("批量删除在途期间新产生或变化的草稿按单篇同一规则�
       ok: true,
       data: {
         deleted: [
-          { id: "n1", path: "一.md" },
-          { id: "n2", path: "二.md" },
-          { id: "n3", path: "三.md" },
+          { path: "一.md" },
+          { path: "二.md" },
+          { path: "三.md" },
         ],
       },
     },
@@ -893,23 +892,23 @@ test("批量删除失败（2007/2008/2004）不清理、不碰草稿，可由根
   }
 });
 
-test("批量删除 dedupe 同一 id 同路径、保留同一 id 不同路径，并提交经本地映射解析的最新目标", async () => {
+test("批量删除按路径 dedupe、保留不同路径，并提交经本地映射解析的最新目标", async () => {
   const aOld = note("same", "旧", "旧.md");
   const b = note("same", "另一份", "另一份.md");
-  const mapped: NoteTarget = { id: "same", path: "新.md", baseMtime: 444 };
+  const mapped: NoteTarget = { path: "新.md", baseMtime: 444 };
   const h = batchHarness({
     notes: [aOld, b],
     resolveTarget: (target) => (target.path === "旧.md" ? mapped : target),
     flushTarget: async (key) =>
       key === noteKey(aOld)
-        ? { ok: true, target: { id: "same", path: "旧.md", baseMtime: 333 } }
+        ? { ok: true, target: { path: "旧.md", baseMtime: 333 } }
         : { ok: true },
     outcome: {
       ok: true,
       data: {
         deleted: [
-          { id: "same", path: "新.md" },
-          { id: "same", path: "另一份.md" },
+          { path: "新.md" },
+          { path: "另一份.md" },
         ],
       },
     },
@@ -924,7 +923,7 @@ test("批量删除 dedupe 同一 id 同路径、保留同一 id 不同路径，�
   assert.equal(ok, true);
   assert.deepEqual(h.flushed, [noteKey(mapped), noteKey(b)]);
   assert.deepEqual(h.deleteCalls, [
-    [mapped, { id: "same", path: "另一份.md", baseMtime: 111 }],
+    [mapped, { path: "另一份.md", baseMtime: 111 }],
   ]);
 });
 
@@ -945,10 +944,10 @@ test("全局命令按登记顺序列出元数据，保存与定位只作用当�
     saveNow: (key) => calls.push(`saveNow:${key}`),
     refreshOrder: () => calls.push("refreshOrder"),
     locateActive: (target) =>
-      calls.push(`locateActive:${target.id}:${target.path}:${target.baseMtime}`),
+      calls.push(`locateActive:${target.path}:${target.baseMtime}`),
     openSettings: () => calls.push("openSettings"),
   });
-  const target: NoteTarget = { id: "n1", path: "一.md", baseMtime: 111 };
+  const target: NoteTarget = { path: "一.md", baseMtime: 111 };
   const context = { activeKey: noteKey(target), activeTarget: target };
   const emptyContext = { activeKey: null, activeTarget: null };
 
@@ -977,7 +976,7 @@ test("全局命令按登记顺序列出元数据，保存与定位只作用当�
     "openCreateFolder",
     `saveNow:${noteKey(target)}`,
     "refreshOrder",
-    "locateActive:n1:一.md:111",
+    "locateActive:一.md:111",
     "openSettings",
   ]);
 });
@@ -1049,16 +1048,16 @@ test("目录菜单分发：复制/剪切写剪贴板（笔记/文件夹/多选�
     requestCut: (items: readonly SelectionItem[]) => cut.push(items),
     requestPaste: (dest: string) => pasted.push(dest),
   };
-  const noteA: SelectionItem = { kind: "note", id: "n1", path: "工作/一.md" };
-  const noteB: SelectionItem = { kind: "note", id: "n2", path: "学习/二.md" };
+  const noteA: SelectionItem = { kind: "note", path: "工作/一.md" };
+  const noteB: SelectionItem = { kind: "note", path: "学习/二.md" };
   const folder: SelectionItem = { kind: "folder", path: "工作" };
   const single: LibraryMenuTarget = {
     kind: "note",
-    target: { id: "n1", path: "工作/一.md", baseMtime: 111 },
+    target: { path: "工作/一.md", baseMtime: 111 },
   };
   const rootNote: LibraryMenuTarget = {
     kind: "note",
-    target: { id: "n2", path: "根.md", baseMtime: 111 },
+    target: { path: "根.md", baseMtime: 111 },
   };
   const folderContext: LibraryMenuTarget = { kind: "folder", path: "工作" };
   const blank: LibraryMenuTarget = { kind: "blank" };
@@ -1071,7 +1070,7 @@ test("目录菜单分发：复制/剪切写剪贴板（笔记/文件夹/多选�
   );
   assert.equal(await runLibraryMenuAction("copy", blank, deps), false);
   assert.deepEqual(copied, [
-    [{ kind: "note", id: "n1", path: "工作/一.md" }],
+    [{ kind: "note", path: "工作/一.md" }],
     [{ kind: "folder", path: "工作" }],
     [noteA, folder],
   ]);
@@ -1084,7 +1083,7 @@ test("目录菜单分发：复制/剪切写剪贴板（笔记/文件夹/多选�
   );
   assert.equal(await runLibraryMenuAction("cut", blank, deps), false);
   assert.deepEqual(cut, [
-    [{ kind: "note", id: "n1", path: "工作/一.md" }],
+    [{ kind: "note", path: "工作/一.md" }],
     [{ kind: "folder", path: "工作" }],
     [noteA, folder],
   ]);
@@ -1142,10 +1141,10 @@ function editBatchHarness(
       },
       ...(options.resolveTarget === undefined ? {} : { resolveTarget: options.resolveTarget }),
       cache: {
-        getTarget: (ref: { id: string; path: string }) => byKey.get(noteKey(ref)),
+        getTarget: (ref: { path: string }) => byKey.get(noteKey(ref)),
         confirmed:
           options.confirmed ??
-          ((ref: { id: string; path: string }) => byKey.get(noteKey(ref))),
+          ((ref: { path: string }) => byKey.get(noteKey(ref))),
       },
     },
     autosave: {
@@ -1174,7 +1173,8 @@ test("批量复制：逐篇等待保存后一次 duplicateItems 用最新目标�
   const b = note("n2", "二", "工作/二.md");
   const h = editBatchHarness({
     notes: [a, b],
-    resolveTarget: (target) => (target.id === "n2" ? { ...target, baseMtime: 333 } : target),
+    resolveTarget: (target) =>
+      target.path === "工作/二.md" ? { ...target, baseMtime: 333 } : target,
     duplicateOutcome: {
       ok: true,
       data: {
@@ -1192,8 +1192,8 @@ test("批量复制：逐篇等待保存后一次 duplicateItems 用最新目标�
   assert.deepEqual(h.flushed, [noteKey(a), noteKey(b)]);
   assert.deepEqual(h.duplicateCalls, [
     [
-      { id: "n1", path: "工作/一.md", baseMtime: 111 },
-      { id: "n2", path: "工作/二.md", baseMtime: 333 },
+      { path: "工作/一.md", baseMtime: 111 },
+      { path: "工作/二.md", baseMtime: 333 },
     ],
   ]);
   assert.deepEqual(h.failures, []);
@@ -1313,8 +1313,8 @@ function folderDeleteHarness(
           data: {
             deleted: targets.map((target) =>
               target.kind === "folder"
-                ? { id: "", path: target.path, kind: "folder" as const }
-                : { id: target.id!, path: target.path },
+                ? { path: target.path, kind: "folder" as const }
+                : { path: target.path },
             ),
           },
         };
@@ -1408,7 +1408,7 @@ test("删除前检查：父子归并只看最上层文件夹，InspectFolder 取
 
 test("删除前检查失败：夹外笔记消失返回 1001 文案，文件夹检查 1006 原样交回并带单文件夹标题", async () => {
   const missing = await inspectDeleteSelection(
-    [folderSelectionItem("工作"), noteSelectionItem({ id: "n1", path: "根.md" })],
+    [folderSelectionItem("工作"), noteSelectionItem({ path: "根.md" })],
     {
       api: {
         inspectFolder: async () => ({
@@ -1462,12 +1462,12 @@ test("文件夹删除提交：先逐篇等待夹内与夹外受影响笔记保�
   assert.deepEqual(h.deleteCalls, [
     [
       { kind: "folder", path: "工作", fingerprint: "fp-work" },
-      { id: "n4", path: "根.md", baseMtime: 111 },
+      { path: "根.md", baseMtime: 111 },
     ],
   ]);
   assert.deepEqual(result.deleted, [
-    { id: "", path: "工作", kind: "folder" },
-    { id: "n4", path: "根.md" },
+    { path: "工作", kind: "folder" },
+    { path: "根.md" },
   ]);
   assert.equal(h.flushed.includes(noteKey(sibling)), false);
   assert.equal(h.calls.includes(`editor.forget:${noteKey(sibling)}`), false);
@@ -1578,7 +1578,7 @@ test("2004 指纹变化后重新 InspectFolder 展示新范围；再次确认携
       deletes += 1;
       return deletes === 1
         ? { ok: false, code: 2004, message: "确认后有内容发生变化" }
-        : { ok: true, data: { deleted: [{ id: "", path: "工作", kind: "folder" }] } };
+        : { ok: true, data: { deleted: [{ path: "工作", kind: "folder" }] } };
     },
   });
   const confirmDeps: ConfirmDeleteDeps = {
@@ -1779,12 +1779,12 @@ test("目录菜单移动/复制/重命名分发：单对象与多选传快照，
       renames.push(path);
     },
   };
-  const target: NoteTarget = { id: "n1", path: "工作/会议/周一.md", baseMtime: 111 };
+  const target: NoteTarget = { path: "工作/会议/周一.md", baseMtime: 111 };
   assert.equal(await runLibraryMenuAction("move-to", { kind: "note", target }, deps), true);
   assert.equal(await runLibraryMenuAction("copy-to", { kind: "folder", path: "工作" }, deps), true);
   const multi: SelectionItem[] = [
     folderSelectionItem("工作"),
-    noteSelectionItem({ id: "n1", path: "工作/会议/周一.md" }),
+    noteSelectionItem({ path: "工作/会议/周一.md" }),
   ];
   assert.equal(await runLibraryMenuAction("move-to", { kind: "multi", items: multi }, deps), true);
   assert.equal(await runLibraryMenuAction("rename", { kind: "folder", path: "工作" }, deps), true);
@@ -1816,8 +1816,8 @@ function precheckEntry(overrides: Partial<PrecheckItemsData["items"][number]> & 
 
 test("预检把归并后的选择送去只读预检，返回冲突/引用阻止或可确认计划；缺失与过期安全停下", async () => {
   const folder = folderSelectionItem("工作");
-  const inner = noteSelectionItem({ id: "in", path: "工作/内.md" });
-  const out = noteSelectionItem({ id: "out", path: "外部.md" });
+  const inner = noteSelectionItem({ path: "工作/内.md" });
+  const out = noteSelectionItem({ path: "外部.md" });
   const cacheNote = note("out", "外", "外部.md");
   const sent: ItemTarget[][] = [];
   let response: Outcome<PrecheckItemsData> = {
@@ -1843,7 +1843,7 @@ test("预检把归并后的选择送去只读预检，返回冲突/引用阻止�
       },
       cache: {
         getTarget: (ref) =>
-          ref.path === cacheNote.path && ref.id === cacheNote.id ? cacheNote : undefined,
+          ref.path === cacheNote.path ? cacheNote : undefined,
       },
     },
     isStillCurrent: () => current,
@@ -1852,7 +1852,7 @@ test("预检把归并后的选择送去只读预检，返回冲突/引用阻止�
   assert.equal(ready.kind, "ready");
   assert.deepEqual(sent[0], [
     { kind: "folder", path: "工作" },
-    { id: "out", path: "外部.md", baseMtime: 111 },
+    { path: "外部.md", baseMtime: 111 },
   ]);
   if (ready.kind === "ready") {
     assert.equal(ready.plan.signature, "sig-1");
@@ -1917,7 +1917,6 @@ test("预检把归并后的选择送去只读预检，返回冲突/引用阻止�
       items: [
         precheckEntry({
           kind: "note",
-          id: "out",
           path: "外部.md",
           target: "外部.md",
           notes: 1,
@@ -1936,7 +1935,6 @@ test("预检把归并后的选择送去只读预检，返回冲突/引用阻止�
       items: [
         precheckEntry({
           kind: "note",
-          id: "out",
           path: "外部.md",
           target: "归档/外部.md",
           notes: 1,
@@ -1997,7 +1995,6 @@ test("提交前逐篇等待受影响笔记保存：文件夹内笔记与选中�
         }),
         precheckEntry({
           kind: "note",
-          id: "out",
           path: "外部.md",
           target: "归档/外部.md",
           notes: 1,
@@ -2011,14 +2008,12 @@ test("提交前逐篇等待受影响笔记保存：文件夹内笔记与选中�
     { kind: "folder", from: "工作", to: "归档/工作" },
     {
       kind: "note",
-      id: "in",
       from: "工作/内.md",
       to: "归档/工作/内.md",
       note: { ...inner, path: "归档/工作/内.md", mtime: 555 },
     },
     {
       kind: "note",
-      id: "out",
       from: "外部.md",
       to: "归档/外部.md",
       note: { ...out, path: "归档/外部.md", mtime: 444 },
@@ -2033,7 +2028,7 @@ test("提交前逐篇等待受影响笔记保存：文件夹内笔记与选中�
       },
       copyItems: async () => ({ ok: false, code: 0, message: "unexpected" }),
       cache: {
-        getTarget: (ref) => (ref.path === out.path && ref.id === out.id ? out : undefined),
+        getTarget: (ref) => (ref.path === out.path ? out : undefined),
         all: () => [inner, out, other],
       },
     },
@@ -2041,7 +2036,7 @@ test("提交前逐篇等待受影响笔记保存：文件夹内笔记与选中�
       flushTarget: async (key) => {
         flushed.push(key);
         if (key === noteKey(out)) {
-          return { ok: true, target: { id: "out", path: "外部.md", baseMtime: 222 } };
+          return { ok: true, target: { path: "外部.md", baseMtime: 222 } };
         }
         return { ok: true };
       },
@@ -2056,7 +2051,7 @@ test("提交前逐篇等待受影响笔记保存：文件夹内笔记与选中�
       dest: "归档",
       items: [
         { kind: "folder", path: "工作", fingerprint: "fp-work" },
-        { id: "out", path: "外部.md", baseMtime: 222 },
+        { path: "外部.md", baseMtime: 222 },
       ],
     },
   ]);
@@ -2084,7 +2079,7 @@ test("提交前逐篇等待受影响笔记保存：文件夹内笔记与选中�
   assert.deepEqual(failureFlushed, [noteKey(out), noteKey(inner)]);
   assert.equal(failed.kind, "flush-failed");
   if (failed.kind === "flush-failed") {
-    assert.deepEqual(failed.resolved, { id: "in", path: "工作/内.md", baseMtime: 111 });
+    assert.deepEqual(failed.resolved, { path: "工作/内.md", baseMtime: 111 });
     assert.equal(failed.code, 2004);
     assert.equal(failed.message, "还没保存好");
   }
@@ -2196,9 +2191,9 @@ test("复制提交带文件夹指纹与最新笔记版本；2004 且在文件夹
     op: "move",
     dest: "归档",
     signature: "sig",
-    selection: [noteSelectionItem({ id: "n1", path: "a.md" })],
+    selection: [noteSelectionItem({ path: "a.md" })],
     precheck: {
-      items: [precheckEntry({ kind: "note", id: "n1", path: "a.md", target: "归档/a.md", notes: 1 })],
+      items: [precheckEntry({ kind: "note", path: "a.md", target: "归档/a.md", notes: 1 })],
     },
   };
   const cacheNote = note("n1", "a", "a.md");
@@ -2260,14 +2255,12 @@ test("移动成功逐篇迁移夹内与顶层笔记并移除旧文件夹，复�
         }),
         precheckEntry({
           kind: "note",
-          id: "n2",
           path: "外部.md",
           target: "归档/外部.md",
           notes: 1,
         }),
         precheckEntry({
           kind: "note",
-          id: "n3",
           path: "归档/已.md",
           target: "归档/已.md",
           notes: 1,
@@ -2283,15 +2276,13 @@ test("移动成功逐篇迁移夹内与顶层笔记并移除旧文件夹，复�
     { kind: "folder", from: "工作", to: "归档/工作" },
     {
       kind: "note",
-      id: "n1",
       from: "工作/内.md",
       to: "归档/工作/内.md",
       note: innerNew,
     },
-    { kind: "note", id: "n2", from: "外部.md", to: "归档/外部.md", note: outNew },
+    { kind: "note", from: "外部.md", to: "归档/外部.md", note: outNew },
     {
       kind: "note",
-      id: "n3",
       from: "归档/已.md",
       to: "归档/已.md",
       noop: true,
@@ -2310,17 +2301,17 @@ test("移动成功逐篇迁移夹内与顶层笔记并移除旧文件夹，复�
   );
   // 夹内笔记与顶层笔记全部迁移，不只迁移选中项；noop 也按返回结果更新目标证据。
   assert.deepEqual(
-    migrations.map((item) => [item.previous.id, item.previous.path, item.next.path, item.next.baseMtime]),
+    migrations.map((item) => [item.previous.path, item.next.path, item.next.baseMtime]),
     [
-      ["n1", "工作/内.md", "归档/工作/内.md", 333],
-      ["n2", "外部.md", "归档/外部.md", 444],
-      ["n3", "归档/已.md", "归档/已.md", 111],
+      ["工作/内.md", "归档/工作/内.md", 333],
+      ["外部.md", "归档/外部.md", 444],
+      ["归档/已.md", "归档/已.md", 111],
     ],
   );
   assert.deepEqual(forgotten, [["工作"]]);
   assert.deepEqual(summary.selection, [
     folderSelectionItem("归档/工作"),
-    noteSelectionItem({ id: "n2", path: "归档/外部.md" }),
+    noteSelectionItem({ path: "归档/外部.md" }),
   ]);
   assert.equal(summary.focus?.path, "归档/工作");
   assert.equal(summary.revealPath, "归档/工作");
@@ -2343,7 +2334,6 @@ test("移动成功逐篇迁移夹内与顶层笔记并移除旧文件夹，复�
         }),
         precheckEntry({
           kind: "note",
-          id: "n1",
           path: "外部.md",
           target: "归档/外部 (2).md",
           notes: 1,
@@ -2362,7 +2352,7 @@ test("移动成功逐篇迁移夹内与顶层笔记并移除旧文件夹，复�
   );
   assert.deepEqual(copySummary.selection, [
     folderSelectionItem("归档/工作 (2)"),
-    noteSelectionItem({ id: "new-top", path: "归档/外部 (2).md" }),
+    noteSelectionItem({ path: "归档/外部 (2).md" }),
   ]);
   assert.equal(copySummary.revealPath, "归档/工作 (2)");
   assert.equal(copySummary.hasFolderChange, true);
@@ -2371,12 +2361,11 @@ test("移动成功逐篇迁移夹内与顶层笔记并移除旧文件夹，复�
     op: "copy",
     dest: "归档",
     signature: "sig",
-    selection: [noteSelectionItem({ id: "n1", path: "外部.md" })],
+    selection: [noteSelectionItem({ path: "外部.md" })],
     precheck: {
       items: [
         precheckEntry({
           kind: "note",
-          id: "n1",
           path: "外部.md",
           target: "归档/外部 (2).md",
           notes: 1,
@@ -2386,7 +2375,7 @@ test("移动成功逐篇迁移夹内与顶层笔记并移除旧文件夹，复�
   };
   const notesOnly = applyCopySuccess({ notes: [topCopy] }, notesOnlyPlan);
   assert.equal(notesOnly.hasFolderChange, false);
-  assert.deepEqual(notesOnly.selection, [noteSelectionItem({ id: "new-top", path: "归档/外部 (2).md" })]);
+  assert.deepEqual(notesOnly.selection, [noteSelectionItem({ path: "归档/外部 (2).md" })]);
 });
 
 test("文件夹重命名编排：先保存夹内笔记再取指纹（先于改名），成功迁移每篇，失败保留状态", async () => {
@@ -2413,7 +2402,6 @@ test("文件夹重命名编排：先保存夹内笔记再取指纹（先于改�
               { kind: "folder", from: "工作/旧", to: "工作/新" },
               {
                 kind: "note",
-                id: "n1",
                 from: "工作/旧/内.md",
                 to: "工作/新/内.md",
                 note: newInner,
@@ -2424,7 +2412,7 @@ test("文件夹重命名编排：先保存夹内笔记再取指纹（先于改�
       },
       cache: {
         getTarget: (ref) =>
-          [inner, outside].find((item) => item.path === ref.path && item.id === ref.id),
+          [inner, outside].find((item) => item.path === ref.path),
         all: () => [inner, outside],
       },
     },
@@ -2446,8 +2434,8 @@ test("文件夹重命名编排：先保存夹内笔记再取指纹（先于改�
   ]);
   assert.deepEqual(migrations, [
     {
-      previous: { id: "n1", path: "工作/旧/内.md" },
-      next: { id: "n1", path: "工作/新/内.md", baseMtime: 333 },
+      previous: { path: "工作/旧/内.md" },
+      next: { path: "工作/新/内.md", baseMtime: 333 },
     },
   ]);
 
@@ -2476,7 +2464,7 @@ test("文件夹重命名编排：先保存夹内笔记再取指纹（先于改�
   });
   assert.equal(flushFailed.kind, "flush-failed");
   if (flushFailed.kind === "flush-failed") {
-    assert.deepEqual(flushFailed.resolved, { id: "n1", path: "工作/旧/内.md", baseMtime: 111 });
+    assert.deepEqual(flushFailed.resolved, { path: "工作/旧/内.md", baseMtime: 111 });
   }
   assert.deepEqual(flushCalls, ["flush"]);
 
@@ -2556,7 +2544,6 @@ test("提交前等待保存后若会话或选择已变化，返回 stale 且不�
       items: [
         precheckEntry({
           kind: "note",
-          id: "n1",
           path: "a.md",
           target: "归档/a.md",
           notes: 1,

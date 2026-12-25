@@ -208,12 +208,12 @@ export function useWorkspace(
   const treeMode = query.trim() === "" && activeTag === null;
   const paletteTargets = new Map(
     allRows.map((row) => [
-      noteKey({ id: row.id, path: row.path }),
-      { id: row.id, path: row.path, baseMtime: row.mtime },
+      noteKey(row),
+      { path: row.path, baseMtime: row.mtime },
     ]),
   );
   const paletteNotes = allRows.map((row) => ({
-    id: noteKey({ id: row.id, path: row.path }),
+    path: row.path,
     title: row.title,
   }));
   // 目录快捷键与选中范围使用同一份可见行快照：树模式含文件夹行，筛选模式只有结果笔记。
@@ -338,7 +338,7 @@ export function useWorkspace(
       leaveEditor();
       library.reveal(target.path);
       if (mode === "open") {
-        workspace.open({ id: target.id, path: target.path });
+        workspace.open({ path: target.path });
       } else {
         workspace.activate(noteKey(target));
       }

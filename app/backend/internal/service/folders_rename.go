@@ -12,7 +12,6 @@ import (
 	"tangzhi/internal/library"
 	"tangzhi/internal/logx"
 	"tangzhi/internal/note"
-	"tangzhi/internal/txn"
 )
 
 // RenameFolderInput 是 RenameFolder 的入参：库根相对目录路径、新名称、确认指纹与发起时的库代际。
@@ -28,12 +27,7 @@ type RenameFolderData struct {
 	Moved []MovedItem `json:"moved"`
 }
 
-// renameTxnCommit 固定 id 的事务提交入口；测试替换它注入回滚/失败，正常构建直接调用 txn.Commit。
-var renameTxnCommit = func(tx *txn.Tx) ([]string, map[string]int64, error) {
-	return tx.Commit()
-}
-
-// RenameFolder 在同深度重命名文件夹：先核验确认指纹并固定夹内无显式 id 笔记的 id（同一事务），再改目录名；
+// RenameFolder 在同深度重命名文件夹：先核验确认指纹与外部引用，再改目录名；
 // 有外部笔记引用夹内资源或目录不安全时整夹不动。
 func (s *Service) RenameFolder(in RenameFolderInput) Result {
 	return wrap("RenameFolder", func() (any, error) { return s.renameFolder(in) })
@@ -98,79 +92,22 @@ func (s *Service) renameFolder(in RenameFolderInput) (any, error) {
 		newRel  string
 		loaded  loadedNote
 		content note.Note
-		out     []byte
-		write   bool
 	}
-	indexed := s.indexedIDs(root)
 	inners := make([]*renameInner, 0, len(scan.noteRels))
 	for _, oldInner := range scan.noteRels {
 		loaded, err := loadNoteAt(root, oldInner)
 		if err != nil {
 			return nil, err
 		}
-		if id, ok := indexed[oldInner]; ok && id != loaded.note.ID {
-			return nil, errExternallyChanged
-		}
 		newInner := path.Join(newRel, relRest(oldInner, rel))
-		item := &renameInner{oldRel: oldInner, newRel: newInner, loaded: loaded, content: loaded.note}
-		if loaded.note.ID == note.DerivedID(oldInner) {
-			out, err := note.Render(loaded.note)
-			if err != nil {
-				return nil, err
-			}
-			item.out = out
-			item.write = true
-		}
-		inners = append(inners, item)
+		inners = append(inners, &renameInner{oldRel: oldInner, newRel: newInner, loaded: loaded, content: loaded.note})
 	}
-	// 先在一个事务里固定 id：目录改名后派生 id 会随路径变化，页签与草稿按同一身份迁移。
-	tx := txn.Begin(root)
-	for _, inner := range inners {
-		if inner.write {
-			tx.Replace(inner.oldRel, inner.out, inner.loaded.sum)
-		}
-	}
-	syncPoint("RenameFolder:before-commit")
+	syncPoint("RenameFolder:before-rename")
 	if err := verifyFolderUnchanged(full, rel, scan.fingerprint); err != nil {
 		return nil, err
 	}
-	superseded, mtimes, err := renameTxnCommit(tx)
-	if err != nil {
-		return nil, err
-	}
-	dropSuperseded(superseded)
-	rememberPinned := func() {
-		for _, inner := range inners {
-			if !inner.write {
-				continue
-			}
-			n := inner.content
-			n.Path = inner.oldRel
-			n.Title = note.Title(inner.oldRel)
-			n.MTime = mtimes[inner.oldRel]
-			s.rememberOwn(root, inner.oldRel, n, len(inner.out))
-		}
-	}
 	newFull := filepath.Join(root, filepath.FromSlash(newRel))
-	syncPoint("RenameFolder:before-rename")
-	after, err := rescanFolder(full, rel)
-	if err != nil {
-		rememberPinned()
-		return nil, err
-	}
-	allowed := make(map[string]bool, len(inners))
-	for _, inner := range inners {
-		if inner.write {
-			allowed[relRest(inner.oldRel, rel)] = true
-		}
-	}
-	if !sameFolderExcept(scan, after, allowed) {
-		rememberPinned()
-		return nil, withDetail(errExternallyChanged, rel)
-	}
 	if err := moveDir(full, newFull); err != nil {
-		// id 已固定但目录名未变：更新旧路径的自写基线，避免下一轮把本次写入误报成外部改动。
-		rememberPinned()
 		if errors.Is(err, fs.ErrExist) {
 			return nil, &nameTakenError{path: newRel}
 		}
@@ -183,17 +120,12 @@ func (s *Service) renameFolder(in RenameFolderInput) (any, error) {
 		n := inner.content
 		n.Path = inner.newRel
 		n.Title = note.Title(inner.newRel)
+		n.MTime = inner.loaded.info.ModTime().UnixMilli()
 		size := len(inner.loaded.data)
-		if inner.write {
-			n.MTime = mtimes[inner.oldRel]
-			size = len(inner.out)
-		} else {
-			n.MTime = inner.loaded.info.ModTime().UnixMilli()
-		}
-		s.recordMovedNote(root, n.ID, inner.oldRel, inner.newRel, n, size)
-		log.Debug("Moved", zap.String("id", n.ID), zap.String("path", inner.newRel), zap.Int("size", size))
+		s.recordMovedNote(root, inner.oldRel, inner.newRel, n, size)
+		log.Debug("Moved", zap.String("path", inner.newRel), zap.Int("size", size))
 		result := n
-		moved = append(moved, MovedItem{Kind: "note", ID: n.ID, From: inner.oldRel, To: inner.newRel, Note: &result})
+		moved = append(moved, MovedItem{Kind: "note", From: inner.oldRel, To: inner.newRel, Note: &result})
 	}
 	return RenameFolderData{Moved: moved}, nil
 }

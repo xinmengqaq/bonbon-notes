@@ -36,7 +36,6 @@ function failure<T>(): Outcome<T> {
 
 function validTarget(target: NoteTarget): boolean {
   return (
-    target.id !== "" &&
     target.path !== "" &&
     Number.isFinite(target.baseMtime) &&
     target.baseMtime > 0
@@ -55,7 +54,7 @@ export function createApi(initialGen = 0, hooks: MutationHooks = {}) {
   const cache = createCache(
     () => call<{gen: number; notes: CatalogEntry[]}>(Service.catalog()),
     () => gen,
-    ({id,path,mtime}) => call<Note>(Service.readNote({id,path,gen,baseMtime:mtime})),
+    ({path,mtime}) => call<Note>(Service.readNote({path,gen,baseMtime:mtime})),
   );
   const mutations = createMutations(
     cache,
@@ -69,9 +68,9 @@ export function createApi(initialGen = 0, hooks: MutationHooks = {}) {
     () => gen,
     hooks,
   );
-  // 外部事件先使对应身份的旧路径本地映射失效；即使事件只留下草稿冲突线索、不改副本也生效。
-  const events = createEvents(cache, mygoEvents.watchChange, () => gen, (id, paths) =>
-    mutations.invalidateTargets(id, paths),
+  // 外部事件先使对应路径的本地映射失效；即使事件只留下草稿冲突线索、不改副本也生效。
+  const events = createEvents(cache, mygoEvents.watchChange, () => gen, (paths) =>
+    mutations.invalidateTargets(paths),
   );
   const mediaEvents = createMediaEvents(mygoEvents.mediaChange, () => gen);
   const directory = createDirectory(
@@ -97,7 +96,7 @@ export function createApi(initialGen = 0, hooks: MutationHooks = {}) {
     },
     {
       cache,
-      invalidateTargets: (paths) => mutations.invalidateTargets(undefined, paths),
+      invalidateTargets: (paths) => mutations.invalidateTargets(paths),
     },
     () => gen,
   );
@@ -201,7 +200,7 @@ export function createApi(initialGen = 0, hooks: MutationHooks = {}) {
       if (!validTarget(resolved) || requestGen <= 0) {
         return failure();
       }
-      const confirmed = cache.confirmed({ id: resolved.id, path: resolved.path });
+      const confirmed = cache.confirmed({ path: resolved.path });
       if (confirmed === undefined) {
         return failure();
       }
@@ -210,7 +209,6 @@ export function createApi(initialGen = 0, hooks: MutationHooks = {}) {
       }
       const outcome = await call<string>(
         Service.saveImage({
-          id: resolved.id,
           data,
           path: resolved.path,
           baseMtime: resolved.baseMtime,
@@ -254,12 +252,11 @@ export function createApi(initialGen = 0, hooks: MutationHooks = {}) {
     ): Promise<Outcome<string>> => {
       const requestGen = gen;
       const resolved = mutations.resolveTarget(target);
-      if (resolved.id === "" || resolved.path === "" || requestGen <= 0) {
+      if (resolved.path === "" || requestGen <= 0) {
         return failure();
       }
       const outcome = await call<string>(
         Service.openNoteMenu({
-          id: resolved.id,
           path: resolved.path,
           gen: requestGen,
           x,

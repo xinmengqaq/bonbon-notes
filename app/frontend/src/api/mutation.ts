@@ -7,7 +7,7 @@ import type { Note, NoteTarget } from "../shared/types.ts";
 import type { NoteCache } from "./cache.ts";
 import { createMutationQueue, validTarget, failure } from "./mutation-queue.ts";
 
-/** 新建一篇的入参；标题、标签与封面归后端校验，id 由后端生成。 */
+/** 新建一篇的入参；标题、标签与封面归后端校验，路径由后端生成。 */
 export interface CreateInput {
   title: string;
   tags: string[];
@@ -37,15 +37,15 @@ export interface Mutations {
    * 只认本地成功写入且与当前确认副本相符的记录，不跨已重新出现的旧路径或外部推进后的版本。
    */
   resolveTarget(target: NoteTarget): NoteTarget;
-  /** 外部事件/重载/放弃后使相应的旧本地映射失效；不传时清空全部。 */
-  invalidateTargets(id?: string, paths?: readonly string[]): void;
+  /** 外部事件/重载/放弃后使相应路径的旧本地映射失效；不传时清空全部。 */
+  invalidateTargets(paths?: readonly string[]): void;
   /** 先改指定路径的副本再发请求；失败只回滚该目标路径，成功用响应 Note 精确更新副本。 */
   saveBody(target: NoteTarget, body: string): Promise<Outcome<Note>>;
   /** 成功用响应的整篇 Note 精确更新旧目标路径；标题改名时按旧路径迁移到新路径。 */
   updateMeta(target: NoteTarget, change: MetaChange): Promise<Outcome<Note>>;
   /** 成功后把响应里的新笔记按路径插进副本；形状不对按失败处理，不插入。 */
   create(input: CreateInput): Promise<Outcome<Note>>;
-  /** 成功后把响应里的副本按路径插进副本；同 id 的其他路径保留。 */
+  /** 成功后把响应里的副本按路径插进副本。 */
   duplicate(target: NoteTarget): Promise<Outcome<Note>>;
   /** 和同一目标的保存排队；成功后才按目标路径移除，失败不动副本。 */
   remove(target: NoteTarget): Promise<Outcome<unknown>>;
@@ -75,14 +75,11 @@ function sameNote(current: Note | undefined, sent: Note): boolean {
     return false;
   }
   return (
-    current.id === sent.id &&
     current.path === sent.path &&
     current.mtime === sent.mtime &&
     current.title === sent.title &&
     current.body === sent.body &&
     (current.cover ?? "") === (sent.cover ?? "") &&
-    current.created === sent.created &&
-    current.updated === sent.updated &&
     sameTags(current.tags, sent.tags)
   );
 }
@@ -90,11 +87,11 @@ function sameNote(current: Note | undefined, sent: Note): boolean {
 
 /**
  * 写操作：先改副本，再发请求，失败改回去。
- * 同一目标的 SaveBody、UpdateMeta 与 Delete 串成一条队：改名改路径，保存带着版本，
- * 删除会把文件挪走；队列里前一个成功响应确认的同一身份结果会推进后续请求的目标版本与路径，
- * 但绝不按 id 去副本里找第一条匹配。请求发出时捕获会话代际，迟到回包不能写进新会话。
+ * 同一路径的 SaveBody、UpdateMeta 与 Delete 串成一条队：改名改路径，保存带着版本，
+ * 删除会把文件挪走；队列里前一个成功响应确认的结果会推进后续请求的目标版本与路径。
+ * 请求发出时捕获会话代际，迟到回包不能写进新会话。
  *
- * 本地成功写入另记一份 (gen,id,path) → 目标映射，供表单、删除确认、菜单动作等旧快照在发请求前
+ * 本地成功写入另记一份 (gen,path) → 目标映射，供表单、删除确认、菜单动作等旧快照在发请求前
  * 取到最新本地版本；解析前核对映射路径仍是当前确认副本，外部事件/重载/放弃后失效，不向副本猜外部版本。
  */
 export function createMutations(
@@ -172,7 +169,7 @@ export function createMutations(
     update(savedTarget);
     if (saved.path === active.path) {
       const current = cache.get(active.path);
-      if (current !== undefined && current.id === active.id) {
+      if (current !== undefined) {
         localCacheWrite(() => cache.replace(saved));
       }
     } else {
@@ -190,9 +187,9 @@ export function createMutations(
       if (!validTarget(resolved) || gen <= 0) {
         return Promise.resolve(failure());
       }
-      const confirmed = cache.confirmed({ id: resolved.id, path: resolved.path });
+      const confirmed = cache.confirmed({ path: resolved.path });
       if (confirmed === undefined) {
-        // 旧目标已失效：不按 id 猜同 ID 的另一份，也不发写请求。
+        // 旧目标已失效：路径不在确认副本里，不发写请求。
         return Promise.resolve(failure());
       }
       if (hooks.hasConflict?.(resolved) === true) {
@@ -202,7 +199,7 @@ export function createMutations(
       let optimisticToken: number | null = null;
       if (confirmed.mtime === resolved.baseMtime) {
         optimisticToken = localCacheWrite(() =>
-          cache.setOptimistic(resolved.path, resolved.id, body),
+          cache.setOptimistic(resolved.path, body),
         );
       }
 
@@ -236,7 +233,6 @@ export function createMutations(
         const sentSnapshot = live;
         const baselineMatches = sentSnapshot.mtime === active.baseMtime;
         const outcome = await sendSave({
-          id: active.id,
           path: active.path,
           body,
           baseMtime: active.baseMtime,
@@ -255,7 +251,6 @@ export function createMutations(
         const currentNote = entry?.body === undefined ? undefined : entry;
         const matchesResponse =
           saved !== null &&
-          saved.id === active.id &&
           saved.path === active.path &&
           Number.isFinite(saved.mtime) &&
           saved.body === body;
@@ -306,7 +301,6 @@ export function createMutations(
         const baselineBody = sentSnapshot.body;
         const baselineMatches = sentSnapshot.mtime === active.baseMtime;
         const input: MetaInput = {
-          id: active.id,
           path: active.path,
           baseMtime: active.baseMtime,
           gen,
@@ -329,7 +323,6 @@ export function createMutations(
         const currentNote = entry?.body === undefined ? undefined : entry;
         const snapshotUnchanged = sameNote(currentNote, sentSnapshot);
         const sameTarget =
-          saved.id === active.id &&
           saved.path !== "" &&
           (saved.path === active.path ||
             (change.title !== undefined && cache.get(saved.path) === undefined));
@@ -362,7 +355,6 @@ export function createMutations(
         return failure();
       }
       const meta: MetaInput = {
-        id: "",
         title: input.title,
         tags: input.tags,
         path: "",
@@ -393,7 +385,6 @@ export function createMutations(
         return failure();
       }
       const outcome = await sendDuplicate({
-        id: resolved.id,
         path: resolved.path,
         baseMtime: resolved.baseMtime,
         gen,
@@ -424,7 +415,6 @@ export function createMutations(
           return failure();
         }
         const outcome = await sendRemove({
-          id: active.id,
           path: active.path,
           baseMtime: active.baseMtime,
           gen,
@@ -434,7 +424,7 @@ export function createMutations(
         }
         if (outcome.ok) {
           forgetLocalTarget(gen, active);
-          localCacheWrite(() => cache.remove(active.path, active.id));
+          localCacheWrite(() => cache.remove(active.path));
         }
         return outcome;
       });

@@ -46,24 +46,21 @@ function settle(): Promise<void> {
 
 function note(overrides: Partial<Note> = {}): Note {
   return {
-    id: "n1",
     title: "n1",
     path: "n1.md",
     tags: [],
     body: "V1",
-    created: "2026-12-01T09:00:00Z",
-    updated: "2026-12-01T09:00:00Z",
     mtime: 111,
     ...overrides,
   };
 }
 
 function targetOf(id: string, path = `${id}.md`, baseMtime = 111): NoteTarget {
-  return { id, path, baseMtime };
+  return { path, baseMtime };
 }
 
-function keyOf(id: string, path = `${id}.md`): string {
-  return noteKey({ id, path });
+function keyOf(_id: string, path = `${_id}.md`): string {
+  return path;
 }
 
 interface Harness {
@@ -106,7 +103,7 @@ function harness(initial: Record<string, string> = { n1: "V1" }): Harness {
     body: string,
   ) => Outcome<Note> | Promise<Outcome<Note>> = (target, body) => ({
     ok: true,
-    data: note({ id: target.id, path: target.path, body, mtime: target.baseMtime + 111 }),
+    data: note({ path: target.path, body, mtime: target.baseMtime + 111 }),
   });
   let copyImpl: ((key: string, body: string) => Promise<Outcome<Note>>) | null = null;
   let reloadImpl: ((key: string) => Promise<Outcome<Note | null>>) | null = null;
@@ -124,7 +121,7 @@ function harness(initial: Record<string, string> = { n1: "V1" }): Harness {
     },
     blockedFailureOf: (key) => blocked.get(key) ?? null,
     savedOf: (key) => saved.get(key),
-    titleOf: (key) => key.split("|")[1] ?? key,
+    titleOf: (key) => key.replace(/\.md$/, ""),
     createCopy: async (key, body) => {
       createCalls.push({ key, body });
       if (copyImpl === null) {
@@ -211,8 +208,8 @@ function harness(initial: Record<string, string> = { n1: "V1" }): Harness {
   };
 }
 
-function newNote(body: string, id = "new", path = "新笔记.md", mtime = 500): Note {
-  return note({ id, path, body, mtime, title: "新笔记" });
+function newNote(body: string, path = "新笔记.md", mtime = 500): Note {
+  return note({ path, body, mtime, title: "新笔记" });
 }
 
 function moveMap<K, V>(map: Map<K, V>, from: K, to: K): void {
@@ -224,7 +221,7 @@ function moveMap<K, V>(map: Map<K, V>, from: K, to: K): void {
 
 function renameExternal(
   h: Harness,
-  previous: { id: string; path: string },
+  previous: { path: string },
   next: NoteTarget,
 ): string {
   const oldKey = noteKey(previous);
@@ -266,8 +263,8 @@ test("#9 多篇失败分别记录：关 A 看 B，B 成功不清 A，A 再失败
   assert.equal(h.store.phaseOf(keyA), "failed");
 
   h.respond((target, body) =>
-    target.id === "n2"
-      ? { ok: true, data: note({ id: target.id, path: target.path, body, mtime: 222 }) }
+    target.path === "n2.md"
+      ? { ok: true, data: note({ path: target.path, body, mtime: 222 }) }
       : { ok: false, code: 2002, message: "写不进去" },
   );
   h.store.retry();
@@ -297,7 +294,7 @@ test("#9 多篇失败分别记录：关 A 看 B，B 成功不清 A，A 再失败
 
   h.respond((target, body) => ({
     ok: true,
-    data: note({ id: target.id, path: target.path, body, mtime: 333 }),
+    data: note({ path: target.path, body, mtime: 333 }),
   }));
   h.store.retry(keyA);
   await settle();
@@ -311,7 +308,7 @@ test("#6 2004 外部改动：停止自动重试、保留草稿与磁盘线索，
   const key = keyOf("n1");
   h.drafts.set(key, "本地 D");
   const diskV2 = note({ body: "外部 V2", mtime: 222 });
-  h.store.observeExternal({ id: "n1", path: "n1.md" }, diskV2);
+  h.store.observeExternal({ path: "n1.md" }, diskV2);
   h.respond(() => ({ ok: false, code: 2004, message: "这篇笔记被别的程序改过，这次没有保存" }));
   h.store.touch(targetOf("n1"));
   await h.timers.advance(1500);
@@ -342,7 +339,7 @@ test("#6 2004 外部改动：停止自动重试、保留草稿与磁盘线索，
   assert.equal(h.store.listFailures().length, 1);
 });
 
-test("#6 另存：保存本地草稿正文、阻止未决图片、失败保留原状态、成功后登记新 ID/路径", async () => {
+test("#6 另存：保存本地草稿正文、阻止未决图片、失败保留原状态、成功后登记新路径", async () => {
   const h = harness();
   const key = keyOf("n1");
   const target = targetOf("n1");
@@ -382,9 +379,9 @@ test("#6 另存：保存本地草稿正文、阻止未决图片、失败保留�
   assert.equal(h.createCalls.at(-1)?.body, "本地 D");
   assert.equal(h.migrated.length, 1);
   assert.deepEqual(h.migrated[0]?.previous, target);
-  assert.equal(h.migrated[0]?.created.id, "new");
+  assert.equal(h.migrated[0]?.created.path, "新笔记.md");
   assert.equal(h.store.hasConflict(key), false);
-  assert.equal(h.store.phaseOf(noteKey({ id: "new", path: "新笔记.md" })), "saved");
+  assert.equal(h.store.phaseOf(noteKey({ path: "新笔记.md" })), "saved");
   assert.equal(h.saved.get(key), "V1", "原文件保持未修改");
   assert.equal(h.store.failure(), null);
 });
@@ -465,11 +462,11 @@ test("#6 1001 文件消失：停止向旧目标提交；另存登记新目标，
   assert.equal(h.drafts.get(key), "可抢救草稿");
   assert.equal(h.store.phaseOf(key), "failed");
 
-  const created = newNote("可抢救草稿", "saved", "抢救.md", 600);
+  const created = newNote("可抢救草稿", "抢救.md", 600);
   h.createCopy(async (_key, body) => ({ ok: true, data: { ...created, body } }));
   assert.equal(await h.store.saveAs(), true);
   assert.equal(h.store.hasConflict(key), false);
-  assert.equal(h.store.phaseOf(noteKey({ id: "saved", path: "抢救.md" })), "saved");
+  assert.equal(h.store.phaseOf(noteKey({ path: "抢救.md" })), "saved");
   assert.equal(h.saved.get(key), "V1", "不自动重建/修改原文件");
   assert.equal(h.migrated.at(-1)?.created.path, "抢救.md");
 });
@@ -571,10 +568,10 @@ test("#4 flushTarget：不等防抖只保存这一篇，返回最新确认目标
   h.drafts.set(keyA, "新A");
   h.drafts.set(keyB, "新B");
   h.respond((target, body) => {
-    if (target.id === "n2") {
+    if (target.path === "n2.md") {
       return { ok: false, code: 2002, message: "B 写不进去" };
     }
-    return { ok: true, data: note({ id: target.id, path: target.path, body, mtime: 222 }) };
+    return { ok: true, data: note({ path: target.path, body, mtime: 222 }) };
   });
   h.store.touch(targetOf("n2"));
   for (const wait of [1500, 1500, 3000, 6000]) {
@@ -587,7 +584,7 @@ test("#4 flushTarget：不等防抖只保存这一篇，返回最新确认目标
   const result = await h.store.flushTarget(keyA);
   assert.deepEqual(result, {
     ok: true,
-    target: { id: "n1", path: "n1.md", baseMtime: 222 },
+    target: { path: "n1.md", baseMtime: 222 },
   });
   assert.equal(h.saves.length, callsBefore + 1);
   assert.equal(h.saves.at(-1)?.body, "新A");
@@ -600,8 +597,8 @@ test("#4 flushTarget：不等防抖只保存这一篇，返回最新确认目标
 });
 
 test("#4 flushTarget：等待期间再次编辑会补存最新草稿", async () => {
-  const drafts = new Map<string, string>([["n1.md|n1", "D1"]]);
-  const saved = new Map<string, string>([["n1.md|n1", "V1"]]);
+  const drafts = new Map<string, string>([["n1.md", "D1"]]);
+  const saved = new Map<string, string>([["n1.md", "V1"]]);
   const saves: string[] = [];
   const timers = new FakeTimers();
   const pendingResolvers: ((value: Outcome<Note>) => void)[] = [];
@@ -613,7 +610,7 @@ test("#4 flushTarget：等待期间再次编辑会补存最新草稿", async () 
           pendingResolvers.push(resolve);
         });
       }
-      return { ok: true, data: note({ id: target.id, path: target.path, body, mtime: 999 }) };
+      return { ok: true, data: note({ path: target.path, body, mtime: 999 }) };
     },
     draftOf: (key) => drafts.get(key) ?? "",
     savedOf: (key) => saved.get(key),
@@ -624,8 +621,8 @@ test("#4 flushTarget：等待期间再次编辑会补存最新草稿", async () 
   await timers.advance(1500);
   assert.equal(saves.length, 1);
 
-  const flushing = store.flushTarget("n1.md|n1");
-  drafts.set("n1.md|n1", "D2");
+  const flushing = store.flushTarget("n1.md");
+  drafts.set("n1.md", "D2");
   pendingResolvers[0]!({ ok: true, data: note({ body: "D1", mtime: 222 }) });
   await settle();
   assert.equal(saves.length, 2);
@@ -634,10 +631,10 @@ test("#4 flushTarget：等待期间再次编辑会补存最新草稿", async () 
   const result = await flushing;
   assert.deepEqual(result, {
     ok: true,
-    target: { id: "n1", path: "n1.md", baseMtime: 333 },
+    target: { path: "n1.md", baseMtime: 333 },
   });
-  assert.equal(drafts.get("n1.md|n1"), "D2");
-  assert.equal(store.phaseOf("n1.md|n1"), "saved");
+  assert.equal(drafts.get("n1.md"), "D2");
+  assert.equal(store.phaseOf("n1.md"), "saved");
 });
 
 test("#4 flushTarget：图片上传中/失败、外部冲突、在途失败都安全停止且退出前不发删除", async () => {
@@ -685,7 +682,7 @@ test("#4 flushTarget：等待时目标被改名/替换（失效）则停止，�
 
   const flushing = h.store.flushTarget(key);
   const nextTarget = targetOf("n1", "改名.md", 222);
-  h.store.rename({ id: "n1", path: "n1.md" }, nextTarget);
+  h.store.rename({ path: "n1.md" }, nextTarget);
   release({ ok: true, data: note({ body: "本地 D", path: "n1.md", mtime: 222 }) });
   const result = await flushing;
   assert.equal(result.ok, false);
@@ -876,7 +873,7 @@ test("#3 saveAs 等待回包期间改名：失败/成功都按迁移后新键清
   assert.equal(h.store.failure()?.pendingAction, "saveAs");
 
   const nextTarget = targetOf("n1", "改名.md", 222);
-  const newKey = renameExternal(h, { id: "n1", path: "n1.md" }, nextTarget);
+  const newKey = renameExternal(h, { path: "n1.md" }, nextTarget);
   resolveCopy({ ok: false, code: 2002, message: "建不了" });
   assert.equal(await saving, false);
 
@@ -889,7 +886,7 @@ test("#3 saveAs 等待回包期间改名：失败/成功都按迁移后新键清
   assert.equal(h.drafts.get(newKey), "本地 D");
   assert.equal(h.store.phaseOf(keyC), "failed");
 
-  const created = newNote("本地 D", "new2", "新.md", 600);
+  const created = newNote("本地 D", "新.md", 600);
   h.createCopy(async () => ({ ok: true, data: created }));
   assert.equal(await h.store.saveAs(newKey), true);
   assert.deepEqual(
@@ -922,7 +919,7 @@ test("#3 reload 等待回包期间改名：失败/成功都按迁移后新键清
   const reloading = h.store.reload(key);
   assert.equal(h.store.failure()?.pendingAction, "reload");
   const nextTarget = targetOf("n1", "改名.md", 222);
-  const newKey = renameExternal(h, { id: "n1", path: "n1.md" }, nextTarget);
+  const newKey = renameExternal(h, { path: "n1.md" }, nextTarget);
   resolveReload({ ok: false, code: 2003, message: "读不到" });
   assert.equal(await reloading, false);
 
@@ -934,7 +931,7 @@ test("#3 reload 等待回包期间改名：失败/成功都按迁移后新键清
   assert.ok(h.store.listFailures().some((item) => item.key === keyC));
   assert.equal(h.drafts.get(newKey), "本地 D");
 
-  const latest = note({ id: "n1", path: "改名.md", body: "磁盘 V3", mtime: 333 });
+  const latest = note({ path: "改名.md", body: "磁盘 V3", mtime: 333 });
   h.reloadDisk(async () => ({ ok: true, data: latest }));
   assert.equal(await h.store.reload(newKey), true);
   assert.deepEqual(
@@ -964,7 +961,7 @@ test("#4 SaveBody 在途期间外部线索到达：成功回包不推进版本�
   assert.equal(h.saves.length, 1);
 
   const external = note({ body: "外部 V2", mtime: 333 });
-  h.store.observeExternal({ id: "n1", path: "n1.md" }, external);
+  h.store.observeExternal({ path: "n1.md" }, external);
   release({ ok: true, data: note({ body: "本地 D", mtime: 222 }) });
   await settle();
 

@@ -75,7 +75,6 @@ func (s *Service) Catalog() Result {
 
 type ReadNoteInput struct {
 	Gen       uint64 `json:"gen"`
-	ID        string `json:"id"`
 	Path      string `json:"path"`
 	BaseMTime int64  `json:"baseMtime"`
 }
@@ -87,11 +86,11 @@ func (s *Service) readCatalogNote(in ReadNoteInput) (note.Note, error) {
 	tok := s.captureRoot()
 	s.saveMu.Lock()
 	defer s.saveMu.Unlock()
-	root, rel, err := s.resolveNoteTarget(tok, in.Gen, in.ID, in.Path)
+	root, rel, err := s.resolveNoteTarget(tok, in.Gen, in.Path)
 	if err != nil {
 		return note.Note{}, err
 	}
-	loaded, err := loadNote(root, rel, in.ID)
+	loaded, err := loadNote(root, rel)
 	if err != nil {
 		return note.Note{}, err
 	}

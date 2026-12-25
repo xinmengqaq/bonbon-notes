@@ -2,6 +2,7 @@ export { SettingsButton } from "./SettingsButton.tsx";
 export type { SettingsButtonProps } from "./SettingsButton.tsx";
 export { SettingsDialog } from "./SettingsDialog.tsx";
 export type { SettingsDialogProps } from "./SettingsDialog.tsx";
+export { UpdateNotice } from "./UpdateNotice.tsx";
 export { createEditorWidthStore } from "./editorWidth.ts";
 export type { EditorWidthDeps, EditorWidthStore } from "./editorWidth.ts";
 export { createSettingsStore } from "./store.ts";
@@ -11,6 +12,7 @@ export type {
   SettingsStore,
   SettingsTab,
   UpdateDownloadState,
+  UpdateNoticeData,
   UpdateState,
 } from "./store.ts";
 export {
@@ -30,7 +32,9 @@ export type {
 export {
   APP_VERSION,
   GITHUB_REPO_URL,
+  STARTUP_CHECK_DELAY_MS,
   UPDATE_FAILED_MESSAGE,
+  UPDATE_NOTICE_DURATION_MS,
   checkForUpdate,
   compareVersions,
   downloadPercent,

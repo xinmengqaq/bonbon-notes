@@ -57,7 +57,7 @@ func TestOldLibraryBroadcastPausesAcrossSwitchAndKeepsItsGeneration(t *testing.T
 		t.Fatal("A broadcast did not pause")
 	}
 
-	// 在 A 的广播暂停期间切到 B；B 与 A 有同 ID 同路径但不同正文的笔记。
+	// 在 A 的广播暂停期间切到 B；B 与 A 有同路径但不同正文的笔记。
 	oldPick := pickDirectory
 	t.Cleanup(func() { pickDirectory = oldPick })
 	pickDirectory = func(mygo.OpenDialogOptions) ([]string, error) { return []string{rootB}, nil }
@@ -79,7 +79,7 @@ func TestOldLibraryBroadcastPausesAcrossSwitchAndKeepsItsGeneration(t *testing.T
 	if !listRes.OK || !isList || listB.Gen != genB || len(listB.Notes) != 1 || listB.Notes[0].Body != "B 正文不同\n" {
 		t.Fatalf("List(B) = %+v, want only B's note at gen %d", listRes, genB)
 	}
-	pathsBefore, seenBefore := snapshotServiceIndex(s)
+	seenBefore := snapshotServiceIndex(s)
 
 	close(release)
 	select {
@@ -104,10 +104,10 @@ func TestOldLibraryBroadcastPausesAcrossSwitchAndKeepsItsGeneration(t *testing.T
 	if ev := byPath["notes/a.md"]; ev.Kind != "updated" || ev.Note == nil || ev.Note.Body != "A 外部改长\n" {
 		t.Errorf("A updated event = %+v", ev)
 	}
-	if ev := byPath["notes/b.md"]; ev.Kind != "removed" || ev.ID != "Y" {
+	if ev := byPath["notes/b.md"]; ev.Kind != "removed" || ev.Path != "notes/b.md" {
 		t.Errorf("A removed event = %+v", ev)
 	}
-	if ev := byPath["notes/c.md"]; ev.Kind != "added" || ev.Note == nil || ev.Note.ID != "Z" {
+	if ev := byPath["notes/c.md"]; ev.Kind != "added" || ev.Note == nil || ev.Note.Path != "notes/c.md" {
 		t.Errorf("A added event = %+v", ev)
 	}
 
@@ -117,7 +117,7 @@ func TestOldLibraryBroadcastPausesAcrossSwitchAndKeepsItsGeneration(t *testing.T
 	if !listAgain.OK || listA2.Gen != genB || len(listA2.Notes) != 1 || listA2.Notes[0].Body != "B 正文不同\n" {
 		t.Errorf("List(B) after late A events = %+v", listAgain)
 	}
-	assertServiceIndexUnchanged(t, s, pathsBefore, seenBefore)
+	assertServiceIndexUnchanged(t, s, seenBefore)
 	if body := readFile(t, filepath.Join(rootB, "notes", "a.md")); body != "---\nid: X\n---\nB 正文不同\n" {
 		t.Errorf("B disk file changed after A events: %q", body)
 	}
@@ -132,7 +132,7 @@ func TestOldLibraryBroadcastPausesAcrossSwitchAndKeepsItsGeneration(t *testing.T
 		t.Fatalf("events after B add = %+v, want 4", events)
 	}
 	last := events[3]
-	if last.Kind != "added" || last.Gen != genB || last.Note == nil || last.Note.Path != "notes/new.md" || last.Note.ID != "N" {
+	if last.Kind != "added" || last.Gen != genB || last.Note == nil || last.Note.Path != "notes/new.md" {
 		t.Errorf("B first event = %+v, want added at gen %d", last, genB)
 	}
 }

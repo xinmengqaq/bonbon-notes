@@ -10,15 +10,15 @@ func genOf(s *Service) uint64 {
 }
 
 func refOf(s *Service, n note.Note) NoteRefInput {
-	return NoteRefInput{ID: n.ID, Path: n.Path, BaseMTime: n.MTime, Gen: genOf(s)}
+	return NoteRefInput{Path: n.Path, BaseMTime: n.MTime, Gen: genOf(s)}
 }
 
 func saveOf(s *Service, n note.Note, body string) SaveInput {
-	return SaveInput{ID: n.ID, Path: n.Path, Body: body, BaseMTime: n.MTime, Gen: genOf(s)}
+	return SaveInput{Path: n.Path, Body: body, BaseMTime: n.MTime, Gen: genOf(s)}
 }
 
 func imageOf(s *Service, n note.Note, data string) ImageInput {
-	return ImageInput{ID: n.ID, Data: data, Path: n.Path, BaseMTime: n.MTime, Gen: genOf(s)}
+	return ImageInput{Data: data, Path: n.Path, BaseMTime: n.MTime, Gen: genOf(s)}
 }
 
 func withGen(s *Service, in MetaInput) MetaInput {

@@ -49,9 +49,8 @@ export interface AutosaveDeps {
 }
 
 export interface SaveFailure {
-  /** 目标身份键与捕获身份，供重试/定位同 ID 多份中的具体文件。 */
+  /** 目标路径键，供重试/定位具体文件。 */
   key: string;
-  id: string;
   path: string;
   title: string;
   message: string;
@@ -134,7 +133,7 @@ export interface AutosaveStore {
   reportConflict(target: NoteTarget, code?: number, disk?: Note | null): void;
   /** 有草稿时外部事件带来的磁盘侧线索；只记录线索，不改变草稿与阶段。 */
   observeExternal(ref: NoteRef, disk: Note | null): void;
-  /** 另存冲突草稿为新笔记；成功后把草稿与失败状态迁到新 ID/路径，原文件不动。 */
+  /** 另存冲突草稿为新笔记；成功后把草稿与失败状态迁到新路径，原文件不动。 */
   saveAs(key?: string): Promise<boolean>;
   /** 确认后重新读取磁盘最新可信版本并放弃本地草稿；失败保留原冲突与草稿。 */
   reload(key?: string): Promise<boolean>;

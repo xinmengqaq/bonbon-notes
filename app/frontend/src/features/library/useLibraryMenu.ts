@@ -22,7 +22,7 @@ export interface MenuSession {
 }
 
 function targetOf(row: NoteRowData): NoteTarget {
-  return { id: row.id, path: row.path, baseMtime: row.mtime };
+  return { path: row.path, baseMtime: row.mtime };
 }
 
 export function useLibraryMenu(
@@ -178,7 +178,7 @@ export function useLibraryMenu(
       openItemMenu(item, { kind: "folder", path: item.path }, x, y);
       return;
     }
-    const rowData = allRows.find((row) => row.path === item.path && row.id === item.id);
+    const rowData = allRows.find((row) => row.path === item.path);
     if (rowData === undefined) {
       return;
     }

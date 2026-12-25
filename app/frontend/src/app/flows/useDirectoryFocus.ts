@@ -40,7 +40,7 @@ export function useDirectoryFocus(
         if (seen.has(key)) {
           continue;
         }
-        const note = api.cache.getTarget({ id: item.id, path: item.path });
+        const note = api.cache.getTarget({ path: item.path });
         if (note === undefined) {
           continue;
         }

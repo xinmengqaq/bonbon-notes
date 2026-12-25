@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"tangzhi/internal/note"
 )
@@ -156,12 +157,12 @@ func TestExternalReadFailureRetriesOnlyTheFailedPath(t *testing.T) {
 	})
 
 	s.pollWatch()
-	if len(*events) != 1 || (*events)[0].Kind != "updated" || (*events)[0].Note == nil || (*events)[0].Note.ID != "a" {
+	if len(*events) != 1 || (*events)[0].Kind != "updated" || (*events)[0].Note == nil || (*events)[0].Note.Path != "notes/甲.md" {
 		t.Fatalf("first poll events = %+v, want only the readable note synced", *events)
 	}
 	// 下一轮只重报失败的那篇；已经成功的甲不能重复广播。
 	s.pollWatch()
-	if len(*events) != 2 || (*events)[1].Kind != "added" || (*events)[1].Note == nil || (*events)[1].Note.ID != "b" {
+	if len(*events) != 2 || (*events)[1].Kind != "added" || (*events)[1].Note == nil || (*events)[1].Note.Path != "notes/乙.md" {
 		t.Fatalf("second poll events = %+v, want only 乙 added", *events)
 	}
 	s.pollWatch()
@@ -216,23 +217,30 @@ func TestRenameTargetReadFailureDoesNotRemoveSource(t *testing.T) {
 	if len(*events) != 0 {
 		t.Fatalf("rename target read failure emitted events: %+v", *events)
 	}
-	paths := pathsSnapshot(s)
-	if !slices.Equal(paths["a"], []string{"notes/甲.md"}) {
-		t.Errorf("source path was removed before target became readable: %v", paths)
+	seen := snapshotServiceIndex(s)
+	if _, ok := seen["notes/甲.md"]; !ok || len(seen) != 1 {
+		t.Errorf("source path was removed before target became readable: %v", seen)
 	}
 	failTarget = false
 	s.pollWatch()
-	if len(*events) != 1 || (*events)[0].Kind != "updated" || (*events)[0].Note == nil || (*events)[0].Note.Path != "notes/乙.md" {
-		t.Fatalf("events = %+v, want one updated after rename target becomes readable", *events)
+	if len(*events) != 2 {
+		t.Fatalf("events = %+v, want removed source and added target", *events)
 	}
-	if paths := pathsSnapshot(s); !slices.Equal(paths["a"], []string{"notes/乙.md"}) {
-		t.Errorf("index after rename = %v, want notes/乙.md only", paths)
+	if (*events)[0].Kind != "removed" || (*events)[0].Path != "notes/甲.md" || (*events)[0].Note != nil {
+		t.Errorf("first event = %+v, want removed notes/甲.md", (*events)[0])
 	}
-	if res := s.SaveBody(saveOf(s, *(*events)[0].Note, "\n改名后存\n")); !res.OK {
+	if (*events)[1].Kind != "added" || (*events)[1].Path != "notes/乙.md" || (*events)[1].Note == nil || (*events)[1].Note.Path != "notes/乙.md" {
+		t.Errorf("second event = %+v, want added notes/乙.md", (*events)[1])
+	}
+	seen = snapshotServiceIndex(s)
+	if len(seen) != 1 || seen["notes/乙.md"].Path != "notes/乙.md" {
+		t.Errorf("index after rename = %v, want notes/乙.md only", seen)
+	}
+	if res := s.SaveBody(saveOf(s, *(*events)[1].Note, "\n改名后存\n")); !res.OK {
 		t.Errorf("SaveBody() after retried rename = %+v", res)
 	}
 	s.pollWatch()
-	if len(*events) != 1 {
+	if len(*events) != 2 {
 		t.Fatalf("rename retry broadcast again: %+v", *events)
 	}
 }
@@ -260,13 +268,13 @@ func TestDeletedRetryPathBecomesRemoved(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.pollWatch()
-	if len(*events) != 1 || (*events)[0].Kind != "removed" || (*events)[0].ID != "a" {
+	if len(*events) != 1 || (*events)[0].Kind != "removed" || (*events)[0].Path != "notes/甲.md" || (*events)[0].Note != nil {
 		t.Fatalf("events = %+v, want one removed", *events)
 	}
-	if paths := pathsSnapshot(s); len(paths) != 0 {
-		t.Errorf("index still has deleted note: %v", paths)
+	if seen := snapshotServiceIndex(s); len(seen) != 0 {
+		t.Errorf("index still has deleted note: %v", seen)
 	}
-	if res := s.SaveBody(SaveInput{ID: "a", Path: "notes/甲.md", Body: "x", BaseMTime: 1, Gen: genOf(s)}); res.OK || res.Code != 1001 {
+	if res := s.SaveBody(SaveInput{Path: "notes/甲.md", Body: "x", BaseMTime: 1, Gen: genOf(s)}); res.OK || res.Code != 1001 {
 		t.Errorf("SaveBody() after retry delete = %+v, want 1001", res)
 	}
 }
@@ -298,258 +306,231 @@ func TestOldRootRetryDoesNotLeakIntoTheNewRoot(t *testing.T) {
 	}
 }
 
-func TestExternalIdentityChangeAtSamePathInvalidatesOldID(t *testing.T) {
+func TestExternalContentChangeAtSamePathUsesCurrentMTime(t *testing.T) {
 	root := t.TempDir()
+	p := filepath.Join(root, "notes", "a.md")
 	writeNote(t, root, "notes/a.md", "---\nid: A\n---\n旧身份\n")
+	setMTime(t, p, time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC))
 	s := startWith(t, root)
 	old := findNote(t, listed(t, s), "notes/a.md")
 	events := captureWatch(s)
-	writeNote(t, root, "notes/a.md", "---\nid: B\n---\n新身份\n")
+	writeNote(t, root, "notes/a.md", "---\nid: A\n---\n新身份更长\n")
 
 	s.pollWatch()
-	if len(*events) != 2 {
-		t.Fatalf("events = %+v, want removed A and added B", *events)
+	if len(*events) != 1 {
+		t.Fatalf("events = %+v, want one updated for the same path", *events)
 	}
-	if (*events)[0].Kind != "removed" || (*events)[0].ID != "A" || (*events)[0].Path != "notes/a.md" {
-		t.Errorf("first event = %+v, want removed A", (*events)[0])
+	ev := (*events)[0]
+	if ev.Kind != "updated" || ev.Gen != genOf(s) || ev.Path != "notes/a.md" || ev.Note == nil ||
+		ev.Note.Path != "notes/a.md" || ev.Note.Body != "新身份更长\n" {
+		t.Fatalf("event = %+v, want updated notes/a.md with the new content", ev)
 	}
-	if (*events)[1].Kind != "added" || (*events)[1].Note == nil || (*events)[1].Note.ID != "B" {
-		t.Errorf("second event = %+v, want added B", (*events)[1])
+	seen := snapshotServiceIndex(s)
+	if len(seen) != 1 || seen["notes/a.md"].Body != "新身份更长\n" {
+		t.Errorf("seen = %v, want only the updated note at a.md", seen)
 	}
-	paths, seen := snapshotServiceIndex(s)
-	if len(paths["A"]) != 0 || !slices.Equal(paths["B"], []string{"notes/a.md"}) {
-		t.Errorf("paths = %v, want A invalidated and B at a.md", paths)
+	if res := s.SaveBody(SaveInput{Path: old.Path, Body: "\n旧请求不该写\n", BaseMTime: old.MTime, Gen: genOf(s)}); res.OK || res.Code != 2004 {
+		t.Errorf("SaveBody(old mtime) = %+v, want 2004", res)
 	}
-	if len(seen) != 1 || seen["notes/a.md"].ID != "B" {
-		t.Errorf("seen = %v, want only B at a.md", seen)
+	if got := readFile(t, p); !strings.Contains(got, "新身份") || strings.Contains(got, "旧请求") {
+		t.Errorf("external file was changed: %q", got)
 	}
-	if res := s.SaveBody(SaveInput{ID: "A", Path: old.Path, Body: "\n旧请求不该写\n", BaseMTime: old.MTime, Gen: genOf(s)}); res.OK || res.Code != 1001 {
-		t.Errorf("SaveBody(old id) = %+v, want 1001", res)
-	}
-	if got := readFile(t, filepath.Join(root, "notes", "a.md")); !strings.Contains(got, "新身份") {
-		t.Errorf("external B file was changed: %q", got)
-	}
-	bNote := (*events)[1].Note
-	if bNote.Path != "notes/a.md" || (*events)[1].Path != "notes/a.md" || (*events)[1].Gen != genOf(s) {
-		t.Errorf("added event = %+v, want path and gen", (*events)[1])
-	}
-	saveRes := s.SaveBody(saveOf(s, *bNote, "\nB 保存\n"))
+	bNote := *ev.Note
+	saveRes := s.SaveBody(saveOf(s, bNote, "\n新内容保存\n"))
 	if !saveRes.OK {
-		t.Fatalf("SaveBody(B) = %+v, want ok", saveRes)
+		t.Fatalf("SaveBody(updated) = %+v, want ok", saveRes)
 	}
 	tags := []string{"更新后"}
 	bCurrent := saveRes.Data.(note.Note)
-	updated := mustUpdateMeta(t, s, MetaInput{ID: "B", Path: bCurrent.Path, BaseMTime: bCurrent.MTime, Gen: genOf(s), Tags: &tags})
-	if updated.ID != "B" || updated.Path != "notes/a.md" || !slices.Equal(updated.Tags, tags) {
-		t.Fatalf("UpdateMeta(B) = %+v, want tags updated at a.md", updated)
+	updated := mustUpdateMeta(t, s, MetaInput{Path: bCurrent.Path, BaseMTime: bCurrent.MTime, Gen: genOf(s), Tags: &tags})
+	if updated.Path != "notes/a.md" || !slices.Equal(updated.Tags, tags) {
+		t.Fatalf("UpdateMeta() = %+v, want tags updated at a.md", updated)
 	}
-	paths, seen = snapshotServiceIndex(s)
-	if !slices.Equal(paths["B"], []string{"notes/a.md"}) || !slices.Equal(seen["notes/a.md"].Tags, tags) {
-		t.Errorf("after UpdateMeta: paths=%v seen=%v", paths, seen)
+	seen = snapshotServiceIndex(s)
+	if !slices.Equal(seen["notes/a.md"].Tags, tags) {
+		t.Errorf("after UpdateMeta: seen=%v", seen)
 	}
 	stubTrash(t, moveTrash(t))
 	if res := s.Delete(refOf(s, updated)); !res.OK {
-		t.Fatalf("Delete(B) = %+v, want ok", res)
+		t.Fatalf("Delete() = %+v, want ok", res)
 	}
-	paths, seen = snapshotServiceIndex(s)
-	if len(paths) != 0 || len(seen) != 0 {
-		t.Errorf("after Delete(B): paths=%v seen=%v, want empty", paths, seen)
+	seen = snapshotServiceIndex(s)
+	if len(seen) != 0 {
+		t.Errorf("after Delete: seen=%v, want empty", seen)
 	}
-	if _, err := os.Stat(filepath.Join(root, "notes", "a.md")); !errors.Is(err, fs.ErrNotExist) {
+	if _, err := os.Stat(p); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("deleted note still on disk: %v", err)
 	}
 }
 
-func TestExternalSwapIDsKeepsBothNotesResolvable(t *testing.T) {
+func TestExternalContentSwapUpdatesBothPaths(t *testing.T) {
 	root := t.TempDir()
-	writeNote(t, root, "notes/a.md", "---\nid: A\n---\nA 的正文\n")
-	writeNote(t, root, "notes/b.md", "---\nid: B\n---\nB 的正文\n")
+	pa := filepath.Join(root, "notes", "a.md")
+	pb := filepath.Join(root, "notes", "b.md")
+	writeNote(t, root, "notes/a.md", "---\nid: A\n---\n甲正文\n")
+	writeNote(t, root, "notes/b.md", "---\nid: B\n---\n乙正文\n")
+	past := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
+	setMTime(t, pa, past)
+	setMTime(t, pb, past)
 	s := startWith(t, root)
-	listed(t, s)
+	oldA := findNote(t, listed(t, s), "notes/a.md")
 	events := captureWatch(s)
-	writeNote(t, root, "notes/a.md", "---\nid: B\n---\nB 现在在 a\n")
-	writeNote(t, root, "notes/b.md", "---\nid: A\n---\nA 现在在 b\n")
+	writeNote(t, root, "notes/a.md", "---\nid: A\n---\n甲现在更长了\n")
+	writeNote(t, root, "notes/b.md", "---\nid: B\n---\n乙现在更长了\n")
 
 	s.pollWatch()
 	if len(*events) != 2 {
 		t.Fatalf("events = %+v, want two updated events", *events)
 	}
-	for _, ev := range *events {
-		if ev.Kind != "updated" || ev.Note == nil || ev.Path != ev.Note.Path || ev.PreviousPath != "" || ev.Gen != genOf(s) {
-			t.Errorf("event = %+v, want updated at its final path without previousPath", ev)
+	for i, want := range []string{"notes/a.md", "notes/b.md"} {
+		ev := (*events)[i]
+		if ev.Kind != "updated" || ev.Note == nil || ev.Path != want || ev.Note.Path != want || ev.Gen != genOf(s) {
+			t.Errorf("event %d = %+v, want updated %s", i, ev, want)
 		}
 	}
-	paths, seen := snapshotServiceIndex(s)
-	if !slices.Equal(paths["A"], []string{"notes/b.md"}) || !slices.Equal(paths["B"], []string{"notes/a.md"}) {
-		t.Fatalf("paths = %v, want A→b.md and B→a.md", paths)
+	seen := snapshotServiceIndex(s)
+	if len(seen) != 2 || !strings.Contains(seen["notes/a.md"].Body, "甲现在更长了") || !strings.Contains(seen["notes/b.md"].Body, "乙现在更长了") {
+		t.Fatalf("seen = %v, want both paths updated", seen)
 	}
-	if len(seen) != 2 || seen["notes/a.md"].ID != "B" || seen["notes/b.md"].ID != "A" {
-		t.Fatalf("seen = %v, want a.md=B and b.md=A", seen)
-	}
-	byID := map[string]*note.Note{}
-	for _, ev := range *events {
-		byID[ev.Note.ID] = ev.Note
+	if res := s.SaveBody(SaveInput{Path: "notes/a.md", Body: "x", BaseMTime: oldA.MTime, Gen: genOf(s)}); res.OK || res.Code != 2004 {
+		t.Errorf("SaveBody(stale mtime) = %+v, want 2004", res)
 	}
 	saved := map[string]note.Note{}
-	for _, id := range []string{"A", "B"} {
-		n := byID[id]
-		if n == nil {
-			t.Fatalf("missing updated event for %s", id)
-		}
-		res := s.SaveBody(saveOf(s, *n, "\n"+id+" 保存\n"))
+	for _, ev := range *events {
+		res := s.SaveBody(saveOf(s, *ev.Note, "\n"+ev.Path+" 保存\n"))
 		if !res.OK {
-			t.Errorf("SaveBody(%s) = %+v, want ok", id, res)
+			t.Errorf("SaveBody(%s) = %+v, want ok", ev.Path, res)
 			continue
 		}
-		saved[id] = res.Data.(note.Note)
-	}
-	// 旧路径不再属于原 id：拿旧证据保存必须拒绝。
-	oldTarget := SaveInput{ID: "A", Path: "notes/a.md", Body: "x", BaseMTime: saved["B"].MTime, Gen: genOf(s)}
-	if res := s.SaveBody(oldTarget); res.OK || res.Code != 1001 {
-		t.Errorf("SaveBody(old swapped target) = %+v, want 1001", res)
+		saved[ev.Path] = res.Data.(note.Note)
 	}
 	tags := []string{"交换后"}
-	aNow := saved["A"]
-	updated := mustUpdateMeta(t, s, MetaInput{ID: "A", Path: aNow.Path, BaseMTime: aNow.MTime, Gen: genOf(s), Tags: &tags})
-	if updated.Path != "notes/b.md" || !slices.Equal(updated.Tags, tags) {
-		t.Fatalf("UpdateMeta(A) = %+v, want tags on b.md", updated)
+	aNow := saved["notes/a.md"]
+	updated := mustUpdateMeta(t, s, MetaInput{Path: aNow.Path, BaseMTime: aNow.MTime, Gen: genOf(s), Tags: &tags})
+	if updated.Path != "notes/a.md" || !slices.Equal(updated.Tags, tags) {
+		t.Fatalf("UpdateMeta(a) = %+v, want tags on a.md", updated)
 	}
-	paths, seen = snapshotServiceIndex(s)
-	if !slices.Equal(paths["A"], []string{"notes/b.md"}) || !slices.Equal(seen["notes/b.md"].Tags, tags) {
-		t.Errorf("after UpdateMeta(A): paths=%v seen=%v", paths, seen)
+	seen = snapshotServiceIndex(s)
+	if !slices.Equal(seen["notes/a.md"].Tags, tags) {
+		t.Errorf("after UpdateMeta(a): seen=%v", seen)
 	}
 }
 
-func TestDuplicateSharedIDThenOneChangesToNewID(t *testing.T) {
+func TestTwoMatchingNotesThenOneChangesExternally(t *testing.T) {
 	root := t.TempDir()
-	writeNote(t, root, "notes/a.md", "---\nid: A\n---\nA 第一份\n")
-	writeNote(t, root, "notes/b.md", "---\nid: A\n---\nA 第二份\n")
+	writeNote(t, root, "notes/a.md", "---\nid: A\n---\n同一份\n")
+	writeNote(t, root, "notes/b.md", "---\nid: A\n---\n同一份\n")
+	past := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
+	setMTime(t, filepath.Join(root, "notes", "a.md"), past)
+	setMTime(t, filepath.Join(root, "notes", "b.md"), past)
 	s := startWith(t, root)
 	list := listed(t, s)
 	a := findNote(t, list, "notes/a.md")
-	bBefore := readFile(t, filepath.Join(root, "notes/b.md"))
-	if res := s.SaveBody(SaveInput{ID: "A", Path: "missing.md", Body: "x", BaseMTime: a.MTime, Gen: genOf(s)}); res.OK || res.Code != 1001 {
-		t.Fatalf("SaveBody(A) with a path not in the index = %+v, want 1001", res)
+	bBefore := readFile(t, filepath.Join(root, "notes", "b.md"))
+	if res := s.SaveBody(SaveInput{Path: "missing.md", Body: "x", BaseMTime: a.MTime, Gen: genOf(s)}); res.OK || res.Code != 1001 {
+		t.Fatalf("SaveBody with a path not in the index = %+v, want 1001", res)
 	}
-	if res := s.SaveBody(saveOf(s, a, "x")); !res.OK {
-		t.Fatalf("SaveBody(A) with its explicit path = %+v, want ok", res)
+	if res := s.SaveBody(saveOf(s, a, "A 独立正文\n")); !res.OK {
+		t.Fatalf("SaveBody(a) with its explicit path = %+v, want ok", res)
 	}
-	if readFile(t, filepath.Join(root, "notes/b.md")) != bBefore {
-		t.Error("SaveBody(A) changed the other duplicate file")
+	if readFile(t, filepath.Join(root, "notes", "b.md")) != bBefore {
+		t.Error("SaveBody(a) changed the other file")
 	}
 	events := captureWatch(s)
-	writeNote(t, root, "notes/b.md", "---\nid: B\n---\nB 独立了\n")
+	writeNote(t, root, "notes/b.md", "---\nid: A\n---\nB 独立了而且更长\n")
 	s.pollWatch()
-	paths, seen := snapshotServiceIndex(s)
-	if !slices.Equal(paths["A"], []string{"notes/a.md"}) || !slices.Equal(paths["B"], []string{"notes/b.md"}) {
-		t.Fatalf("paths after resolving duplicate = %v", paths)
+	seen := snapshotServiceIndex(s)
+	if len(seen) != 2 || seen["notes/a.md"].Body != "A 独立正文\n" || seen["notes/b.md"].Body != "B 独立了而且更长\n" {
+		t.Fatalf("seen after external change = %v", seen)
 	}
-	if len(seen) != 2 || seen["notes/a.md"].ID != "A" || seen["notes/b.md"].ID != "B" {
-		t.Fatalf("seen after resolving duplicate = %v", seen)
+	if len(*events) != 1 || (*events)[0].Kind != "updated" || (*events)[0].Path != "notes/b.md" || (*events)[0].Note == nil {
+		t.Fatalf("events = %+v, want one updated at b.md", *events)
 	}
-	if len(*events) != 2 {
-		t.Fatalf("events = %+v, want removed A and added B at b.md", *events)
-	}
-	if (*events)[0].Kind != "removed" || (*events)[0].ID != "A" || (*events)[0].Path != "notes/b.md" {
-		t.Errorf("first event = %+v, want removed A at b.md", (*events)[0])
-	}
-	var bEvent *note.Note
-	for _, ev := range *events {
-		if ev.Kind == "added" && ev.Note != nil && ev.Note.ID == "B" && ev.Path == "notes/b.md" {
-			bEvent = ev.Note
-		}
-	}
-	if bEvent == nil {
-		t.Fatalf("events = %+v, want B added at b.md", *events)
-	}
+	bEvent := (*events)[0].Note
 	aNow := findNote(t, listed(t, s), "notes/a.md")
-	resA := s.SaveBody(saveOf(s, aNow, "\nA 可写了\n"))
-	if !resA.OK {
-		t.Errorf("SaveBody(A) after resolving duplicate = %+v", resA)
+	if res := s.SaveBody(saveOf(s, aNow, "A 再写\n")); !res.OK {
+		t.Errorf("SaveBody(a) after external change = %+v", res)
 	}
-	resB := s.SaveBody(saveOf(s, *bEvent, "\nB 可写了\n"))
+	resB := s.SaveBody(saveOf(s, *bEvent, "B 可写了\n"))
 	if !resB.OK {
-		t.Errorf("SaveBody(B) = %+v", resB)
+		t.Errorf("SaveBody(b) = %+v", resB)
 	}
 	bCurrent := resB.Data.(note.Note)
 	tags := []string{"独立"}
-	got := mustUpdateMeta(t, s, MetaInput{ID: "B", Path: bCurrent.Path, BaseMTime: bCurrent.MTime, Gen: genOf(s), Tags: &tags})
+	got := mustUpdateMeta(t, s, MetaInput{Path: bCurrent.Path, BaseMTime: bCurrent.MTime, Gen: genOf(s), Tags: &tags})
 	if got.Path != "notes/b.md" || !slices.Equal(got.Tags, tags) {
-		t.Errorf("UpdateMeta(B) = %+v", got)
+		t.Errorf("UpdateMeta(b) = %+v", got)
 	}
-	paths, seen = snapshotServiceIndex(s)
-	if !slices.Equal(paths["B"], []string{"notes/b.md"}) || !slices.Equal(seen["notes/b.md"].Tags, tags) {
-		t.Errorf("after UpdateMeta(B): paths=%v seen=%v", paths, seen)
+	seen = snapshotServiceIndex(s)
+	if len(seen) != 2 || !slices.Equal(seen["notes/b.md"].Tags, tags) {
+		t.Errorf("after UpdateMeta(b): seen=%v", seen)
 	}
 	stubTrash(t, moveTrash(t))
 	if res := s.Delete(refOf(s, got)); !res.OK {
-		t.Fatalf("Delete(B) = %+v, want ok", res)
+		t.Fatalf("Delete(b) = %+v, want ok", res)
 	}
-	paths, seen = snapshotServiceIndex(s)
-	if len(paths) != 1 || !slices.Equal(paths["A"], []string{"notes/a.md"}) || len(seen) != 1 || seen["notes/a.md"].ID != "A" {
-		t.Errorf("after Delete(B): paths=%v seen=%v, want A only", paths, seen)
+	seen = snapshotServiceIndex(s)
+	if len(seen) != 1 || seen["notes/a.md"].Path != "notes/a.md" {
+		t.Errorf("after Delete(b): seen=%v, want a only", seen)
 	}
 }
 
-func TestIdentityChangeThenDeleteLeavesNoResidue(t *testing.T) {
+func TestSamePathContentChangeThenDeleteLeavesNoResidue(t *testing.T) {
 	root := t.TempDir()
-	writeNote(t, root, "notes/a.md", "---\nid: A\n---\n旧\n")
+	p := filepath.Join(root, "notes", "a.md")
+	writeNote(t, root, "notes/a.md", "---\nid: A\n---\n旧正文\n")
+	setMTime(t, p, time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC))
 	s := startWith(t, root)
 	listed(t, s)
 	events := captureWatch(s)
-	writeNote(t, root, "notes/a.md", "---\nid: B\n---\n换身份\n")
+	writeNote(t, root, "notes/a.md", "---\nid: B\n---\n换了更长的正文\n")
 	s.pollWatch()
-	if len(*events) != 2 {
-		t.Fatalf("identity change events = %+v", *events)
+	if len(*events) != 1 || (*events)[0].Kind != "updated" || (*events)[0].Path != "notes/a.md" || (*events)[0].Note == nil {
+		t.Fatalf("content change events = %+v, want one updated at notes/a.md", *events)
 	}
-	if err := os.Remove(filepath.Join(root, "notes", "a.md")); err != nil {
+	if err := os.Remove(p); err != nil {
 		t.Fatal(err)
 	}
 	s.pollWatch()
-	if len(*events) != 3 || (*events)[2].Kind != "removed" || (*events)[2].ID != "B" {
-		t.Fatalf("delete events = %+v, want removed B", *events)
+	if len(*events) != 2 || (*events)[1].Kind != "removed" || (*events)[1].Path != "notes/a.md" || (*events)[1].Note != nil {
+		t.Fatalf("delete events = %+v, want removed notes/a.md", *events)
 	}
-	paths, seen := snapshotServiceIndex(s)
-	if len(paths) != 0 || len(seen) != 0 {
-		t.Errorf("after delete: paths=%v seen=%v, want empty", paths, seen)
+	seen := snapshotServiceIndex(s)
+	if len(seen) != 0 {
+		t.Errorf("after delete: seen=%v, want empty", seen)
 	}
-	for _, id := range []string{"A", "B"} {
-		if res := s.SaveBody(SaveInput{ID: id, Path: "notes/a.md", Body: "x", BaseMTime: 1, Gen: genOf(s)}); res.OK || res.Code != 1001 {
-			t.Errorf("SaveBody(%s) after delete = %+v, want 1001", id, res)
-		}
+	if res := s.SaveBody(SaveInput{Path: "notes/a.md", Body: "x", BaseMTime: 1, Gen: genOf(s)}); res.OK || res.Code != 1001 {
+		t.Errorf("SaveBody() after delete = %+v, want 1001", res)
 	}
 }
 
-// 已有 id=A 的旧路径仍在时，外部新增的同 ID 副本必须按新路径分别 added，不能合并成 updated。
-func TestDuplicateIDExternalCopyIsAddedPerPath(t *testing.T) {
+// 已有旧路径仍在时，外部新增的副本必须按新路径分别 added，不能合并成 updated。
+func TestExternalCopyAtNewPathIsAddedSeparately(t *testing.T) {
 	root := t.TempDir()
-	writeNote(t, root, "notes/a.md", "---\nid: A\n---\n原篇\n")
+	writeNote(t, root, "notes/a.md", "原篇\n")
 	s := startWith(t, root)
 	listed(t, s)
 	events := captureWatch(s)
-	writeNote(t, root, "notes/b.md", "---\nid: A\n---\n副本\n")
+	writeNote(t, root, "notes/b.md", "原篇\n")
 
 	s.pollWatch()
 	if len(*events) != 1 {
 		t.Fatalf("events = %+v, want one added for the copy", *events)
 	}
 	ev := (*events)[0]
-	if ev.Kind != "added" || ev.Note == nil || ev.Note.ID != "A" || ev.Note.Path != "notes/b.md" {
-		t.Fatalf("event = %+v, want added A at notes/b.md", ev)
+	if ev.Kind != "added" || ev.Note == nil || ev.Note.Path != "notes/b.md" || ev.Path != "notes/b.md" {
+		t.Fatalf("event = %+v, want added notes/b.md", ev)
 	}
-	paths, seen := snapshotServiceIndex(s)
-	if !slices.Equal(paths["A"], []string{"notes/a.md", "notes/b.md"}) {
-		t.Errorf("paths = %v, want both paths for A", paths)
-	}
-	if len(seen) != 2 || seen["notes/a.md"].ID != "A" || seen["notes/b.md"].ID != "A" {
-		t.Errorf("seen = %v, want both paths under A", seen)
+	seen := snapshotServiceIndex(s)
+	if len(seen) != 2 || seen["notes/a.md"].Path != "notes/a.md" || seen["notes/b.md"].Path != "notes/b.md" {
+		t.Errorf("seen = %v, want both paths", seen)
 	}
 	a := findNote(t, listed(t, s), "notes/a.md")
 	if res := s.SaveBody(saveOf(s, a, "x")); !res.OK {
-		t.Errorf("SaveBody(A) with its explicit path = %+v, want ok", res)
+		t.Errorf("SaveBody(a) with its explicit path = %+v, want ok", res)
 	}
-	if res := s.SaveBody(SaveInput{ID: "A", Path: "missing.md", Body: "x", BaseMTime: a.MTime, Gen: genOf(s)}); res.OK || res.Code != 1001 {
-		t.Errorf("SaveBody(A) with a path not indexed = %+v, want 1001", res)
+	if res := s.SaveBody(SaveInput{Path: "missing.md", Body: "x", BaseMTime: a.MTime, Gen: genOf(s)}); res.OK || res.Code != 1001 {
+		t.Errorf("SaveBody with a path not indexed = %+v, want 1001", res)
 	}
 	s.pollWatch()
 	if len(*events) != 1 {
@@ -557,7 +538,7 @@ func TestDuplicateIDExternalCopyIsAddedPerPath(t *testing.T) {
 	}
 }
 
-func TestDuplicateIDPartialRemovalKeepsUpdatesAndAddsCopies(t *testing.T) {
+func TestPartialRemovalKeepsUpdatesAndAddsNewFiles(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		changed []string
@@ -589,9 +570,9 @@ func TestDuplicateIDPartialRemovalKeepsUpdatesAndAddsCopies(t *testing.T) {
 			for _, p := range tc.changed {
 				want[p] = "updated"
 			}
-			paths, seen := snapshotServiceIndex(s)
-			if len(paths) != 1 || !slices.Equal(paths["A"], []string{"notes/b.md", "notes/c.md", "notes/d.md"}) || len(seen) != 3 {
-				t.Fatalf("paths=%v seen=%v, want b, c and d", paths, seen)
+			seen := snapshotServiceIndex(s)
+			if len(seen) != 3 {
+				t.Fatalf("seen=%v, want b, c and d", seen)
 			}
 			if _, ok := seen["notes/a.md"]; ok {
 				t.Errorf("old path still indexed: %v", seen)
@@ -605,11 +586,11 @@ func TestDuplicateIDPartialRemovalKeepsUpdatesAndAddsCopies(t *testing.T) {
 					t.Fatalf("unexpected event = %+v, want %v", ev, want)
 				}
 				if kind == "removed" {
-					if ev.ID != "A" || ev.Note != nil || ev.PreviousPath != "" {
-						t.Fatalf("removed event = %+v, want only id and path without note or previousPath", ev)
+					if ev.Note != nil {
+						t.Fatalf("removed event = %+v, want only path without note", ev)
 					}
-				} else if ev.Note == nil || ev.Note.ID != "A" || ev.Note.Path != ev.Path || ev.PreviousPath != "" || ev.Note.Body != seen[ev.Path].Body {
-					t.Fatalf("event = %+v, want %s at its own path without previousPath", ev, kind)
+				} else if ev.Note == nil || ev.Note.Path != ev.Path || ev.Note.Body != seen[ev.Path].Body {
+					t.Fatalf("event = %+v, want %s at its own path", ev, kind)
 				}
 				delete(want, ev.Path)
 			}
@@ -626,9 +607,9 @@ func TestDuplicateIDPartialRemovalKeepsUpdatesAndAddsCopies(t *testing.T) {
 }
 
 // 同一 id 多副本里删一条旧路径并新建一条同正文路径，不能按一对一改名猜测。
-func TestDuplicateIDPartialRemovalWithSameBodyNewCopyIsRemovedAndAdded(t *testing.T) {
+func TestPartialRemovalWithSameBodyNewCopyIsRemovedAndAdded(t *testing.T) {
 	root := t.TempDir()
-	const content = "---\nid: A\n---\n同一正文\n"
+	const content = "同一正文\n"
 	for _, p := range []string{"notes/a.md", "notes/b.md", "notes/c.md"} {
 		writeNote(t, root, p, content)
 	}
@@ -646,28 +627,27 @@ func TestDuplicateIDPartialRemovalWithSameBodyNewCopyIsRemovedAndAdded(t *testin
 		t.Fatalf("events = %+v, want removed a and added d", *events)
 	}
 	removed, added := (*events)[0], (*events)[1]
-	if removed.Kind != "removed" || removed.ID != "A" || removed.Path != "notes/a.md" || removed.Note != nil {
+	if removed.Kind != "removed" || removed.Path != "notes/a.md" || removed.Note != nil {
 		t.Fatalf("first event = %+v, want removed notes/a.md", removed)
 	}
-	if added.Kind != "added" || added.Note == nil || added.Note.ID != "A" || added.Path != "notes/d.md" ||
-		added.Note.Path != "notes/d.md" || added.PreviousPath != "" || added.Note.Body != "同一正文\n" {
-		t.Fatalf("second event = %+v, want added notes/d.md without previousPath", added)
+	if added.Kind != "added" || added.Note == nil || added.Path != "notes/d.md" || added.Note.Path != "notes/d.md" || added.Note.Body != "同一正文\n" {
+		t.Fatalf("second event = %+v, want added notes/d.md", added)
 	}
-	paths, seen := snapshotServiceIndex(s)
-	if !slices.Equal(paths["A"], []string{"notes/b.md", "notes/c.md", "notes/d.md"}) || len(seen) != 3 {
-		t.Errorf("paths=%v seen=%v, want only b, c, d for A", paths, seen)
+	seen := snapshotServiceIndex(s)
+	if len(seen) != 3 || seen["notes/b.md"].Path != "notes/b.md" || seen["notes/c.md"].Path != "notes/c.md" || seen["notes/d.md"].Path != "notes/d.md" {
+		t.Errorf("seen=%v, want only b, c, d", seen)
 	}
 }
 
 // 同一轮出现同一 id 的多个新路径：每个副本都要有各自的 added。
-func TestDuplicateIDMultipleNewPathsInSameRoundAreAddedSeparately(t *testing.T) {
+func TestMultipleNewPathsInSameRoundAreAddedSeparately(t *testing.T) {
 	root := t.TempDir()
-	writeNote(t, root, "notes/a.md", "---\nid: A\n---\n原篇\n")
+	writeNote(t, root, "notes/a.md", "原篇\n")
 	s := startWith(t, root)
 	listed(t, s)
 	events := captureWatch(s)
-	writeNote(t, root, "notes/b.md", "---\nid: A\n---\n副本一\n")
-	writeNote(t, root, "notes/c.md", "---\nid: A\n---\n副本二\n")
+	writeNote(t, root, "notes/b.md", "副本一\n")
+	writeNote(t, root, "notes/c.md", "副本二\n")
 
 	s.pollWatch()
 	if len(*events) != 2 {
@@ -675,93 +655,89 @@ func TestDuplicateIDMultipleNewPathsInSameRoundAreAddedSeparately(t *testing.T) 
 	}
 	got := map[string]bool{}
 	for _, ev := range *events {
-		if ev.Kind != "added" || ev.Note == nil || ev.Note.ID != "A" {
-			t.Fatalf("event = %+v, want added A", ev)
+		if ev.Kind != "added" || ev.Note == nil || ev.Path != ev.Note.Path || ev.Note.Path == "notes/a.md" {
+			t.Fatalf("event = %+v, want added copy", ev)
 		}
 		got[ev.Note.Path] = true
 	}
 	if !got["notes/b.md"] || !got["notes/c.md"] {
 		t.Errorf("added paths = %v, want b.md and c.md separately", got)
 	}
-	paths, seen := snapshotServiceIndex(s)
-	if !slices.Equal(paths["A"], []string{"notes/a.md", "notes/b.md", "notes/c.md"}) {
-		t.Errorf("paths = %v, want all three paths", paths)
-	}
+	seen := snapshotServiceIndex(s)
 	if len(seen) != 3 {
 		t.Errorf("seen = %v, want three records", seen)
 	}
 }
 
 // 新出现的重复 id 在同一轮落成多个路径时，也不能按 id 合并成一条 added。
-func TestNewDuplicateIDMultiplePathsInSameRoundEmitOneAddedEach(t *testing.T) {
+func TestMultipleNewPathsInSameRoundEmitOneAddedEach(t *testing.T) {
 	root := t.TempDir()
 	s := startWith(t, root)
 	listed(t, s)
 	events := captureWatch(s)
-	writeNote(t, root, "notes/甲.md", "---\nid: X\n---\n第一份\n")
-	writeNote(t, root, "notes/乙.md", "---\nid: X\n---\n第二份\n")
+	writeNote(t, root, "notes/甲.md", "第一份\n")
+	writeNote(t, root, "notes/乙.md", "第二份\n")
 
 	s.pollWatch()
 	if len(*events) != 2 {
 		t.Fatalf("events = %+v, want two added events", *events)
 	}
+	got := map[string]bool{}
 	for _, ev := range *events {
-		if ev.Kind != "added" || ev.Note == nil || ev.Note.ID != "X" {
-			t.Fatalf("event = %+v, want added X", ev)
+		if ev.Kind != "added" || ev.Note == nil || ev.Path != ev.Note.Path {
+			t.Fatalf("event = %+v, want added at its own path", ev)
 		}
+		got[ev.Path] = true
 	}
-	paths, seen := snapshotServiceIndex(s)
-	gotPaths := slices.Clone(paths["X"])
-	slices.Sort(gotPaths)
-	if !slices.Equal(gotPaths, []string{"notes/乙.md", "notes/甲.md"}) {
-		t.Errorf("paths = %v, want both new paths", paths)
+	if !got["notes/甲.md"] || !got["notes/乙.md"] {
+		t.Errorf("added paths = %v, want both new paths", got)
 	}
-	if len(seen) != 2 {
+	if seen := snapshotServiceIndex(s); len(seen) != 2 {
 		t.Errorf("seen = %v, want two records", seen)
 	}
 }
 
-func TestSameIDRenameWithNewCopyReportsBothPaths(t *testing.T) {
+func TestRenameWithNewCopyReportsBothPaths(t *testing.T) {
 	root := t.TempDir()
-	writeNote(t, root, "notes/a.md", "---\nid: A\n---\n原文\n")
+	writeNote(t, root, "notes/a.md", "原文\n")
 	s := startWith(t, root)
 	listed(t, s)
 	events := captureWatch(s)
 	if err := os.Rename(filepath.Join(root, "notes", "a.md"), filepath.Join(root, "notes", "b.md")); err != nil {
 		t.Fatal(err)
 	}
-	writeNote(t, root, "notes/c.md", "---\nid: A\n---\n额外副本\n")
+	writeNote(t, root, "notes/c.md", "额外副本\n")
 	s.pollWatch()
 	if len(*events) != 3 {
 		t.Fatalf("events = %+v, want removed and two added", *events)
 	}
 	ev := (*events)[0]
-	if ev.Kind != "removed" || ev.ID != "A" || ev.Path != "notes/a.md" {
+	if ev.Kind != "removed" || ev.Path != "notes/a.md" || ev.Note != nil {
 		t.Fatalf("first event = %+v, want removed notes/a.md", ev)
 	}
 	for i, want := range []string{"notes/b.md", "notes/c.md"} {
 		e := (*events)[i+1]
-		if e.Kind != "added" || e.Note == nil || e.Note.ID != "A" || e.Note.Path != want || e.PreviousPath != "" {
+		if e.Kind != "added" || e.Note == nil || e.Path != want || e.Note.Path != want {
 			t.Fatalf("event %d = %+v, want added %s", i+1, e, want)
 		}
 	}
-	paths, seen := snapshotServiceIndex(s)
-	if !slices.Equal(paths["A"], []string{"notes/b.md", "notes/c.md"}) || len(seen) != 2 {
-		t.Errorf("paths=%v seen=%v, want only b.md and c.md", paths, seen)
+	seen := snapshotServiceIndex(s)
+	if len(seen) != 2 || seen["notes/b.md"].Path != "notes/b.md" || seen["notes/c.md"].Path != "notes/c.md" {
+		t.Errorf("seen=%v, want only b.md and c.md", seen)
 	}
 }
 
-// 同 ID 改名但本轮删除因另一个 upsert 读失败被推迟时，仍是 updated，不能误报成新增副本。
-func TestSameIDRenameWithDeferredRemovalIsUpdatedNotAdded(t *testing.T) {
+// 改名同时有新文件读不了时，本轮先报新路径 added 并保留源路径；新文件恢复后才报 removed + added。
+func TestRenameWithDeferredRemovalKeepsSourceUntilOthersReadable(t *testing.T) {
 	root := t.TempDir()
-	writeNote(t, root, "notes/a.md", "---\nid: A\n---\n旧正文\n")
+	writeNote(t, root, "notes/a.md", "旧正文\n")
 	s := startWith(t, root)
 	listed(t, s)
 	events := captureWatch(s)
 	if err := os.Rename(filepath.Join(root, "notes", "a.md"), filepath.Join(root, "notes", "b.md")); err != nil {
 		t.Fatal(err)
 	}
-	writeNote(t, root, "notes/c.md", "---\nid: C\n---\n暂时读不了\n")
+	writeNote(t, root, "notes/c.md", "暂时读不了\n")
 	failC := true
 	withReadHook(t, func(path string, next func(string) ([]byte, error)) ([]byte, error) {
 		if filepath.Base(path) == "c.md" && failC {
@@ -770,43 +746,28 @@ func TestSameIDRenameWithDeferredRemovalIsUpdatedNotAdded(t *testing.T) {
 		return next(path)
 	})
 	s.pollWatch()
-	if len(*events) != 1 || (*events)[0].Kind != "updated" || (*events)[0].Note == nil || (*events)[0].Note.Path != "notes/b.md" || (*events)[0].PreviousPath != "notes/a.md" {
-		t.Fatalf("events = %+v, want one updated rename for the renamed note, not an added copy", *events)
+	if len(*events) != 1 || (*events)[0].Kind != "added" || (*events)[0].Path != "notes/b.md" || (*events)[0].Note == nil || (*events)[0].Note.Path != "notes/b.md" {
+		t.Fatalf("events = %+v, want only added notes/b.md while c is unreadable", *events)
+	}
+	seen := snapshotServiceIndex(s)
+	if _, ok := seen["notes/a.md"]; !ok || len(seen) != 2 {
+		t.Errorf("seen = %v, want source kept alongside added target", seen)
 	}
 	failC = false
 	s.pollWatch()
-	if len(*events) != 3 || (*events)[1].Kind != "removed" || (*events)[1].ID != "A" || (*events)[1].Path != "notes/a.md" ||
-		(*events)[2].Kind != "added" || (*events)[2].Note == nil || (*events)[2].Note.ID != "C" {
-		t.Fatalf("events after c was readable = %+v, want deferred source removed then C added", *events)
+	if len(*events) != 3 {
+		t.Fatalf("events after c was readable = %+v, want added b, removed a, added c", *events)
 	}
-	paths, seen := snapshotServiceIndex(s)
-	if !slices.Equal(paths["A"], []string{"notes/b.md"}) || !slices.Equal(paths["C"], []string{"notes/c.md"}) {
-		t.Errorf("paths = %v, want A only at b.md and C at c.md", paths)
+	if (*events)[1].Kind != "removed" || (*events)[1].Path != "notes/a.md" || (*events)[1].Note != nil ||
+		(*events)[2].Kind != "added" || (*events)[2].Path != "notes/c.md" || (*events)[2].Note == nil {
+		t.Fatalf("events after c was readable = %+v, want removed a then added c", *events)
+	}
+	seen = snapshotServiceIndex(s)
+	if len(seen) != 2 || seen["notes/b.md"].Path != "notes/b.md" || seen["notes/c.md"].Path != "notes/c.md" {
+		t.Errorf("seen = %v, want b.md and c.md", seen)
 	}
 	if _, ok := seen["notes/a.md"]; ok {
 		t.Errorf("seen still has the old path: %v", seen)
-	}
-}
-
-// 扫描不完整等原因导致源路径的删除没有上报时，新路径同 ID 也不能被误判为新增副本。
-func TestSameIDRenameWithoutReportedRemovalIsUpdatedNotAdded(t *testing.T) {
-	root := t.TempDir()
-	writeNote(t, root, "notes/a.md", "---\nid: A\n---\n旧正文\n")
-	s := startWith(t, root)
-	listed(t, s)
-	events := captureWatch(s)
-	// 模拟扫描不完整：基线里已经没有旧路径的删除报告。
-	s.watcher.RecordRemove("notes/a.md")
-	if err := os.Rename(filepath.Join(root, "notes", "a.md"), filepath.Join(root, "notes", "b.md")); err != nil {
-		t.Fatal(err)
-	}
-	s.pollWatch()
-	if len(*events) != 1 || (*events)[0].Kind != "updated" || (*events)[0].Note == nil || (*events)[0].Note.Path != "notes/b.md" || (*events)[0].PreviousPath != "notes/a.md" {
-		t.Fatalf("events = %+v, want one updated rename, not added", *events)
-	}
-	paths, seen := snapshotServiceIndex(s)
-	if !slices.Equal(paths["A"], []string{"notes/b.md"}) || len(seen) != 1 {
-		t.Errorf("paths=%v seen=%v, want only the new path", paths, seen)
 	}
 }
 

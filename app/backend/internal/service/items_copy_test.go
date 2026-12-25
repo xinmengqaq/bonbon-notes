@@ -17,13 +17,13 @@ func TestCopyItemsCopiesNotesAndFolders(t *testing.T) {
 	root := t.TempDir()
 	coverA := coverPNG(t, 4, 4, true)
 	coverB := coverPNG(t, 6, 6, true)
-	writeBytes(filepath.Join(root, "covers", "p1.png"), coverA, 0o666)
-	writeBytes(filepath.Join(root, "covers", "src1.png"), coverB, 0o666)
-	writeNote(t, root, "work/proj/req.md", "---\nid: p1\ncover: covers/p1.png\ncreated: 2026-12-01T09:00:00Z\nupdated: 2026-12-11T14:20:00Z\ntags: [pt]\n---\n![in](pics/p.png)\n![out](../shared/s.png)\n")
+	writeBytes(filepath.Join(root, filepath.FromSlash(library.CoversDir), "p1.png"), coverA, 0o666)
+	writeBytes(filepath.Join(root, filepath.FromSlash(library.CoversDir), "src1.png"), coverB, 0o666)
+	writeNote(t, root, "work/proj/req.md", "---\nid: p1\ncover: "+library.CoversDir+"/p1.png\ntags: [pt]\n---\n![in](pics/p.png)\n![out](../shared/s.png)\n")
 	writeBytes(filepath.Join(root, "work", "proj", "pics", "p.png"), []byte("p-bytes"), 0o666)
 	writeBytes(filepath.Join(root, "work", "proj", "sub", "data.txt"), []byte("data"), 0o666)
 	writeBytes(filepath.Join(root, "work", "shared", "s.png"), []byte("shared"), 0o666)
-	writeNote(t, root, "work/note.md", "---\nid: src1\ncover: covers/src1.png\ncreated: 2026-12-01T09:00:00Z\nupdated: 2026-12-11T14:20:00Z\ntags: [t1]\n---\n![a](pics/a.png)\n")
+	writeNote(t, root, "work/note.md", "---\nid: src1\ncover: "+library.CoversDir+"/src1.png\ntags: [t1]\n---\n![a](pics/a.png)\n")
 	writeBytes(filepath.Join(root, "work", "pics", "a.png"), []byte("a-bytes"), 0o666)
 	writeNote(t, root, "dest/proj/keep.txt", "existing")
 	s := startWith(t, root)
@@ -51,14 +51,11 @@ func TestCopyItemsCopiesNotesAndFolders(t *testing.T) {
 	inner := data.Notes[byPath["dest/proj (2)/req.md"]]
 	top := data.Notes[byPath["dest/note.md"]]
 
-	if inner.ID == "" || inner.ID == "p1" || inner.Title != "req" || !slices.Equal(inner.Tags, []string{"pt"}) {
-		t.Errorf("inner copy = %+v, want fresh id and copied tags", inner)
+	if inner.Title != "req" || !slices.Equal(inner.Tags, []string{"pt"}) {
+		t.Errorf("inner copy = %+v, want copied tags", inner)
 	}
-	if !inner.Created.Equal(savedAt) || !inner.Updated.Equal(savedAt) {
-		t.Errorf("inner times = %v/%v, want %v", inner.Created, inner.Updated, savedAt)
-	}
-	if inner.Cover == "" || inner.Cover == "covers/p1.png" || !coverRelPattern(inner.ID, ".png").MatchString(inner.Cover) {
-		t.Errorf("inner cover = %q, want independent cover for %s", inner.Cover, inner.ID)
+	if inner.Cover == "" || inner.Cover == library.CoversDir+"/p1.png" || !coverRelPattern(".png").MatchString(inner.Cover) {
+		t.Errorf("inner cover = %q, want independent cover", inner.Cover)
 	} else if got, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(inner.Cover))); err != nil || !bytes.Equal(got, coverA) {
 		t.Errorf("inner cover bytes = %q, %v; want source cover bytes", got, err)
 	}
@@ -71,12 +68,17 @@ func TestCopyItemsCopiesNotesAndFolders(t *testing.T) {
 	} else if inner.MTime != info.ModTime().UnixMilli() {
 		t.Errorf("inner mtime = %d, want disk %d", inner.MTime, info.ModTime().UnixMilli())
 	}
-
-	if top.ID == "" || top.ID == "src1" || top.Title != "note" || !slices.Equal(top.Tags, []string{"t1"}) {
-		t.Errorf("top copy = %+v, want fresh id and copied tags", top)
+	for _, rel := range []string{"dest/proj (2)/req.md", "dest/note.md"} {
+		if content := readFile(t, filepath.Join(root, filepath.FromSlash(rel))); strings.Contains(content, "created:") || strings.Contains(content, "updated:") {
+			t.Errorf("copy %s wrote legacy time fields:\n%s", rel, content)
+		}
 	}
-	if top.Cover == "" || top.Cover == "covers/src1.png" || !coverRelPattern(top.ID, ".png").MatchString(top.Cover) {
-		t.Errorf("top cover = %q, want independent cover for %s", top.Cover, top.ID)
+
+	if top.Title != "note" || !slices.Equal(top.Tags, []string{"t1"}) {
+		t.Errorf("top copy = %+v, want copied tags", top)
+	}
+	if top.Cover == "" || top.Cover == library.CoversDir+"/src1.png" || !coverRelPattern(".png").MatchString(top.Cover) {
+		t.Errorf("top cover = %q, want independent cover", top.Cover)
 	} else if got, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(top.Cover))); err != nil || !bytes.Equal(got, coverB) {
 		t.Errorf("top cover bytes = %q, %v; want source cover bytes", got, err)
 	}
@@ -104,20 +106,19 @@ func TestCopyItemsCopiesNotesAndFolders(t *testing.T) {
 	if readFile(t, filepath.Join(root, "dest", "proj", "keep.txt")) != "existing" {
 		t.Error("copy changed existing dest/proj")
 	}
-	paths, seen := snapshotServiceIndex(s)
-	if !slices.Equal(paths[inner.ID], []string{"dest/proj (2)/req.md"}) || !slices.Equal(paths[top.ID], []string{"dest/note.md"}) {
-		t.Errorf("index after copy = %v", paths)
+	seen := snapshotServiceIndex(s)
+	for _, p := range []string{"dest/proj (2)/req.md", "dest/note.md", "work/proj/req.md", "work/note.md"} {
+		if _, ok := seen[p]; !ok {
+			t.Errorf("index missing %s after copy: %v", p, seen)
+		}
 	}
-	if _, ok := seen["dest/note.md"]; !ok {
-		t.Error("copied note missing from seen")
-	}
-	if len(paths["p1"]) == 0 || len(paths["src1"]) == 0 || len(paths["src1"]) != 1 {
-		t.Errorf("source index entries changed: %v", paths)
+	if len(seen) != 4 {
+		t.Errorf("index after copy has %d entries, want 4: %v", len(seen), seen)
 	}
 	assertDirsEmpty(t, root, library.StagedDir, library.JournalDir)
 	s.pollWatch()
 	for _, ev := range *events {
-		if ev.Note != nil && (ev.Note.ID == inner.ID || ev.Note.ID == top.ID) {
+		if ev.Note != nil && (ev.Note.Path == inner.Path || ev.Note.Path == top.Path) {
 			t.Errorf("own copy emitted event: %+v", ev)
 		}
 	}
@@ -252,7 +253,7 @@ func TestCopyItemsRejectsConflictingDuplicateFolderFingerprints(t *testing.T) {
 	listed(t, s)
 	events := captureWatch(s)
 	fp := folderPrint(s, "work/proj")
-	pathsBefore, seenBefore := snapshotServiceIndex(s)
+	seenBefore := snapshotServiceIndex(s)
 
 	for name, items := range map[string][]ItemTarget{
 		"empty then stale": {
@@ -274,7 +275,7 @@ func TestCopyItemsRejectsConflictingDuplicateFolderFingerprints(t *testing.T) {
 		if got := readFile(t, filepath.Join(root, "work", "proj", "a.txt")); got != "folder" {
 			t.Errorf("%s: source changed: %q", name, got)
 		}
-		assertServiceIndexUnchanged(t, s, pathsBefore, seenBefore)
+		assertServiceIndexUnchanged(t, s, seenBefore)
 		assertDirsEmpty(t, root, library.StagedDir, library.JournalDir)
 	}
 	s.pollWatch()
@@ -548,5 +549,64 @@ func TestPrecheckItemsCopyDoesNotCreateFolders(t *testing.T) {
 	}
 	if strings.Contains(strings.Join(notePaths(t, root), ","), "dest/") {
 		t.Errorf("precheck wrote files: %v", notePaths(t, root))
+	}
+}
+
+func TestCopyItemsCopiesLegacyRootCovers(t *testing.T) {
+	root := t.TempDir()
+	innerCover := library.LegacyCoversDir + "/old-inner.png"
+	topCover := library.LegacyCoversDir + "/old-top.png"
+	innerData := coverPNG(t, 4, 4, true)
+	topData := coverPNG(t, 6, 6, false)
+	writeNote(t, root, "work/proj/inner.md", "---\ncover: "+innerCover+"\n---\n夹内\n")
+	writeNote(t, root, "work/top.md", "---\ncover: "+topCover+"\n---\n顶层\n")
+	if err := os.MkdirAll(filepath.Join(root, "dest"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for rel, data := range map[string][]byte{innerCover: innerData, topCover: topData} {
+		if err := writeBytes(filepath.Join(root, filepath.FromSlash(rel)), data, 0o666); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := startWith(t, root)
+	top := findNote(t, listed(t, s), "work/top.md")
+
+	res := s.CopyItems(copyOf(s, "dest", folderItem("work/proj"), noteItem(top)))
+	if !res.OK {
+		t.Fatalf("CopyItems() = %+v, want ok", res)
+	}
+	data := res.Data.(CopyItemsData)
+	byPath := map[string]int{}
+	for i, n := range data.Notes {
+		byPath[n.Path] = i
+	}
+	for _, want := range []struct {
+		path string
+		src  string
+		ext  string
+		data []byte
+	}{
+		{path: "dest/proj/inner.md", src: innerCover, ext: ".png", data: innerData},
+		{path: "dest/top.md", src: topCover, ext: ".png", data: topData},
+	} {
+		i, ok := byPath[want.path]
+		if !ok {
+			t.Errorf("copied note %s missing: %+v", want.path, data.Notes)
+			continue
+		}
+		copied := data.Notes[i]
+		if copied.Cover == "" || copied.Cover == want.src {
+			t.Errorf("%s cover = %q, want a new independent cover", want.path, copied.Cover)
+			continue
+		}
+		if !coverRelPattern(want.ext).MatchString(copied.Cover) {
+			t.Errorf("%s cover = %q, want %s/<12 base32>%s", want.path, copied.Cover, library.CoversDir, want.ext)
+		}
+		if got, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(copied.Cover))); err != nil || !bytes.Equal(got, want.data) {
+			t.Errorf("%s copied cover bytes = %q, %v; want source bytes", want.path, got, err)
+		}
+		if got, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(want.src))); err != nil || !bytes.Equal(got, want.data) {
+			t.Errorf("%s legacy source cover = %q, %v; want it left untouched", want.src, got, err)
+		}
 	}
 }

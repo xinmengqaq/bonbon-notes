@@ -19,9 +19,9 @@ import { folderSelectionItem, noteSelectionItem } from "./selection.ts";
 
 test("拖拽来源：已选中行带走归并后的整个选区，未选中行只带自己并转为单选", () => {
   const parent = folderSelectionItem("工作");
-  const childNote = noteSelectionItem({ id: "n1", path: "工作/周一.md" });
-  const noteA = noteSelectionItem({ id: "n2", path: "根A.md" });
-  const noteB = noteSelectionItem({ id: "n3", path: "学习/B.md" });
+  const childNote = noteSelectionItem({ path: "工作/周一.md" });
+  const noteA = noteSelectionItem({ path: "根A.md" });
+  const noteB = noteSelectionItem({ path: "学习/B.md" });
   const state = {
     selected: [childNote, parent, noteA, noteB],
     focus: noteA,
@@ -39,7 +39,7 @@ test("拖拽来源：已选中行带走归并后的整个选区，未选中行�
   });
 
   // 拖拽未选中行：只发起该项，并提示调用方先单选它。
-  const other = noteSelectionItem({ id: "n4", path: "根C.md" });
+  const other = noteSelectionItem({ path: "根C.md" });
   assert.deepEqual(dragStartPlan(state, other), {
     items: [other],
     selectRow: true,
@@ -56,8 +56,8 @@ test("拖放禁止规则：自身/后代/移动原位置阻止，复制同目录
   const folder = folderSelectionItem("工作");
   const folderChild = folderSelectionItem("工作/会议");
   const siblingPrefix = folderSelectionItem("工作备份");
-  const noteInWork = noteSelectionItem({ id: "n1", path: "工作/一.md" });
-  const noteRoot = noteSelectionItem({ id: "n2", path: "根.md" });
+  const noteInWork = noteSelectionItem({ path: "工作/一.md" });
+  const noteRoot = noteSelectionItem({ path: "根.md" });
 
   assert.equal(dragDropAllowed([noteInWork], "学习", "move"), true);
   assert.equal(dragDropAllowed([folder], "学习", "move"), true);
@@ -82,7 +82,7 @@ test("拖放禁止规则：自身/后代/移动原位置阻止，复制同目录
 });
 
 test("同一次拖拽的投放只认领一次；取消后的会话不再认领", () => {
-  const items = [noteSelectionItem({ id: "n1", path: "一.md" })];
+  const items = [noteSelectionItem({ path: "一.md" })];
   const session = createDragSession(1, items);
   assert.equal(claimDragDrop(session), session);
   assert.equal(session.submitted, true);

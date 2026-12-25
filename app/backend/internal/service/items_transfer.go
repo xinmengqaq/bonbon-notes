@@ -24,11 +24,10 @@ var (
 	removeTree  = os.RemoveAll
 )
 
-// ItemTarget 是移动/复制/预检的一个对象：笔记带 id、路径与发起时的版本证据；
+// ItemTarget 是移动/复制/预检的一个对象：笔记带路径与发起时的版本证据；
 // 文件夹 kind="folder"，带库根相对路径与内容指纹证据（移动时必填，复制可省略）。
 type ItemTarget struct {
 	Kind        string `json:"kind,omitempty"`
-	ID          string `json:"id,omitempty"`
 	Path        string `json:"path"`
 	BaseMTime   int64  `json:"baseMtime,omitzero"`
 	Fingerprint string `json:"fingerprint,omitempty"`
@@ -47,7 +46,6 @@ type PrecheckItemsInput struct {
 // 是否无需移动/重名冲突、文件夹递归数量/内容指纹与夹内无法安全重定位的笔记相对路径。
 type PrecheckItem struct {
 	Kind        string   `json:"kind"`
-	ID          string   `json:"id,omitempty"`
 	Path        string   `json:"path"`
 	Target      string   `json:"target"`
 	NoOp        bool     `json:"noop,omitempty"`
@@ -87,7 +85,6 @@ type folderSource struct {
 }
 
 type noteSource struct {
-	id     string
 	rel    string
 	loaded loadedNote
 }
@@ -113,20 +110,19 @@ func (s *Service) prepareTransfer(tok rootToken, gen uint64, dest string, items 
 	for _, it := range items {
 		switch it.Kind {
 		case "", "note":
-			if it.ID == "" || it.Path == "" || it.BaseMTime <= 0 || it.Fingerprint != "" {
+			if it.Path == "" || it.BaseMTime <= 0 || it.Fingerprint != "" {
 				return nil, errNoteNotFound
 			}
-			key := it.ID + "\x00" + it.Path
-			if prev, ok := seenNotes[key]; ok {
+			if prev, ok := seenNotes[it.Path]; ok {
 				if prev != it.BaseMTime {
 					return nil, errNoteNotFound
 				}
 				continue
 			}
-			seenNotes[key] = it.BaseMTime
+			seenNotes[it.Path] = it.BaseMTime
 			rawNotes = append(rawNotes, it)
 		case "folder":
-			if it.Path == "" || it.ID != "" || it.BaseMTime != 0 ||
+			if it.Path == "" || it.BaseMTime != 0 ||
 				(requireFolderFingerprint && it.Fingerprint == "") {
 				return nil, errNoteNotFound
 			}
@@ -191,21 +187,21 @@ func (s *Service) prepareTransfer(tok rootToken, gen uint64, dest string, items 
 		if inside {
 			continue
 		}
-		_, rel, err := s.resolveNoteTarget(tok, gen, it.ID, it.Path)
+		_, rel, err := s.resolveNoteTarget(tok, gen, it.Path)
 		if err != nil {
 			return nil, err
 		}
 		if err := requireBaseMTime(it.BaseMTime); err != nil {
 			return nil, err
 		}
-		loaded, err := loadNote(root, rel, it.ID)
+		loaded, err := loadNote(root, rel)
 		if err != nil {
 			return nil, err
 		}
 		if loaded.info.ModTime().UnixMilli() != it.BaseMTime {
 			return nil, errExternallyChanged
 		}
-		notes = append(notes, &noteSource{id: it.ID, rel: rel, loaded: loaded})
+		notes = append(notes, &noteSource{rel: rel, loaded: loaded})
 	}
 	return &transferInputs{root: root, destRel: destRel, destFull: destFull, folders: topFolders, notes: notes}, nil
 }
@@ -260,27 +256,10 @@ func referenceBlockedError(groups ...[]string) error {
 	return withDetail(media.ErrReferenceUnsafe, strings.Join(all, "\n"))
 }
 
-func (s *Service) recordMovedNote(root, id, oldRel, newRel string, n note.Note, size int) {
-	// 夹内可能有尚未进索引的外部新增笔记：replacePath 未命中旧路径时由 addPath 补登记，后续保存才能按新路径定位。
-	s.replacePath(root, id, oldRel, newRel)
-	s.addPath(root, id, newRel)
+func (s *Service) recordMovedNote(root, oldRel, newRel string, n note.Note, size int) {
+	// 夹内可能有尚未进索引的外部新增笔记：rememberOwn 直接补登记，后续保存才能按新路径定位。
 	s.forgetOwn(root, oldRel)
 	s.rememberOwn(root, newRel, n, size)
-}
-
-func (s *Service) indexedIDs(root string) map[string]string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.root == nil || *s.root != root {
-		return nil
-	}
-	out := make(map[string]string)
-	for id, paths := range s.paths {
-		for _, rel := range paths {
-			out[rel] = id
-		}
-	}
-	return out
 }
 
 // loadNoteAt 读取文件夹内的一篇笔记并解析；不存在/读取失败/外部变化分别保留原错误语义。
@@ -390,33 +369,4 @@ func verifyFolderUnchanged(full, rel, expected string) error {
 		return withDetail(errExternallyChanged, rel)
 	}
 	return nil
-}
-
-// sameFolderExcept 判断重扫后的目录是否只改动了 allowed 中本次自己写入的条目（目录身份与其余条目不变）。
-func sameFolderExcept(before, after folderScan, allowed map[string]bool) bool {
-	if before.identity != after.identity {
-		return false
-	}
-	for path := range allowed {
-		if _, ok := after.entries[path]; !ok {
-			return false
-		}
-	}
-	for path, line := range before.entries {
-		if allowed[path] {
-			continue
-		}
-		if after.entries[path] != line {
-			return false
-		}
-	}
-	for path := range after.entries {
-		if allowed[path] {
-			continue
-		}
-		if _, ok := before.entries[path]; !ok {
-			return false
-		}
-	}
-	return true
 }

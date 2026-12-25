@@ -63,7 +63,7 @@ export async function inspectDeleteSelection(
   );
   const notes: NoteTarget[] = [];
   for (const item of merged.notes) {
-    const note = deps.api.cache.getTarget({ id: item.id, path: item.path });
+    const note = deps.api.cache.getTarget({ path: item.path });
     if (note === undefined) {
       return {
         ok: false,

@@ -22,7 +22,6 @@ var (
 	errNameTaken     = errors.New("service: the name picked for the new note is already on disk")
 	errTrashFailed   = errors.New("service: cannot move the note to the trash")
 	errRestoreFailed = errors.New("service: cannot put the cover back after a failed delete")
-	errIDExhausted   = errors.New("service: cannot pick an unused note id")
 )
 
 // trashItem 测试替换它；正常构建就是系统回收站，删不了时文件留在原处。
@@ -60,7 +59,6 @@ func (s *Service) scanLibrary(mode libraryView) (any, error) {
 	}
 	s.mu.Unlock()
 	notes := make([]note.Note, 0, len(rels))
-	paths := make(map[string][]string, len(rels))
 	seen := make(map[string]note.Note, len(rels))
 	var unreadable []string
 	keepPrev := func(rel string) {
@@ -69,7 +67,6 @@ func (s *Service) scanLibrary(mode libraryView) (any, error) {
 				prev = prev.IndexEntry()
 			}
 			notes = append(notes, prev)
-			paths[prev.ID] = append(paths[prev.ID], rel)
 			seen[rel] = prev
 		}
 	}
@@ -89,11 +86,10 @@ func (s *Service) scanLibrary(mode libraryView) (any, error) {
 				continue
 			}
 			notes = append(notes, n)
-			paths[n.ID] = append(paths[n.ID], rel)
 			seen[rel] = n
 		}
 	}
-	s.setIndex(*root, gen, paths, seen, mode)
+	s.setIndex(*root, gen, seen, mode)
 	if len(unreadable) > 0 && s.watcher != nil {
 		s.watcher.MarkRetry(*root, unreadable)
 	}
@@ -104,17 +100,13 @@ func (s *Service) scanLibrary(mode libraryView) (any, error) {
 }
 
 // setIndex 只在根与代际没变时发布：扫描期间用户换了库，这份索引就不属于新根。
-func (s *Service) setIndex(root string, gen uint64, paths map[string][]string, seen map[string]note.Note, mode libraryView) {
+func (s *Service) setIndex(root string, gen uint64, seen map[string]note.Note, mode libraryView) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.root != nil && *s.root == root && s.rootGen == gen {
-		s.paths, s.seen = paths, seen
+		s.seen = seen
 		s.catalogMode = mode == directoryOnly
 	}
-}
-
-func (s *Service) setPaths(root string, gen uint64, paths map[string][]string) {
-	s.setIndex(root, gen, paths, map[string]note.Note{}, fullNotes)
 }
 
 // dropSuperseded 删掉事务顶替下来的旧文件；删不掉只是留下垃圾，请求照样成功。
@@ -126,57 +118,9 @@ func dropSuperseded(superseded []string) {
 	}
 }
 
-// addPath 只在根没变时发布索引；整份 map 重建，让并发读索引的请求看到完整的一份。
-func (s *Service) addPath(root, id, rel string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.root == nil || *s.root != root {
-		return
-	}
-	if slices.Contains(s.paths[id], rel) {
-		return
-	}
-	paths := make(map[string][]string, len(s.paths)+1)
-	for k, v := range s.paths {
-		paths[k] = v
-	}
-	paths[id] = append(slices.Clone(s.paths[id]), rel)
-	s.paths = paths
-}
-
-// dropPath 只在索引仍指向这条路径时移除；同一 id 的其他路径保留。中间被 List 重扫过就 no-op，不动别人的索引。
-func (s *Service) dropPath(root, id, rel string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.root == nil || *s.root != root {
-		return
-	}
-	current := s.paths[id]
-	if !slices.Contains(current, rel) {
-		return
-	}
-	kept := make([]string, 0, len(current))
-	for _, p := range current {
-		if p != rel {
-			kept = append(kept, p)
-		}
-	}
-	paths := make(map[string][]string, len(s.paths))
-	for k, v := range s.paths {
-		if k != id {
-			paths[k] = v
-		}
-	}
-	if len(kept) > 0 {
-		paths[id] = kept
-	}
-	s.paths = paths
-}
-
 // NoteMenuInput 是 OpenNoteMenu 的入参；X/Y 是页面坐标（CSS 像素），菜单开在右键处。
-// Path/ID/Gen 是打开菜单时选中的目标证据，菜单期间换库或换身份不能让旧菜单落到同 ID 的另一份文件上。
+// Path/Gen 是打开菜单时选中的目标证据，菜单期间换库不能让旧菜单落到另一份文件上。
 type NoteMenuInput struct {
-	ID   string `json:"id"`
 	Path string `json:"path"`
 	Gen  uint64 `json:"gen"`
 	X    int    `json:"x"`
@@ -209,18 +153,18 @@ var popupNoteMenu = func(menu *mygo.Menu, ctx context.Context, x, y int) {
 	menu.PopupAt(mygo.CallerWindow(ctx), x, y)
 }
 
-// notePathForTarget 在短暂持锁下按 (path, id, gen) 核对目标仍是当前库里这一篇、文件身份仍匹配。
+// notePathForTarget 在短暂持锁下按 (path, gen) 核对目标仍是当前库里这一篇。
 func (s *Service) notePathForTarget(tok rootToken, in NoteMenuInput) (string, error) {
 	s.saveMu.Lock()
 	defer s.saveMu.Unlock()
-	root, rel, err := s.resolveNoteTarget(tok, in.Gen, in.ID, in.Path)
+	root, rel, err := s.resolveNoteTarget(tok, in.Gen, in.Path)
 	if errors.Is(err, errNoRoot) {
 		return "", library.ErrUnavailable
 	}
 	if err != nil {
 		return "", err
 	}
-	if _, err := loadNote(root, rel, in.ID); err != nil {
+	if _, err := loadNote(root, rel); err != nil {
 		return "", err
 	}
 	return filepath.Join(root, filepath.FromSlash(rel)), nil

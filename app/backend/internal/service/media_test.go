@@ -68,9 +68,9 @@ func coverJPEG(t *testing.T, w, h int) []byte {
 
 func b64(b []byte) string { return base64.StdEncoding.EncodeToString(b) }
 
-// coverRelPattern 只认目录、id 前缀与扩展名；随机段每次写都会变。
-func coverRelPattern(id, ext string) *regexp.Regexp {
-	return regexp.MustCompile("^" + regexp.QuoteMeta(library.CoversDir) + "/" + regexp.QuoteMeta(media.CoverName(id)) + `-[a-z2-7]{8}` + regexp.QuoteMeta(ext) + "$")
+// coverRelPattern 只认应用封面目录、独立随机名与扩展名。
+func coverRelPattern(ext string) *regexp.Regexp {
+	return regexp.MustCompile("^" + regexp.QuoteMeta(library.CoversDir) + `/[a-z2-7]{12}` + regexp.QuoteMeta(ext) + "$")
 }
 
 func dirEmpty(t *testing.T, root, dir string) bool {
@@ -92,8 +92,8 @@ func TestCreateWritesTheCoverAndTheNoteInOneTxn(t *testing.T) {
 
 	n := mustCreate(t, s, MetaInput{Title: &title, Cover: &CoverInput{Data: b64(coverPNG(t, 8, 8, true))}})
 
-	wantRel := library.CoversDir + "/" + media.CoverName(n.ID) + "-<8 base32>.png"
-	if !coverRelPattern(n.ID, ".png").MatchString(n.Cover) {
+	wantRel := library.CoversDir + "/" + "<12 base32>.png"
+	if !coverRelPattern(".png").MatchString(n.Cover) {
 		t.Errorf("cover = %q, want %s", n.Cover, wantRel)
 	}
 	data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(n.Cover)))
@@ -105,7 +105,7 @@ func TestCreateWritesTheCoverAndTheNoteInOneTxn(t *testing.T) {
 	}
 	content := readFile(t, filepath.Join(root, filepath.FromSlash(n.Path)))
 	disk := note.Parse(n.Path, []byte(content), mustStat(t, filepath.Join(root, filepath.FromSlash(n.Path))).ModTime())
-	if disk.Cover != n.Cover || disk.ID != n.ID {
+	if disk.Cover != n.Cover {
 		t.Errorf("on disk = %+v", disk)
 	}
 	if !strings.Contains(content, "cover: "+n.Cover) {
@@ -160,17 +160,17 @@ func TestCreateWithABadCoverWritesNothing(t *testing.T) {
 
 func TestUpdateMetaReplacesTheCover(t *testing.T) {
 	root := t.TempDir()
-	writeNote(t, root, "notes/三月.md", "---\nid: 7f3a2c\ncover: covers/7f3a2c.jpg\ntags: [日记]\n---\n正文\n")
+	writeNote(t, root, "notes/三月.md", "---\nid: 7f3a2c\ncover: "+library.CoversDir+"/7f3a2c.jpg\ntags: [日记]\n---\n正文\n")
 	s := startWith(t, root)
-	oldCover := filepath.Join(root, "covers", "7f3a2c.jpg")
+	oldCover := filepath.Join(root, filepath.FromSlash(library.CoversDir), "7f3a2c.jpg")
 	if err := writeBytes(oldCover, []byte("old cover"), 0o666); err != nil {
 		t.Fatal(err)
 	}
 	n := findNote(t, listed(t, s), "notes/三月.md")
 
-	got := mustUpdateMeta(t, s, MetaInput{ID: n.ID, Path: n.Path, BaseMTime: n.MTime, Gen: genOf(s), Cover: &CoverInput{Data: b64(coverPNG(t, 8, 8, true))}})
+	got := mustUpdateMeta(t, s, MetaInput{Path: n.Path, BaseMTime: n.MTime, Gen: genOf(s), Cover: &CoverInput{Data: b64(coverPNG(t, 8, 8, true))}})
 
-	if !coverRelPattern("7f3a2c", ".png").MatchString(got.Cover) {
+	if !coverRelPattern(".png").MatchString(got.Cover) {
 		t.Errorf("cover = %q, want covers/7f3a2c-<8 base32>.png", got.Cover)
 	}
 	if _, err := os.Stat(oldCover); !errors.Is(err, os.ErrNotExist) {
@@ -181,7 +181,7 @@ func TestUpdateMetaReplacesTheCover(t *testing.T) {
 	}
 	content := readFile(t, filepath.Join(root, filepath.FromSlash(got.Path)))
 	disk := note.Parse(got.Path, []byte(content), mustStat(t, filepath.Join(root, filepath.FromSlash(got.Path))).ModTime())
-	if disk.Cover != got.Cover || disk.Body != "正文\n" || disk.ID != n.ID {
+	if disk.Cover != got.Cover || disk.Body != "正文\n" {
 		t.Errorf("on disk = %+v", disk)
 	}
 	if !strings.Contains(content, "tags:") {
@@ -192,18 +192,18 @@ func TestUpdateMetaReplacesTheCover(t *testing.T) {
 
 func TestUpdateMetaReplacesTheCoverEvenWhenTheExtensionStays(t *testing.T) {
 	root := t.TempDir()
-	writeNote(t, root, "notes/三月.md", "---\nid: 7f3a2c\ncover: covers/7f3a2c.jpg\n---\n正文\n")
+	writeNote(t, root, "notes/三月.md", "---\nid: 7f3a2c\ncover: "+library.CoversDir+"/7f3a2c.jpg\n---\n正文\n")
 	s := startWith(t, root)
-	coverPath := filepath.Join(root, "covers", "7f3a2c.jpg")
+	coverPath := filepath.Join(root, filepath.FromSlash(library.CoversDir), "7f3a2c.jpg")
 	if err := writeBytes(coverPath, []byte("old cover"), 0o666); err != nil {
 		t.Fatal(err)
 	}
 	n := findNote(t, listed(t, s), "notes/三月.md")
 
 	// 不透明 JPEG 重编码后还是 .jpg：随机段让路径仍会变，旧图按 Remove 走。
-	got := mustUpdateMeta(t, s, MetaInput{ID: n.ID, Path: n.Path, BaseMTime: n.MTime, Gen: genOf(s), Cover: &CoverInput{Data: "data:image/png;base64," + b64(coverPNG(t, 6, 6, false))}})
+	got := mustUpdateMeta(t, s, MetaInput{Path: n.Path, BaseMTime: n.MTime, Gen: genOf(s), Cover: &CoverInput{Data: "data:image/png;base64," + b64(coverPNG(t, 6, 6, false))}})
 
-	if !coverRelPattern("7f3a2c", ".jpg").MatchString(got.Cover) {
+	if !coverRelPattern(".jpg").MatchString(got.Cover) {
 		t.Errorf("cover = %q, want covers/7f3a2c-<8 base32>.jpg", got.Cover)
 	}
 	if _, err := os.Stat(coverPath); !errors.Is(err, os.ErrNotExist) {
@@ -217,7 +217,7 @@ func TestUpdateMetaReplacesTheCoverEvenWhenTheExtensionStays(t *testing.T) {
 		t.Errorf("stored cover = %q, want a jpg", ext)
 	}
 	// 换封面也要给对保存令牌：换完还能按返回的 mtime 存正文。
-	if saved := s.SaveBody(SaveInput{ID: n.ID, Path: n.Path, Body: "改过\n", BaseMTime: got.MTime, Gen: genOf(s)}); !saved.OK {
+	if saved := s.SaveBody(SaveInput{Path: n.Path, Body: "改过\n", BaseMTime: got.MTime, Gen: genOf(s)}); !saved.OK {
 		t.Errorf("SaveBody() after a cover change = %+v", saved)
 	}
 	assertDirsEmpty(t, root, library.StagedDir, library.JournalDir)
@@ -225,15 +225,15 @@ func TestUpdateMetaReplacesTheCoverEvenWhenTheExtensionStays(t *testing.T) {
 
 func TestUpdateMetaClearsTheCover(t *testing.T) {
 	root := t.TempDir()
-	writeNote(t, root, "notes/三月.md", "---\nid: 7f3a2c\ncover: covers/7f3a2c.jpg\n---\n正文\n")
+	writeNote(t, root, "notes/三月.md", "---\nid: 7f3a2c\ncover: "+library.CoversDir+"/7f3a2c.jpg\n---\n正文\n")
 	s := startWith(t, root)
-	coverPath := filepath.Join(root, "covers", "7f3a2c.jpg")
+	coverPath := filepath.Join(root, filepath.FromSlash(library.CoversDir), "7f3a2c.jpg")
 	if err := writeBytes(coverPath, []byte("old cover"), 0o666); err != nil {
 		t.Fatal(err)
 	}
 	n := findNote(t, listed(t, s), "notes/三月.md")
 
-	got := mustUpdateMeta(t, s, MetaInput{ID: n.ID, Path: n.Path, BaseMTime: n.MTime, Gen: genOf(s), Cover: &CoverInput{Data: ""}})
+	got := mustUpdateMeta(t, s, MetaInput{Path: n.Path, BaseMTime: n.MTime, Gen: genOf(s), Cover: &CoverInput{Data: ""}})
 
 	if got.Cover != "" {
 		t.Errorf("cover = %q, want empty", got.Cover)
@@ -265,7 +265,7 @@ func TestUpdateMetaLeavesExternalCoversAlone(t *testing.T) {
 	n := findNote(t, listed(t, s), "notes/三月.md")
 
 	// 清空封面只去掉引用，不删用户自己的图。
-	got := mustUpdateMeta(t, s, MetaInput{ID: n.ID, Path: n.Path, BaseMTime: n.MTime, Gen: genOf(s), Cover: &CoverInput{Data: ""}})
+	got := mustUpdateMeta(t, s, MetaInput{Path: n.Path, BaseMTime: n.MTime, Gen: genOf(s), Cover: &CoverInput{Data: ""}})
 	if got.Cover != "" {
 		t.Errorf("cover = %q", got.Cover)
 	}
@@ -274,7 +274,7 @@ func TestUpdateMetaLeavesExternalCoversAlone(t *testing.T) {
 	}
 
 	// 换成自己的封面也不碰外部图。
-	got = mustUpdateMeta(t, s, MetaInput{ID: n.ID, Path: got.Path, BaseMTime: got.MTime, Gen: genOf(s), Cover: &CoverInput{Data: b64(coverPNG(t, 4, 4, true))}})
+	got = mustUpdateMeta(t, s, MetaInput{Path: got.Path, BaseMTime: got.MTime, Gen: genOf(s), Cover: &CoverInput{Data: b64(coverPNG(t, 4, 4, true))}})
 	if got.Cover == "" || got.Cover == "media/2026/mine.png" {
 		t.Errorf("cover = %q", got.Cover)
 	}
@@ -285,9 +285,9 @@ func TestUpdateMetaLeavesExternalCoversAlone(t *testing.T) {
 
 func TestUpdateMetaRejectsABadCoverWithoutWriting(t *testing.T) {
 	root := t.TempDir()
-	writeNote(t, root, "notes/三月.md", "---\nid: 7f3a2c\ncover: covers/7f3a2c.png\ntags: [日记]\n---\n正文\n")
+	writeNote(t, root, "notes/三月.md", "---\nid: 7f3a2c\ncover: "+library.CoversDir+"/7f3a2c.png\ntags: [日记]\n---\n正文\n")
 	s := startWith(t, root)
-	coverPath := filepath.Join(root, "covers", "7f3a2c.png")
+	coverPath := filepath.Join(root, filepath.FromSlash(library.CoversDir), "7f3a2c.png")
 	if err := writeBytes(coverPath, []byte("old cover"), 0o666); err != nil {
 		t.Fatal(err)
 	}
@@ -302,7 +302,7 @@ func TestUpdateMetaRejectsABadCoverWithoutWriting(t *testing.T) {
 		"unsupported": {b64([]byte("not an image")), 3001},
 		"broken png":  {b64(append([]byte("\x89PNG\r\n\x1a\n"), []byte("garbage")...)), 3003},
 	} {
-		res := s.UpdateMeta(MetaInput{ID: n.ID, Path: n.Path, BaseMTime: n.MTime, Gen: genOf(s), Cover: &CoverInput{Data: c.data}})
+		res := s.UpdateMeta(MetaInput{Path: n.Path, BaseMTime: n.MTime, Gen: genOf(s), Cover: &CoverInput{Data: c.data}})
 		if res.OK || res.Code != c.code || res.Op != "UpdateMeta" {
 			t.Errorf("%s: UpdateMeta() = %+v, want %d", name, res, c.code)
 		}
@@ -323,17 +323,17 @@ func TestUpdateMetaChangesTitleAndCoverTogether(t *testing.T) {
 	n := findNote(t, listed(t, s), "notes/三月.md")
 	title := "四月"
 
-	got := mustUpdateMeta(t, s, MetaInput{ID: n.ID, Path: n.Path, BaseMTime: n.MTime, Gen: genOf(s), Title: &title, Cover: &CoverInput{Data: b64(coverPNG(t, 5, 5, true))}})
+	got := mustUpdateMeta(t, s, MetaInput{Path: n.Path, BaseMTime: n.MTime, Gen: genOf(s), Title: &title, Cover: &CoverInput{Data: b64(coverPNG(t, 5, 5, true))}})
 
 	if got.Path != "notes/四月.md" || got.Title != "四月" {
 		t.Errorf("path/title = %q/%q", got.Path, got.Title)
 	}
-	if !coverRelPattern("7f3a2c", ".png").MatchString(got.Cover) {
+	if !coverRelPattern(".png").MatchString(got.Cover) {
 		t.Errorf("cover = %q, want covers/7f3a2c-<8 base32>.png", got.Cover)
 	}
 	content := readFile(t, filepath.Join(root, filepath.FromSlash(got.Path)))
 	disk := note.Parse(got.Path, []byte(content), mustStat(t, filepath.Join(root, filepath.FromSlash(got.Path))).ModTime())
-	if disk.Cover != got.Cover || disk.ID != n.ID || disk.Body != "正文\n" {
+	if disk.Cover != got.Cover || disk.Body != "正文\n" {
 		t.Errorf("on disk = %+v", disk)
 	}
 	if _, err := os.Stat(filepath.Join(root, "notes", "三月.md")); !errors.Is(err, os.ErrNotExist) {
@@ -347,9 +347,9 @@ func TestUpdateMetaChangesTitleAndCoverTogether(t *testing.T) {
 
 func TestDuplicateCopiesTheCover(t *testing.T) {
 	root := t.TempDir()
-	writeNote(t, root, "notes/三月.md", "---\nid: 7f3a2c\ncover: covers/7f3a2c.png\n---\n正文\n")
+	writeNote(t, root, "notes/三月.md", "---\nid: 7f3a2c\ncover: "+library.CoversDir+"/7f3a2c.png\n---\n正文\n")
 	s := startWith(t, root)
-	srcCover := filepath.Join(root, "covers", "7f3a2c.png")
+	srcCover := filepath.Join(root, filepath.FromSlash(library.CoversDir), "7f3a2c.png")
 	srcBytes := coverPNG(t, 6, 6, true)
 	if err := writeBytes(srcCover, srcBytes, 0o666); err != nil {
 		t.Fatal(err)
@@ -358,8 +358,8 @@ func TestDuplicateCopiesTheCover(t *testing.T) {
 
 	dup := mustDuplicate(t, s, src)
 
-	if !coverRelPattern(dup.ID, ".png").MatchString(dup.Cover) || dup.ID == src.ID {
-		t.Errorf("cover/id = %q/%q, want covers/<new id>-<8 base32>.png", dup.Cover, dup.ID)
+	if !coverRelPattern(".png").MatchString(dup.Cover) {
+		t.Errorf("cover = %q, want %s/<12 base32>.png", dup.Cover, library.CoversDir)
 	}
 	dupCover := filepath.Join(root, filepath.FromSlash(dup.Cover))
 	data, err := os.ReadFile(dupCover)
@@ -392,7 +392,7 @@ func TestDuplicateCopiesTheCover(t *testing.T) {
 
 func TestDuplicateWithoutAReadableCoverStillCopies(t *testing.T) {
 	root := t.TempDir()
-	writeNote(t, root, "notes/三月.md", "---\nid: 7f3a2c\ncover: covers/7f3a2c.png\n---\n正文\n")
+	writeNote(t, root, "notes/三月.md", "---\nid: 7f3a2c\ncover: "+library.CoversDir+"/7f3a2c.png\n---\n正文\n")
 	s := startWith(t, root)
 	src := findNote(t, listed(t, s), "notes/三月.md")
 
@@ -408,9 +408,9 @@ func TestDuplicateWithoutAReadableCoverStillCopies(t *testing.T) {
 
 func TestDeleteTrashesTheNoteAndItsCover(t *testing.T) {
 	root := t.TempDir()
-	writeNote(t, root, "notes/三月.md", "---\nid: 7f3a2c\ncover: covers/7f3a2c.png\n---\n正文\n")
+	writeNote(t, root, "notes/三月.md", "---\nid: 7f3a2c\ncover: "+library.CoversDir+"/7f3a2c.png\n---\n正文\n")
 	s := startWith(t, root)
-	coverPath := filepath.Join(root, "covers", "7f3a2c.png")
+	coverPath := filepath.Join(root, filepath.FromSlash(library.CoversDir), "7f3a2c.png")
 	if err := writeBytes(coverPath, coverPNG(t, 4, 4, true), 0o666); err != nil {
 		t.Fatal(err)
 	}
@@ -445,9 +445,9 @@ func TestDeleteTrashesTheNoteAndItsCover(t *testing.T) {
 
 func TestDeleteKeepsTheNoteWhenTheCoverCannotBeTrashed(t *testing.T) {
 	root := t.TempDir()
-	writeNote(t, root, "notes/三月.md", "---\nid: 7f3a2c\ncover: covers/7f3a2c.png\n---\n正文\n")
+	writeNote(t, root, "notes/三月.md", "---\nid: 7f3a2c\ncover: "+library.CoversDir+"/7f3a2c.png\n---\n正文\n")
 	s := startWith(t, root)
-	coverPath := filepath.Join(root, "covers", "7f3a2c.png")
+	coverPath := filepath.Join(root, filepath.FromSlash(library.CoversDir), "7f3a2c.png")
 	if err := writeBytes(coverPath, coverPNG(t, 4, 4, true), 0o666); err != nil {
 		t.Fatal(err)
 	}
@@ -472,9 +472,9 @@ func TestDeleteKeepsTheNoteWhenTheCoverCannotBeTrashed(t *testing.T) {
 
 func TestDeleteRollsTheCoverBackWhenTheNoteFails(t *testing.T) {
 	root := t.TempDir()
-	writeNote(t, root, "notes/三月.md", "---\nid: 7f3a2c\ncover: covers/7f3a2c.png\n---\n正文\n")
+	writeNote(t, root, "notes/三月.md", "---\nid: 7f3a2c\ncover: "+library.CoversDir+"/7f3a2c.png\n---\n正文\n")
 	s := startWith(t, root)
-	coverPath := filepath.Join(root, "covers", "7f3a2c.png")
+	coverPath := filepath.Join(root, filepath.FromSlash(library.CoversDir), "7f3a2c.png")
 	coverBytes := coverPNG(t, 4, 4, true)
 	if err := writeBytes(coverPath, coverBytes, 0o666); err != nil {
 		t.Fatal(err)
@@ -511,9 +511,9 @@ func TestDeleteRollsTheCoverBackWhenTheNoteFails(t *testing.T) {
 
 func TestDeleteReportsAFailedRollback(t *testing.T) {
 	root := t.TempDir()
-	writeNote(t, root, "notes/三月.md", "---\nid: 7f3a2c\ncover: covers/7f3a2c.png\n---\n正文\n")
+	writeNote(t, root, "notes/三月.md", "---\nid: 7f3a2c\ncover: "+library.CoversDir+"/7f3a2c.png\n---\n正文\n")
 	s := startWith(t, root)
-	if err := writeBytes(filepath.Join(root, "covers", "7f3a2c.png"), coverPNG(t, 4, 4, true), 0o666); err != nil {
+	if err := writeBytes(filepath.Join(root, filepath.FromSlash(library.CoversDir), "7f3a2c.png"), coverPNG(t, 4, 4, true), 0o666); err != nil {
 		t.Fatal(err)
 	}
 	n := findNote(t, listed(t, s), "notes/三月.md")
@@ -545,7 +545,7 @@ func TestDeleteReportsAFailedRollback(t *testing.T) {
 
 func TestDeleteSkipsAMissingCover(t *testing.T) {
 	root := t.TempDir()
-	writeNote(t, root, "notes/三月.md", "---\nid: 7f3a2c\ncover: covers/7f3a2c.png\n---\n正文\n")
+	writeNote(t, root, "notes/三月.md", "---\nid: 7f3a2c\ncover: "+library.CoversDir+"/7f3a2c.png\n---\n正文\n")
 	s := startWith(t, root)
 	n := findNote(t, listed(t, s), "notes/三月.md")
 	got := stubTrash(t, moveTrash(t))
@@ -560,9 +560,9 @@ func TestDeleteSkipsAMissingCover(t *testing.T) {
 
 func TestDeleteSkipsACoverThatIsADirectory(t *testing.T) {
 	root := t.TempDir()
-	writeNote(t, root, "notes/三月.md", "---\nid: 7f3a2c\ncover: covers/7f3a2c.png\n---\n正文\n")
+	writeNote(t, root, "notes/三月.md", "---\nid: 7f3a2c\ncover: "+library.CoversDir+"/7f3a2c.png\n---\n正文\n")
 	s := startWith(t, root)
-	dir := filepath.Join(root, "covers", "7f3a2c.png")
+	dir := filepath.Join(root, filepath.FromSlash(library.CoversDir), "7f3a2c.png")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -650,9 +650,8 @@ func TestSaveImageRejectsBadRequests(t *testing.T) {
 	n := findNote(t, listed(t, s), "c.md")
 	pngData := b64(coverPNG(t, 2, 2, true))
 
-	unknown := ImageInput{ID: "nope", Path: "c.md", Data: pngData, BaseMTime: n.MTime, Gen: genOf(s)}
 	wrongPath := imageOf(s, n, pngData)
-	wrongPath.Path = "a.md"
+	wrongPath.Path = "missing.md"
 	missingPath := imageOf(s, n, pngData)
 	missingPath.Path = ""
 	missingGen := imageOf(s, n, pngData)
@@ -668,7 +667,6 @@ func TestSaveImageRejectsBadRequests(t *testing.T) {
 		in   ImageInput
 		code int
 	}{
-		"unknown id":   {unknown, 1001},
 		"wrong path":   {wrongPath, 1001},
 		"missing path": {missingPath, 1001},
 		"missing gen":  {missingGen, 1001},
@@ -688,7 +686,7 @@ func TestSaveImageRejectsBadRequests(t *testing.T) {
 
 func TestSaveImageWithoutRootIsNotFound(t *testing.T) {
 	s := New(t.TempDir())
-	in := ImageInput{ID: "x", Path: "x.md", Data: "eA==", BaseMTime: 1, Gen: 1}
+	in := ImageInput{Path: "x.md", Data: "eA==", BaseMTime: 1, Gen: 1}
 	if res := s.SaveImage(in); res.OK || res.Code != 1001 {
 		t.Errorf("SaveImage() = %+v, want 1001", res)
 	}
@@ -743,14 +741,14 @@ func TestMetaInputCoverShapeOnTheWire(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(b) != `{"id":"","cover":{"data":"x"},"path":"","baseMtime":0,"gen":0}` {
+	if string(b) != `{"cover":{"data":"x"},"path":"","baseMtime":0,"gen":0}` {
 		t.Errorf("wire = %s", b)
 	}
 	b, err = json.Marshal(MetaInput{}, jsontext.EscapeForJS(true))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(b) != `{"id":"","path":"","baseMtime":0,"gen":0}` {
+	if string(b) != `{"path":"","baseMtime":0,"gen":0}` {
 		t.Errorf("wire without a cover = %s, want no cover field", b)
 	}
 	body := "正文"
@@ -758,7 +756,7 @@ func TestMetaInputCoverShapeOnTheWire(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(b) != `{"id":"","body":"正文","path":"","baseMtime":0,"gen":0}` {
+	if string(b) != `{"body":"正文","path":"","baseMtime":0,"gen":0}` {
 		t.Errorf("wire with a body = %s", b)
 	}
 }
@@ -930,5 +928,60 @@ func TestExternalMediaAliasCandidateEmitsRequestedPath(t *testing.T) {
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/"+rel, nil))
 	if rec.Code != http.StatusOK || !bytes.Equal(rec.Body.Bytes(), img2) {
 		t.Fatalf("GET replaced alias image = %d %q", rec.Code, rec.Body.String())
+	}
+}
+
+func TestLegacyRootCoversSurviveUpdateAndDelete(t *testing.T) {
+	root := t.TempDir()
+	legacyBytes := coverPNG(t, 4, 4, true)
+	notes := map[string]string{
+		"notes/replace.md": library.LegacyCoversDir + "/old-replace.png",
+		"notes/clear.md":   library.LegacyCoversDir + "/old-clear.png",
+		"notes/delete.md":  library.LegacyCoversDir + "/old-delete.png",
+		"notes/batch.md":   library.LegacyCoversDir + "/old-batch.png",
+	}
+	for path, coverRel := range notes {
+		writeNote(t, root, path, "---\nid: legacy\ncover: "+coverRel+"\n---\n正文\n")
+		if err := writeBytes(filepath.Join(root, filepath.FromSlash(coverRel)), legacyBytes, 0o666); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s := startWith(t, root)
+	list := listed(t, s)
+	trash := stubTrash(t, moveTrash(t))
+
+	updated := mustUpdateMeta(t, s, MetaInput{
+		Path: "notes/replace.md", BaseMTime: findNote(t, list, "notes/replace.md").MTime, Gen: genOf(s),
+		Cover: &CoverInput{Data: b64(coverPNG(t, 6, 6, true))},
+	})
+	if updated.Cover == "" || updated.Cover == notes["notes/replace.md"] || !coverRelPattern(".png").MatchString(updated.Cover) {
+		t.Errorf("replaced cover = %q, want a new app cover", updated.Cover)
+	}
+	cleared := mustUpdateMeta(t, s, MetaInput{
+		Path: "notes/clear.md", BaseMTime: findNote(t, list, "notes/clear.md").MTime, Gen: genOf(s),
+		Cover: &CoverInput{Data: ""},
+	})
+	if cleared.Cover != "" {
+		t.Errorf("cleared cover = %q, want empty", cleared.Cover)
+	}
+	if res := s.Delete(refOf(s, findNote(t, list, "notes/delete.md"))); !res.OK {
+		t.Fatalf("Delete() = %+v, want ok", res)
+	}
+	if res := s.DeleteItems(deleteItemsOf(s, findNote(t, list, "notes/batch.md"))); !res.OK {
+		t.Fatalf("DeleteItems() = %+v, want ok", res)
+	}
+
+	for path, coverRel := range notes {
+		if got, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(coverRel))); err != nil || !bytes.Equal(got, legacyBytes) {
+			t.Errorf("%s (from %s) = %q, %v; want legacy root cover untouched", coverRel, path, got, err)
+		}
+	}
+	if len(*trash) != 2 {
+		t.Errorf("trash received %v, want only the two deleted note files", *trash)
+	}
+	for _, p := range *trash {
+		if strings.Contains(filepath.ToSlash(p), library.LegacyCoversDir+"/") {
+			t.Errorf("trash received legacy cover %q", p)
+		}
 	}
 }

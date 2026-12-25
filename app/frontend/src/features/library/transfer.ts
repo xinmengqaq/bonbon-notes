@@ -295,7 +295,7 @@ export function transferTargetsOf(
       missing = item;
       continue;
     }
-    targets.push({ id: target.id, path: target.path, baseMtime: target.baseMtime });
+    targets.push({ path: target.path, baseMtime: target.baseMtime });
   }
   return { merged, targets, missing };
 }

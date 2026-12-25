@@ -4,14 +4,14 @@ import { isUsableOutsideDeleteFocus, planDeleteFocus, restoreDeleteFocus } from 
 import type { DeleteFocusDom, FocusCandidate, LibraryFocusRow } from "./focus.ts";
 
 const folderWork: LibraryFocusRow = { kind: "folder", path: "工作" };
-const noteA: LibraryFocusRow = { kind: "note", id: "n1", path: "a.md" };
-const noteB: LibraryFocusRow = { kind: "note", id: "n2", path: "b.md" };
-const noteC: LibraryFocusRow = { kind: "note", id: "n3", path: "c.md" };
+const noteA: LibraryFocusRow = { kind: "note", path: "a.md" };
+const noteB: LibraryFocusRow = { kind: "note", path: "b.md" };
+const noteC: LibraryFocusRow = { kind: "note", path: "c.md" };
 const VISIBLE: LibraryFocusRow[] = [folderWork, noteA, noteB, noteC];
 
 test("单篇删除：优先回到目标笔记行，相邻行先向后、再向前", () => {
   const plan = planDeleteFocus({
-    singleTarget: { id: "n2", path: "b.md" },
+    singleTarget: { path: "b.md" },
     visible: VISIBLE,
     selection: { selected: [noteA], focus: noteA },
   });
@@ -22,11 +22,11 @@ test("单篇删除：优先回到目标笔记行，相邻行先向后、再向�
 
 test("单篇目标已不在可见行时仍作为首选，相邻候选覆盖当前可见行", () => {
   const plan = planDeleteFocus({
-    singleTarget: { id: "gone", path: "gone.md" },
+    singleTarget: { path: "gone.md" },
     visible: VISIBLE,
   });
 
-  assert.deepEqual(plan.preferred, [{ kind: "note", id: "gone", path: "gone.md" }]);
+  assert.deepEqual(plan.preferred, [{ kind: "note", path: "gone.md" }]);
   assert.deepEqual(plan.adjacent, VISIBLE);
 });
 
@@ -59,16 +59,16 @@ test("多选：选区焦点行优先，其后是选中行；相邻行围绕焦�
   assert.deepEqual(focusedFolder.adjacent, [noteB]);
 });
 
-test("多选选区为空时退回批量目标行；同一 id 不同路径不合并", () => {
-  const copyA: LibraryFocusRow = { kind: "note", id: "same", path: "x.md" };
-  const copyB: LibraryFocusRow = { kind: "note", id: "same", path: "y.md" };
+test("多选选区为空时退回批量目标行；不同路径不合并", () => {
+  const copyA: LibraryFocusRow = { kind: "note", path: "x.md" };
+  const copyB: LibraryFocusRow = { kind: "note", path: "y.md" };
   const plan = planDeleteFocus({
     singleTarget: null,
     visible: [copyA, copyB],
     selection: null,
     targets: [
-      { id: "same", path: "x.md" },
-      { id: "same", path: "y.md" },
+      { path: "x.md" },
+      { path: "y.md" },
     ],
   });
 
@@ -91,7 +91,7 @@ interface FakeElement {
 }
 
 function rowKey(row: LibraryFocusRow): string {
-  return row.kind === "note" ? `note:${row.id}:${row.path}` : `folder:${row.path}`;
+  return row.kind === "note" ? `note:${row.path}` : `folder:${row.path}`;
 }
 
 function fakeHarness() {
@@ -143,7 +143,7 @@ test("归位优先选择仍存在的首选行并滚动到可见区域", () => {
     ...h.dom,
     findRow: (row) => (rows.get(rowKey(row)) as unknown as HTMLElement | undefined) ?? null,
   };
-  const plan = planDeleteFocus({ singleTarget: { id: "n2", path: "b.md" }, visible: VISIBLE });
+  const plan = planDeleteFocus({ singleTarget: { path: "b.md" }, visible: VISIBLE });
 
   assert.equal(restoreDeleteFocus(plan, dom), true);
   assert.equal(h.active.current, target);
@@ -156,7 +156,7 @@ test("首选行已卸载/隐藏/不可聚焦或失焦时跳过，改用相邻行
   const h = fakeHarness();
   const hidden = h.element({ hidden: true });
   const neighbor = h.element();
-  const hiddenPlan = planDeleteFocus({ singleTarget: { id: "n2", path: "b.md" }, visible: VISIBLE });
+  const hiddenPlan = planDeleteFocus({ singleTarget: { path: "b.md" }, visible: VISIBLE });
   const hiddenRows = new Map<string, FakeElement>([
     [rowKey(noteB), hidden],
     [rowKey(noteC), neighbor],

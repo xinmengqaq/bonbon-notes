@@ -8,11 +8,17 @@
 
 import type { PlatformInfo } from "../../shared/types.ts";
 
-export const APP_VERSION = "0.1.6";
+export const APP_VERSION = "0.1.7";
 
 export const GITHUB_REPO_URL = "https://github.com/xinmengqaq/bonbon-notes";
 
 export const UPDATE_FAILED_MESSAGE = "检查更新失败，请稍后再试";
+
+/** 进入主界面后稍等再静默检查，避免和启动加载抢时间。 */
+export const STARTUP_CHECK_DELAY_MS = 1200;
+
+/** 右上角更新提示的自动收起时长；悬停或聚焦时由组件暂停。 */
+export const UPDATE_NOTICE_DURATION_MS = 10000;
 
 const UPDATE_TIMEOUT_MS = 8000;
 

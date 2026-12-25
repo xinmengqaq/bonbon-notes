@@ -58,7 +58,7 @@ export function EditorPane({
   onImageDraftRelease,
   retryEdit = false,
 }: EditorPaneProps) {
-  const ref: NoteRef = { id: note.id, path: note.path };
+  const ref: NoteRef = { path: note.path };
   const body = useSyncExternalStore(
     store.subscribe,
     () => store.bodyOf(ref),
@@ -120,17 +120,28 @@ export function EditorPane({
     scheduleWordCountSync();
     return cancelWordCountSync;
   }, [body, key, syncWordCount, scheduleWordCountSync, cancelWordCountSync]);
-  const stamp = formatStamp(note.updated);
+  const stamp = formatStamp(note.mtime);
 
   return (
-    <div className="editor" ref={scrollArea}>
+    <div
+      className="editor"
+      ref={scrollArea}
+      style={{ "--paper-width": `${editorWidth}px` } as CSSProperties}
+    >
+      <div className="paper__width-rail">
+        <EditorWidthHandle
+          width={editorWidth}
+          onCommit={onEditorWidthChange}
+          paperRef={paperRef}
+          containerRef={scrollArea}
+        />
+      </div>
       <article
         className="paper"
         id="editor-panel"
         role="tabpanel"
         aria-label={note.title}
         ref={paperRef}
-        style={{ "--paper-width": `${editorWidth}px` } as CSSProperties}
       >
         <i className="paper__tape" aria-hidden="true" />
         <header className="paper__head">
@@ -171,12 +182,6 @@ export function EditorPane({
             onImageDraftRelease={onImageDraftRelease}
           />
         </div>
-        <EditorWidthHandle
-          width={editorWidth}
-          onCommit={onEditorWidthChange}
-          paperRef={paperRef}
-          containerRef={scrollArea}
-        />
       </article>
     </div>
   );

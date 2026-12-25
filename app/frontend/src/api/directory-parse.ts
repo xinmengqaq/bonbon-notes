@@ -10,7 +10,7 @@ import type {
   PrecheckItem,
   PrecheckItemsData,
 } from "../shared/types.ts";
-import { validRelPath, validStringArray, targetKey } from "./directory-targets.ts";
+import { validRelPath, validStringArray } from "./directory-targets.ts";
 
 export function precheckItemsOf(data: unknown): PrecheckItemsData | null {
   if (data === null || typeof data !== "object") {
@@ -45,9 +45,6 @@ export function precheckItemsOf(data: unknown): PrecheckItemsData | null {
     if (item.conflict !== undefined && typeof item.conflict !== "boolean") {
       return null;
     }
-    if (item.id !== undefined && typeof item.id !== "string") {
-      return null;
-    }
     if (
       item.otherFiles !== undefined &&
       (typeof item.otherFiles !== "number" ||
@@ -80,9 +77,6 @@ export function precheckItemsOf(data: unknown): PrecheckItemsData | null {
       target: item.target,
       notes: item.notes,
     };
-    if (typeof item.id === "string") {
-      parsed.id = item.id;
-    }
     if (item.noop === true) {
       parsed.noop = true;
     }
@@ -151,7 +145,7 @@ export function movedItemsOf(data: unknown): MovedItem[] | null {
       return null;
     }
     if (kind === "folder") {
-      if ((item.id !== undefined && item.id !== "") || item.note !== undefined) {
+      if (item.note !== undefined) {
         return null;
       }
       moved.push(
@@ -161,14 +155,11 @@ export function movedItemsOf(data: unknown): MovedItem[] | null {
       );
       continue;
     }
-    if (typeof item.id !== "string" || item.id === "") {
-      return null;
-    }
     const note = noteOf(item.note);
-    if (note === null || note.id !== item.id || note.path !== item.to) {
+    if (note === null || note.path !== item.to) {
       return null;
     }
-    const parsed: MovedItem = { kind, id: item.id, from: item.from, to: item.to, note };
+    const parsed: MovedItem = { kind, from: item.from, to: item.to, note };
     if (noop) {
       parsed.noop = true;
     }
@@ -307,26 +298,22 @@ export function deletedOf(
     const item = entry as Partial<DeletedItem>;
     if (item.kind === "folder") {
       if (
-        typeof item.id !== "string" ||
-        item.id !== "" ||
         typeof item.path !== "string" ||
         item.path === "" ||
         !requestedFolders.has(item.path)
       ) {
         return null;
       }
-      deleted.push({ id: "", path: item.path, kind: "folder" });
+      deleted.push({ path: item.path, kind: "folder" });
       continue;
     }
     if (item.kind !== undefined) {
       return null;
     }
     if (
-      typeof item.id !== "string" ||
-      item.id === "" ||
       typeof item.path !== "string" ||
       item.path === "" ||
-      !requestedNotes.has(targetKey(item.id, item.path))
+      !requestedNotes.has(item.path)
     ) {
       return null;
     }
@@ -335,7 +322,7 @@ export function deletedOf(
         return null;
       }
     }
-    deleted.push({ id: item.id, path: item.path });
+    deleted.push({ path: item.path });
   }
   return deleted;
 }
@@ -349,22 +336,16 @@ export function duplicatedNotesOf(
   if (notes === null || notes.length !== requested.length) {
     return null;
   }
-  const sourceIds = new Set(requested.map((target) => target.id));
   const sourcePaths = new Set(requested.map((target) => target.path));
-  const newIds = new Set<string>();
   const newPaths = new Set<string>();
   for (const note of notes) {
     if (
-      note.id === "" ||
       note.path === "" ||
-      sourceIds.has(note.id) ||
       sourcePaths.has(note.path) ||
-      newIds.has(note.id) ||
       newPaths.has(note.path)
     ) {
       return null;
     }
-    newIds.add(note.id);
     newPaths.add(note.path);
   }
   return notes;

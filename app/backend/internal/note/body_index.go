@@ -27,6 +27,7 @@ func (n Note) IndexEntry() Note {
 	n.index = &bodyIndex{sha256.Sum256([]byte(n.Body)), strings.Clone(n.Body[:end])}
 	n.Body = ""
 	n.extra = nil
+	n.prefix = ""
 	return n
 }
 func (n Note) Indexed() bool   { return n.index != nil }

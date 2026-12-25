@@ -15,8 +15,7 @@ const NO_LOCATION = "\u0000";
 
 export interface NoteDialogClosed {
   mode: "create" | "edit";
-  noteId: string;
-  /** 编辑目标路径：同 id 多份时回焦到具体那一行，不按 id 猜。 */
+  /** 编辑目标路径：回焦到具体那一行。 */
   notePath: string;
   /** 打开弹窗那一刻的焦点元素；关闭后由根层决定回到它还是回退到所在行。 */
   trigger: HTMLElement | null;
@@ -55,7 +54,6 @@ export function NoteDialog({
   const wasOpen = useRef(false);
   const opened = useRef<NoteDialogClosed>({
     mode: "create",
-    noteId: "",
     notePath: "",
     trigger: null,
   });
@@ -80,7 +78,6 @@ export function NoteDialog({
       const active = document.activeElement;
       opened.current = {
         mode: state.mode,
-        noteId: state.target?.id ?? "",
         notePath: state.target?.path ?? "",
         trigger: active instanceof HTMLElement && active !== document.body ? active : null,
       };

@@ -20,6 +20,8 @@ export { ConfirmDialog } from "./components/ConfirmDialog.tsx";
 export type { ConfirmDialogAction, ConfirmDialogProps } from "./components/ConfirmDialog.tsx";
 export { ConfirmSummary } from "./components/ConfirmSummary.tsx";
 export type { ConfirmSummaryProps } from "./components/ConfirmSummary.tsx";
+export { CornerNotice } from "./components/CornerNotice.tsx";
+export type { CornerNoticeProps } from "./components/CornerNotice.tsx";
 export type {
   ConfirmSummaryEmpty,
   ConfirmSummaryFlowNode,

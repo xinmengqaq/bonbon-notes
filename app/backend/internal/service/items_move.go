@@ -15,7 +15,7 @@ import (
 	"tangzhi/internal/txn"
 )
 
-// MoveItems 移动笔记与文件夹：锁内一次核验，笔记在事务里改路径，文件夹先改目录名再在事务里固定 id/改写引用；
+// MoveItems 移动笔记与文件夹：锁内一次核验，笔记在事务里改路径，文件夹先改目录名再在事务里改写引用；
 // 全部成功后才更新索引与监听基线。
 func (s *Service) MoveItems(in MoveItemsInput) Result {
 	return wrap("MoveItems", func() (any, error) { return s.moveItems(in) })
@@ -63,7 +63,7 @@ func (s *Service) moveItems(in MoveItemsInput) (any, error) {
 	if len(plan.unresolved) > 0 || len(plan.externalRefs) > 0 {
 		return nil, referenceBlockedError(plan.unresolved, plan.externalRefs)
 	}
-	// 规划期间夹内可能被外部改动（新增文件/笔记尚未固定 id 或改写引用）；改名之前重扫，指纹不符整批不动。
+	// 规划期间夹内可能被外部改动（新增文件/笔记或改写引用）；改名之前重扫，指纹不符整批不动。
 	syncPoint("MoveItems:before-rename-check")
 	for _, f := range plan.folders {
 		if f.noop {
@@ -152,10 +152,10 @@ func (s *Service) moveItems(in MoveItemsInput) (any, error) {
 			} else {
 				n.MTime = inner.loaded.info.ModTime().UnixMilli()
 			}
-			s.recordMovedNote(root, n.ID, inner.oldRel, inner.newRel, n, size)
-			log.Debug("Moved", zap.String("id", n.ID), zap.String("path", inner.newRel), zap.Int("size", size))
+			s.recordMovedNote(root, inner.oldRel, inner.newRel, n, size)
+			log.Debug("Moved", zap.String("path", inner.newRel), zap.Int("size", size))
 			result := n
-			movedItems = append(movedItems, MovedItem{Kind: "note", ID: n.ID, From: inner.oldRel, To: inner.newRel, Note: &result})
+			movedItems = append(movedItems, MovedItem{Kind: "note", From: inner.oldRel, To: inner.newRel, Note: &result})
 		}
 	}
 	for _, n := range plan.notes {
@@ -164,16 +164,16 @@ func (s *Service) moveItems(in MoveItemsInput) (any, error) {
 			result.Path = n.source.rel
 			result.Title = note.Title(n.source.rel)
 			result.MTime = n.source.loaded.info.ModTime().UnixMilli()
-			movedItems = append(movedItems, MovedItem{Kind: "note", ID: result.ID, From: n.source.rel, To: n.source.rel, NoOp: true, Note: &result})
+			movedItems = append(movedItems, MovedItem{Kind: "note", From: n.source.rel, To: n.source.rel, NoOp: true, Note: &result})
 			continue
 		}
 		result := n.content
 		result.Path = n.newRel
 		result.Title = note.Title(n.newRel)
 		result.MTime = mtimes[n.newRel]
-		s.recordMovedNote(root, result.ID, n.source.rel, n.newRel, result, len(n.out))
-		log.Debug("Moved", zap.String("id", result.ID), zap.String("path", n.newRel), zap.Int("size", len(n.out)))
-		movedItems = append(movedItems, MovedItem{Kind: "note", ID: result.ID, From: n.source.rel, To: n.newRel, Note: &result})
+		s.recordMovedNote(root, n.source.rel, n.newRel, result, len(n.out))
+		log.Debug("Moved", zap.String("path", n.newRel), zap.Int("size", len(n.out)))
+		movedItems = append(movedItems, MovedItem{Kind: "note", From: n.source.rel, To: n.newRel, Note: &result})
 	}
 	return MoveItemsData{Moved: movedItems}, nil
 }

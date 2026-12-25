@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { NoteRefInput, MetaInput, SaveInput } from "../generated/mygo.ts";
 import type { Outcome } from "../shared/call.ts";
-import { noteKey, parseNoteKey, targetOfNote } from "../shared/target.ts";
+import { noteKey, targetOfNote } from "../shared/target.ts";
 import type { Note, NoteTarget } from "../shared/types.ts";
 import { createNoteActions, removeNote, runLibraryMenuAction } from "../app/actions/index.ts";
 import { createAutosaveStore } from "../features/autosave/store.ts";
@@ -16,13 +16,10 @@ import type { SelectionItem } from "../features/library/selection.ts";
 
 function note(overrides: Partial<Note> = {}): Note {
   return {
-    id: "n1",
     title: "一",
     path: "一.md",
     tags: [],
     body: "旧正文",
-    created: "2026-12-01T09:00:00Z",
-    updated: "2026-12-01T09:00:00Z",
     mtime: 111,
     ...overrides,
   };
@@ -96,7 +93,6 @@ test("先改捕获目标路径的副本让界面立刻看到，请求带捕获�
 
   assert.equal(cache.get("一.md")?.body, "新正文");
   assert.deepEqual(seen, {
-    id: "n1",
     path: "一.md",
     body: "新正文",
     baseMtime: 111,
@@ -110,9 +106,9 @@ test("先改捕获目标路径的副本让界面立刻看到，请求带捕获�
   assert.equal(cache.get("一.md")?.mtime, 222);
 });
 
-test("同 id 两份文件：保存目标 a 只改 a，不按 id 回退到第一条匹配或误改 b", async () => {
-  const first = note({ id: "same", path: "a.md", body: "a旧" });
-  const second = note({ id: "same", path: "b.md", body: "b旧" });
+test("两份文件：保存目标 b 只改 b，不按路径顺序误改 a", async () => {
+  const first = note({ path: "a.md", body: "a旧" });
+  const second = note({ path: "b.md", body: "b旧" });
   const { cache } = await loadedCache([first, second]);
   let seen: SaveInput | null = null;
   const mutations = createMutations(
@@ -122,7 +118,7 @@ test("同 id 两份文件：保存目标 a 只改 a，不按 id 回退到第一�
         seen = input;
         return {
           ok: true,
-          data: note({ id: "same", path: input.path, body: input.body, mtime: 222 }),
+          data: note({ path: input.path, body: input.body, mtime: 222 }),
         };
       },
     }),
@@ -132,7 +128,6 @@ test("同 id 两份文件：保存目标 a 只改 a，不按 id 回退到第一�
 
   assert.equal(outcome.ok, true);
   assert.deepEqual(seen, {
-    id: "same",
     path: "b.md",
     body: "b新",
     baseMtime: 111,
@@ -142,9 +137,9 @@ test("同 id 两份文件：保存目标 a 只改 a，不按 id 回退到第一�
   assert.equal(cache.get("a.md")?.body, "a旧");
 });
 
-test("旧目标路径消失而同 id 幸存另一份：保存不发请求、不改幸存副本", async () => {
-  const first = note({ id: "same", path: "a.md", body: "a旧" });
-  const second = note({ id: "same", path: "b.md", body: "b旧" });
+test("旧目标路径消失而另一份仍在：保存不发请求、不改幸存副本", async () => {
+  const first = note({ path: "a.md", body: "a旧" });
+  const second = note({ path: "b.md", body: "b旧" });
   const { cache } = await loadedCache([first, second]);
   let calls = 0;
   const mutations = createMutations(
@@ -157,7 +152,7 @@ test("旧目标路径消失而同 id 幸存另一份：保存不发请求、不�
     }),
   );
   const oldA = target(first);
-  cache.remove("a.md", "same");
+  cache.remove("a.md");
 
   const outcome = await mutations.saveBody(oldA, "旧a草稿");
 
@@ -167,12 +162,11 @@ test("旧目标路径消失而同 id 幸存另一份：保存不发请求、不�
   assert.equal(cache.get("b.md")?.mtime, 111);
 });
 
-test("成功后用响应 Note 精确换副本：正文、mtime、更新时间都跟着后端走", async () => {
+test("成功后用响应 Note 精确换副本：正文、mtime、标签都跟着后端走", async () => {
   const { cache } = await loadedCache([note()]);
   const saved = note({
     body: "新正文",
     mtime: 222,
-    updated: "2026-12-13T10:00:00Z",
     tags: ["日记"],
   });
   const mutations = createMutations(cache, requests({ save: async () => ({ ok: true, data: saved }) }));
@@ -208,7 +202,7 @@ test("副本里没有这篇：不发请求，返回失败", async () => {
     }),
   );
 
-  const outcome = await mutations.saveBody({ id: "没有这篇", path: "没有.md", baseMtime: 111 }, "正文");
+  const outcome = await mutations.saveBody({ path: "没有.md", baseMtime: 111 }, "正文");
 
   assert.equal(outcome.ok, false);
   assert.equal(calls, 0);
@@ -253,7 +247,6 @@ test("UpdateMeta 成功：用响应 Note 精确更新旧目标路径，路径变
 
   assert.equal(outcome.ok, true);
   assert.deepEqual(seen, {
-    id: "n1",
     path: "一.md",
     baseMtime: 111,
     gen: 1,
@@ -265,11 +258,11 @@ test("UpdateMeta 成功：用响应 Note 精确更新旧目标路径，路径变
   assert.deepEqual(cache.get("新标题.md"), renamed);
 });
 
-test("UpdateMeta 同 id 其他路径不受影响", async () => {
-  const first = note({ id: "same", path: "a.md", title: "a" });
-  const second = note({ id: "same", path: "b.md", title: "b" });
+test("UpdateMeta 其他路径不受影响", async () => {
+  const first = note({ path: "a.md", title: "a" });
+  const second = note({ path: "b.md", title: "b" });
   const { cache } = await loadedCache([first, second]);
-  const renamed = note({ id: "same", path: "c.md", title: "a2" });
+  const renamed = note({ path: "c.md", title: "a2" });
   const mutations = createMutations(
     cache,
     requests({ updateMeta: async () => ({ ok: true, data: renamed }) }),
@@ -278,7 +271,7 @@ test("UpdateMeta 同 id 其他路径不受影响", async () => {
   await mutations.updateMeta(target(first), { title: "a2" });
 
   assert.equal(cache.get("a.md"), undefined);
-  assert.equal(cache.get("c.md")?.id, "same");
+  assert.equal(cache.get("c.md")?.title, "a2");
   assert.equal(cache.get("b.md")?.title, "b");
 });
 
@@ -299,7 +292,7 @@ test("UpdateMeta 响应形状不对：不换副本，返回失败", async () => 
   const mutations = createMutations(
     cache,
     requests({
-      updateMeta: async () => ({ ok: true, data: { id: "n1", path: "新标题.md" } as unknown as Note }),
+      updateMeta: async () => ({ ok: true, data: { path: "新标题.md" } as unknown as Note }),
     }),
   );
 
@@ -313,7 +306,6 @@ test("UpdateMeta 响应形状不对：不换副本，返回失败", async () => 
 test("Create 成功：带会话代际与空目标字段，响应 Note 按路径插进副本", async () => {
   const { cache } = await loadedCache([note()]);
   const created = note({
-    id: "n2",
     title: "新的一页",
     path: "新的一页.md",
     body: "",
@@ -340,7 +332,6 @@ test("Create 成功：带会话代际与空目标字段，响应 Note 按路径�
 
   assert.equal(outcome.ok, true);
   assert.deepEqual(seen, {
-    id: "",
     title: "新的一页",
     tags: ["春"],
     cover: { data: "QUJD" },
@@ -359,7 +350,7 @@ test("Create 响应形状不对：返回失败，不插进副本", async () => {
     requests({
       create: async () => ({
         ok: true,
-        data: { id: "n2", path: "新的一页.md" } as unknown as Note,
+        data: { path: "新的一页.md" } as unknown as Note,
       }),
     }),
   );
@@ -371,10 +362,10 @@ test("Create 响应形状不对：返回失败，不插进副本", async () => {
   assert.equal(cache.get("新的一页.md"), undefined);
 });
 
-test("Duplicate 成功：响应里的副本按路径插进目录，同 id 的原文件保留", async () => {
-  const first = note({ id: "same", path: "a.md", body: "源" });
+test("Duplicate 成功：响应里的副本按路径插进目录，原文件保留", async () => {
+  const first = note({ path: "a.md", body: "源" });
   const { cache } = await loadedCache([first]);
-  const copy = note({ id: "same", title: "一 (2)", path: "a (2).md", body: "源" });
+  const copy = note({ title: "一 (2)", path: "a (2).md", body: "源" });
   let seen: NoteRefInput | null = null;
   const mutations = createMutations(
     cache,
@@ -389,7 +380,7 @@ test("Duplicate 成功：响应里的副本按路径插进目录，同 id 的原
   const outcome = await mutations.duplicate(target(first));
 
   assert.equal(outcome.ok, true);
-  assert.deepEqual(seen, { id: "same", path: "a.md", baseMtime: 111, gen: 1 });
+  assert.deepEqual(seen, { path: "a.md", baseMtime: 111, gen: 1 });
   assert.deepEqual(cache.get("a (2).md"), copy);
   assert.equal(cache.get("a.md")?.body, "源");
   assert.equal(cache.all().length, 2);
@@ -400,7 +391,7 @@ test("Duplicate 响应形状不对：返回失败，不插进副本", async () =
   const mutations = createMutations(
     cache,
     requests({
-      duplicate: async () => ({ ok: true, data: { id: "n2", path: "一 (2).md" } as unknown as Note }),
+      duplicate: async () => ({ ok: true, data: { path: "一 (2).md" } as unknown as Note }),
     }),
   );
 
@@ -423,7 +414,7 @@ test("Delete 和同一目标的保存排队：保存先落地，删除成功后�
         return saveGate.promise;
       },
       remove: async (input) => {
-        calls.push(`remove:${input.path}:${input.id}`);
+        calls.push(`remove:${input.path}`);
         removeInput = input;
         return { ok: true, data: null };
       },
@@ -440,20 +431,20 @@ test("Delete 和同一目标的保存排队：保存先落地，删除成功后�
   const removed = await removing;
 
   assert.equal((await saving).ok, true);
-  assert.deepEqual(calls, ["save:一.md:111", "remove:一.md:n1"]);
-  assert.deepEqual(removeInput, { id: "n1", path: "一.md", baseMtime: 222, gen: 1 });
+  assert.deepEqual(calls, ["save:一.md:111", "remove:一.md"]);
+  assert.deepEqual(removeInput, { path: "一.md", baseMtime: 222, gen: 1 });
   assert.equal(removed.ok, true);
   assert.equal(cache.get("一.md"), undefined);
   assert.equal(cache.all().length, 0);
 });
 
-test("旧删除确认目标在外部删除后仍带旧路径发起，失败时不动同 id 幸存副本", async () => {
-  const first = note({ id: "same", path: "a.md", body: "a" });
-  const second = note({ id: "same", path: "b.md", body: "b" });
+test("旧删除确认目标在外部删除后仍带旧路径发起，失败时不动另一份幸存副本", async () => {
+  const first = note({ path: "a.md", body: "a" });
+  const second = note({ path: "b.md", body: "b" });
   const { cache } = await loadedCache([first, second]);
   const oldConfirm = target(first);
   // 外部删除 a 后，页面只保留了旧确认框的目标快照。
-  cache.remove("a.md", "same");
+  cache.remove("a.md");
   let seen: NoteRefInput | null = null;
   const mutations = createMutations(
     cache,
@@ -468,14 +459,14 @@ test("旧删除确认目标在外部删除后仍带旧路径发起，失败时�
   const outcome = await mutations.remove(oldConfirm);
 
   assert.equal(outcome.ok, false);
-  assert.deepEqual(seen, { id: "same", path: "a.md", baseMtime: 111, gen: 1 });
+  assert.deepEqual(seen, { path: "a.md", baseMtime: 111, gen: 1 });
   assert.equal(cache.get("b.md")?.body, "b");
   assert.equal(cache.get("b.md")?.mtime, 111);
 });
 
-test("Delete 只移除被删路径，同 id 另一份保留；失败副本不动", async () => {
-  const first = note({ id: "same", path: "a.md" });
-  const second = note({ id: "same", path: "b.md" });
+test("Delete 只移除被删路径，另一份保留；失败副本不动", async () => {
+  const first = note({ path: "a.md" });
+  const second = note({ path: "b.md" });
   const { cache } = await loadedCache([first, second]);
   const before = cache.get("b.md");
   const failure: Outcome<unknown> = { ok: false, code: 5002, message: "没法移进系统回收站" };
@@ -524,7 +515,6 @@ test("同一目标的改名排在保存后面：保存先跑，改名拿保存�
 
   assert.deepEqual(calls, ["save:111", "meta"]);
   assert.deepEqual(metaInput, {
-    id: "n1",
     path: "一.md",
     baseMtime: 222,
     gen: 1,
@@ -571,7 +561,6 @@ test("改名先跑时，排队的保存轮到它才用改名响应的新路径�
   await settle();
 
   assert.deepEqual(seen.input, {
-    id: "n1",
     path: "新标题.md",
     body: "新正文",
     baseMtime: 222,
@@ -639,7 +628,7 @@ test("迟到旧代际保存回包不能覆盖新会话副本", async () => {
   const pending = mutations.saveBody(target(a), "A新正文");
   assert.equal(cache.get("一.md")?.body, "A新正文");
 
-  // 会话切到 B 并重载同 id 同路径的 B 笔记。
+  // 会话切到 B 并重载同路径的 B 笔记。
   cacheGen = 2;
   await cache.load();
   assert.equal(cache.get("一.md")?.body, "B正文");
@@ -681,13 +670,13 @@ test("迟到旧代际删除回包不能移除新会话同路径副本", async ()
   assert.equal(cache.get("一.md")?.body, "B正文");
 });
 
-test("旧页签/旧菜单捕获的版本或路径原样发给后端拒绝，不改成缓存最新版本也不命中同 id 幸存副本", async () => {
-  const first = note({ id: "same", path: "a.md", body: "a正文", mtime: 111 });
-  const second = note({ id: "same", path: "b.md", body: "b正文", mtime: 222 });
+test("旧页签/旧菜单捕获的版本或路径原样发给后端拒绝，不改成缓存最新版本也不命中另一份副本", async () => {
+  const first = note({ path: "a.md", body: "a正文", mtime: 111 });
+  const second = note({ path: "b.md", body: "b正文", mtime: 222 });
   const { cache } = await loadedCache([first, second]);
   const oldTarget = target(first);
 
-  // 同路径同 id 的副本被外部更新到新版本，但旧页签仍拿着旧版本目标。
+  // 同路径的副本被外部更新到新版本，但旧页签仍拿着旧版本目标。
   cache.replace({ ...first, body: "外部更新", mtime: 333 });
   const seenSaves: SaveInput[] = [];
   const mutations = createMutations(
@@ -699,7 +688,6 @@ test("旧页签/旧菜单捕获的版本或路径原样发给后端拒绝，不�
       },
       duplicate: async (input) => {
         seenSaves.push({
-          id: input.id,
           path: input.path,
           body: "",
           baseMtime: input.baseMtime,
@@ -713,7 +701,6 @@ test("旧页签/旧菜单捕获的版本或路径原样发给后端拒绝，不�
   const saved = await mutations.saveBody(oldTarget, "旧页签草稿");
   assert.equal(saved.ok, false);
   assert.deepEqual(seenSaves[0], {
-    id: "same",
     path: "a.md",
     body: "旧页签草稿",
     baseMtime: 111,
@@ -723,12 +710,11 @@ test("旧页签/旧菜单捕获的版本或路径原样发给后端拒绝，不�
   assert.equal(cache.get("a.md")?.body, "外部更新");
   assert.equal(cache.get("a.md")?.mtime, 333);
 
-  // 旧 a 被外部删除后，旧菜单的复制仍带 a 的旧路径与版本，不落到同 id 的 b 上。
-  cache.remove("a.md", "same");
+  // 旧 a 被外部删除后，旧菜单的复制仍带 a 的旧路径与版本，不落到 b 上。
+  cache.remove("a.md");
   const duplicated = await mutations.duplicate(oldTarget);
   assert.equal(duplicated.ok, false);
   assert.deepEqual(seenSaves[1], {
-    id: "same",
     path: "a.md",
     body: "",
     baseMtime: 111,
@@ -746,18 +732,9 @@ function sessionStores(
   const workspace = createWorkspaceStore();
   const autosave = createAutosaveStore({
     save: (givenTarget, body) => mutations.saveBody(givenTarget, body),
-    draftOf: (key) => {
-      const ref = parseNoteKey(key);
-      return ref === null ? null : editor.bodyOf(ref);
-    },
-    savedOf: (key) => {
-      const ref = parseNoteKey(key);
-      return ref === null ? undefined : cache.getTarget(ref)?.body;
-    },
-    titleOf: (key) => {
-      const ref = parseNoteKey(key);
-      return ref === null ? "" : (cache.getTarget(ref)?.title ?? "");
-    },
+    draftOf: (key) => editor.bodyOf({ path: key }),
+    savedOf: (key) => cache.getTarget({ path: key })?.body,
+    titleOf: (key) => cache.getTarget({ path: key })?.title ?? "",
   });
   return { editor, workspace, autosave };
 }
@@ -813,7 +790,7 @@ test("本地保存/元数据更新成功后旧快照解析到新版本；外部�
   assert.deepEqual(mutations.resolveTarget(oldTarget), oldTarget);
 
   // 外部更新后的新快照版本更高，不能被较旧的本地映射降级。
-  const fresh = { id: "n1", path: "一.md", baseMtime: 444 };
+  const fresh = { path: "一.md", baseMtime: 444 };
   assert.deepEqual(mutations.resolveTarget(fresh), fresh);
 });
 
@@ -837,9 +814,9 @@ test("本地映射按会话代际隔离：换代际后旧已推进快照不再�
   assert.deepEqual(mutations.resolveTarget(oldTarget), oldTarget);
 });
 
-test("本地改名把旧路径快照迁移到新路径/版本，删除成功后清除映射且同 id 另一份不动", async () => {
-  const first = note({ id: "same", path: "a.md", body: "a" });
-  const second = note({ id: "same", path: "b.md", body: "b" });
+test("本地改名把旧路径快照迁移到新路径/版本，删除成功后清除映射且另一路径不动", async () => {
+  const first = note({ path: "a.md", body: "a" });
+  const second = note({ path: "b.md", body: "b" });
   const { cache } = await loadedCache([first, second]);
   const seenDuplicates: NoteRefInput[] = [];
   const seenRemoves: NoteRefInput[] = [];
@@ -848,13 +825,13 @@ test("本地改名把旧路径快照迁移到新路径/版本，删除成功后�
     requests({
       updateMeta: async () => ({
         ok: true,
-        data: note({ id: "same", path: "c.md", title: "新标题", body: "a", mtime: 222 }),
+        data: note({ path: "c.md", title: "新标题", body: "a", mtime: 222 }),
       }),
       duplicate: async (input) => {
         seenDuplicates.push({ ...input });
         return {
           ok: true,
-          data: note({ id: "same", path: "c (2).md", body: "a", mtime: 222 }),
+          data: note({ path: "c (2).md", body: "a", mtime: 222 }),
         };
       },
       remove: async (input) => {
@@ -866,14 +843,13 @@ test("本地改名把旧路径快照迁移到新路径/版本，删除成功后�
   const oldA = target(first);
   await mutations.updateMeta(oldA, { title: "新标题" });
 
-  const migrated = { id: "same", path: "c.md", baseMtime: 222 };
+  const migrated = { path: "c.md", baseMtime: 222 };
   assert.deepEqual(mutations.resolveTarget(oldA), migrated);
   assert.equal(cache.get("b.md")?.body, "b");
 
   const duplicated = await mutations.duplicate(oldA);
   assert.equal(duplicated.ok, true);
   assert.deepEqual(seenDuplicates[0], {
-    id: "same",
     path: "c.md",
     baseMtime: 222,
     gen: 1,
@@ -882,14 +858,13 @@ test("本地改名把旧路径快照迁移到新路径/版本，删除成功后�
   const removed = await mutations.remove(oldA);
   assert.equal(removed.ok, true);
   assert.deepEqual(seenRemoves[0], {
-    id: "same",
     path: "c.md",
     baseMtime: 222,
     gen: 1,
   });
   assert.equal(cache.get("c.md"), undefined);
   assert.equal(cache.get("b.md")?.body, "b");
-  assert.equal(cache.get("c (2).md")?.id, "same");
+  assert.equal(cache.get("c (2).md")?.path, "c (2).md");
   assert.deepEqual(mutations.resolveTarget(oldA), oldA);
   assert.deepEqual(mutations.resolveTarget(migrated), migrated);
 });
@@ -897,7 +872,7 @@ test("本地改名把旧路径快照迁移到新路径/版本，删除成功后�
 test("Create 支持带正文一次提交，标题/标签/封面/正文都进同一个请求", async () => {
   const { cache } = await loadedCache([note()]);
   let seen: MetaInput | null = null;
-  const created = note({ id: "n2", title: "草稿", path: "草稿.md", body: "本地草稿" });
+  const created = note({ title: "草稿", path: "草稿.md", body: "本地草稿" });
   const mutations = createMutations(
     cache,
     requests({
@@ -918,7 +893,6 @@ test("Create 支持带正文一次提交，标题/标签/封面/正文都进同�
 
   assert.equal(outcome.ok, true);
   assert.deepEqual(seen, {
-    id: "",
     title: "草稿",
     tags: ["春"],
     cover: { data: "QUJD" },
@@ -955,7 +929,7 @@ test("UpdateMeta 响应正文与确认基线不同：不推进版本/路径/缓�
   assert.equal(conflicts.length, 1);
   assert.deepEqual(conflicts[0]?.target, oldTarget);
   assert.equal(conflicts[0]?.disk.body, "外部 V2");
-  assert.deepEqual(cache.confirmed({ id: "n1", path: "一.md" }), initial);
+  assert.deepEqual(cache.confirmed({ path: "一.md" }), initial);
   assert.deepEqual(cache.get("一.md"), initial);
   assert.equal(cache.get("新标题.md"), undefined);
   assert.deepEqual(mutations.resolveTarget(oldTarget), oldTarget);
@@ -965,7 +939,7 @@ test("UpdateMeta 目标不一致也进入冲突态，不换副本", async () => 
   const initial = note();
   const { cache } = await loadedCache([initial]);
   const conflicts: Note[] = [];
-  const wrong = note({ id: "other", path: "一.md", body: "旧正文", mtime: 222 });
+  const wrong = note({ path: "别的.md", body: "旧正文", mtime: 222 });
   const mutations = createMutations(
     cache,
     requests({ updateMeta: async () => ({ ok: true, data: wrong }) }),
@@ -977,7 +951,7 @@ test("UpdateMeta 目标不一致也进入冲突态，不换副本", async () => 
 
   assert.equal(outcome.ok, false);
   assert.equal(conflicts.length, 1);
-  assert.equal(cache.get("一.md")?.id, "n1");
+  assert.equal(cache.get("一.md")?.path, "一.md");
   assert.equal(cache.get("一.md")?.mtime, 111);
 });
 
@@ -1012,7 +986,7 @@ test("已有未解决冲突时：元数据响应成功也不能推进版本或�
   assert.equal(meta.ok === false ? meta.code : 0, 2004);
   assert.equal(metaCalls, 0);
   assert.equal(conflicts.length, 0);
-  assert.equal(cache.confirmed({ id: "n1", path: "一.md" })?.mtime, 111);
+  assert.equal(cache.confirmed({ path: "一.md" })?.mtime, 111);
   assert.deepEqual(mutations.resolveTarget(oldTarget), oldTarget);
 
   const saved = await mutations.saveBody(oldTarget, "旧基线草稿");
@@ -1038,17 +1012,17 @@ test("并发保存失败只撤本次乐观副本：更晚的乐观正文不被�
   const saving1 = mutations.saveBody(target(), "D1");
   const saving2 = mutations.saveBody(target(), "D2");
   assert.equal(cache.get("一.md")?.body, "D2");
-  assert.equal(cache.confirmed({ id: "n1", path: "一.md" })?.body, "旧");
+  assert.equal(cache.confirmed({ path: "一.md" })?.body, "旧");
 
   first.resolve({ ok: false, code: 2002, message: "写不进去" });
   await saving1;
   assert.equal(cache.get("一.md")?.body, "D2", "第一次失败不能撤掉更晚的乐观副本");
-  assert.equal(cache.confirmed({ id: "n1", path: "一.md" })?.body, "旧");
+  assert.equal(cache.confirmed({ path: "一.md" })?.body, "旧");
 
   second.resolve({ ok: true, data: note({ body: "D2", mtime: 222 }) });
   await saving2;
   assert.equal(cache.get("一.md")?.body, "D2");
-  assert.equal(cache.confirmed({ id: "n1", path: "一.md" })?.mtime, 222);
+  assert.equal(cache.confirmed({ path: "一.md" })?.mtime, 222);
 });
 
 test("真实模块组合：表单打开捕获旧版本，自动保存成功后提交用新版本成功", async () => {
@@ -1084,7 +1058,7 @@ test("真实模块组合：表单打开捕获旧版本，自动保存成功后�
   const captured = targetOfNote(openedNote);
   form.open(openedNote, captured);
 
-  editor.setBody({ id: "n1", path: "一.md" }, "自动保存的新正文");
+  editor.setBody({ path: "一.md" }, "自动保存的新正文");
   autosave.saveNow(noteKey(captured), captured);
   await settle();
   assert.equal(seenSaves.length, 1);
@@ -1096,13 +1070,11 @@ test("真实模块组合：表单打开捕获旧版本，自动保存成功后�
 
   assert.notEqual(submitted, null);
   assert.deepEqual(submitted?.previousTarget, {
-    id: "n1",
     path: "一.md",
     baseMtime: 222,
   });
   assert.equal(seenMetas.length, 1);
   assert.deepEqual(seenMetas[0], {
-    id: "n1",
     path: "一.md",
     baseMtime: 222,
     gen: 1,
@@ -1141,9 +1113,9 @@ test("真实模块组合：删除确认捕获旧目标，自动保存成功后�
   );
   const { editor, workspace, autosave } = sessionStores(cache, mutations);
   const captured = targetOfNote(cache.get("一.md")!);
-  workspace.open({ id: "n1", path: "一.md" });
+  workspace.open({ path: "一.md" });
 
-  editor.setBody({ id: "n1", path: "一.md" }, "自动保存后删除");
+  editor.setBody({ path: "一.md" }, "自动保存后删除");
   autosave.saveNow(noteKey(captured), captured);
   await settle();
   assert.equal(seenSaves.length, 1);
@@ -1165,11 +1137,11 @@ test("真实模块组合：删除确认捕获旧目标，自动保存成功后�
 
   assert.deepEqual(failures, []);
   assert.deepEqual(seenRemoves, [
-    { id: "n1", path: "一.md", baseMtime: 222, gen: 1 },
+    { path: "一.md", baseMtime: 222, gen: 1 },
   ]);
   assert.equal(cache.get("一.md"), undefined);
   assert.deepEqual(workspace.get().tabs, []);
-  assert.equal(editor.hasDraft({ id: "n1", path: "一.md" }), false);
+  assert.equal(editor.hasDraft({ path: "一.md" }), false);
   assert.equal(left, 1);
 });
 
@@ -1197,14 +1169,14 @@ test("真实模块组合：菜单动作捕获旧目标，自动保存成功后�
         }
         return {
           ok: true,
-          data: note({ id: "n1", path: "副本.md", body: "旧正文", mtime: 222 }),
+          data: note({ path: "副本.md", body: "旧正文", mtime: 222 }),
         };
       },
     }),
   );
   const { editor, autosave } = sessionStores(cache, mutations);
   const captured = targetOfNote(cache.get("一.md")!);
-  editor.setBody({ id: "n1", path: "一.md" }, "自动保存正文");
+  editor.setBody({ path: "一.md" }, "自动保存正文");
   autosave.saveNow(noteKey(captured), captured);
   await settle();
   assert.equal(seenSaves.length, 1);
@@ -1226,7 +1198,7 @@ test("真实模块组合：菜单动作捕获旧目标，自动保存成功后�
     reportFailure: (title) => failures.push(title),
     requestDelete: (givenTarget) => requested.push(givenTarget),
   });
-  const freshTarget = { id: "n1", path: "一.md", baseMtime: 222 };
+  const freshTarget = { path: "一.md", baseMtime: 222 };
 
   await actions.table.run("edit", { target: captured });
   assert.deepEqual(opened, [freshTarget]);
@@ -1252,12 +1224,12 @@ test("真实模块组合：菜单动作捕获旧目标，自动保存成功后�
     },
   );
   assert.equal(seenDuplicates.length, 1);
-  assert.deepEqual(copied, [[{ kind: "note", id: "n1", path: "一.md" }]]);
+  assert.deepEqual(copied, [[{ kind: "note", path: "一.md" }]]);
   assert.deepEqual(failures, []);
 });
 
-test("本地改名后旧路径重建同 id 同 mtime：旧快照不再跨路径写到新路径", async () => {
-  const first = note({ id: "same", path: "a.md", body: "a", mtime: 111 });
+test("本地改名后旧路径重建同 mtime：旧快照不再跨路径写到新路径", async () => {
+  const first = note({ path: "a.md", body: "a", mtime: 111 });
   const { cache } = await loadedCache([first]);
   const seenSaves: SaveInput[] = [];
   const mutations = createMutations(
@@ -1265,13 +1237,13 @@ test("本地改名后旧路径重建同 id 同 mtime：旧快照不再跨路径�
     requests({
       updateMeta: async () => ({
         ok: true,
-        data: note({ id: "same", path: "b.md", title: "改名", body: "a", mtime: 222 }),
+        data: note({ path: "b.md", title: "改名", body: "a", mtime: 222 }),
       }),
       save: async (input) => {
         seenSaves.push({ ...input });
         return {
           ok: true,
-          data: note({ id: input.id, path: input.path, body: input.body, mtime: 333 }),
+          data: note({ path: input.path, body: input.body, mtime: 333 }),
         };
       },
     }),
@@ -1280,9 +1252,8 @@ test("本地改名后旧路径重建同 id 同 mtime：旧快照不再跨路径�
   await mutations.updateMeta(oldA, { title: "改名" });
   assert.equal(mutations.resolveTarget(oldA).path, "b.md");
 
-  // 外部把 b.md 复制/改名回 a.md（同 id 同 mtime）：旧路径重新成为该身份的确认副本。
+  // 外部把 b.md 复制/改名回 a.md（同 mtime）：旧路径重新成为确认副本。
   const restored = note({
-    id: "same",
     path: "a.md",
     title: "a",
     body: "外部副本",
@@ -1291,7 +1262,7 @@ test("本地改名后旧路径重建同 id 同 mtime：旧快照不再跨路径�
   cache.add(restored);
   assert.deepEqual(mutations.resolveTarget(oldA), oldA);
 
-  const editedA = { id: "same", path: "a.md", baseMtime: 222 };
+  const editedA = { path: "a.md", baseMtime: 222 };
   const outcome = await mutations.saveBody(editedA, "编辑a.md");
 
   assert.equal(outcome.ok, true);
@@ -1301,14 +1272,14 @@ test("本地改名后旧路径重建同 id 同 mtime：旧快照不再跨路径�
 });
 
 test("外部同 mtime 更新映射路径即使旧映射失效，旧快照不解析到新路径", async () => {
-  const first = note({ id: "same", path: "a.md", body: "a", mtime: 111 });
+  const first = note({ path: "a.md", body: "a", mtime: 111 });
   const { cache } = await loadedCache([first]);
   const mutations = createMutations(
     cache,
     requests({
       updateMeta: async () => ({
         ok: true,
-        data: note({ id: "same", path: "b.md", title: "改名", body: "a", mtime: 222 }),
+        data: note({ path: "b.md", title: "改名", body: "a", mtime: 222 }),
       }),
     }),
   );
@@ -1318,13 +1289,13 @@ test("外部同 mtime 更新映射路径即使旧映射失效，旧快照不解�
 
   // 外部只把 b.md 改成同 mtime 的另一个版本：旧路径 a 的映射也要失效。
   cache.replace(
-    note({ id: "same", path: "b.md", title: "改名", body: "外部同版本", mtime: 222 }),
+    note({ path: "b.md", title: "改名", body: "外部同版本", mtime: 222 }),
   );
   assert.deepEqual(mutations.resolveTarget(oldA), oldA);
 });
 
 test("重载使旧路径映射失效；外部恢复更旧 mtime 后旧快照写回原路径而不是被旧映射压制", async () => {
-  const first = note({ id: "same", path: "a.md", body: "a", mtime: 111 });
+  const first = note({ path: "a.md", body: "a", mtime: 111 });
   const notes = [first];
   const cache = createCache(
     async () => ({ ok: true, data: { gen: 1, notes: notes.map((item) => ({ ...item })) } }),
@@ -1337,13 +1308,13 @@ test("重载使旧路径映射失效；外部恢复更旧 mtime 后旧快照写�
     requests({
       updateMeta: async () => ({
         ok: true,
-        data: note({ id: "same", path: "b.md", title: "改名", body: "a", mtime: 222 }),
+        data: note({ path: "b.md", title: "改名", body: "a", mtime: 222 }),
       }),
       save: async (input) => {
         seenSave = { ...input };
         return {
           ok: true,
-          data: note({ id: input.id, path: input.path, body: input.body, mtime: 333 }),
+          data: note({ path: input.path, body: input.body, mtime: 333 }),
         };
       },
     }),
@@ -1353,18 +1324,17 @@ test("重载使旧路径映射失效；外部恢复更旧 mtime 后旧快照写�
   assert.equal(mutations.resolveTarget(oldA).path, "b.md");
 
   // 重载后磁盘仍有 b.md：整库快照仍使旧的 a→b 映射失效。
-  notes[0] = note({ id: "same", path: "b.md", title: "改名", body: "a", mtime: 222 });
+  notes[0] = note({ path: "b.md", title: "改名", body: "a", mtime: 222 });
   await cache.load();
   assert.deepEqual(mutations.resolveTarget(oldA), oldA);
 
   // 外部把 a.md 恢复为更旧 mtime：旧快照必须带原路径与原版本写回 a，而不是旧映射的 b。
-  notes[0] = note({ id: "same", path: "a.md", body: "外部旧版本", mtime: 111 });
+  notes[0] = note({ path: "a.md", body: "外部旧版本", mtime: 111 });
   await cache.load();
   const outcome = await mutations.saveBody(oldA, "原路径编辑");
 
   assert.equal(outcome.ok, true);
   assert.deepEqual(seenSave, {
-    id: "same",
     path: "a.md",
     body: "原路径编辑",
     baseMtime: 111,
@@ -1397,7 +1367,7 @@ test("SaveBody 成功回包前已有外部事件推进缓存：不覆盖新版�
 
   assert.equal(outcome.ok, false);
   assert.equal(outcome.ok === false ? outcome.code : 0, 2004);
-  assert.deepEqual(cache.confirmed({ id: "n1", path: "一.md" }), external);
+  assert.deepEqual(cache.confirmed({ path: "一.md" }), external);
   assert.equal(cache.get("一.md")?.body, "外部 V2");
   assert.equal(cache.get("一.md")?.mtime, 333);
   assert.deepEqual(mutations.resolveTarget(oldTarget), oldTarget);
@@ -1435,7 +1405,7 @@ test("UpdateMeta 在等待回包期间外部只改标题/标签推进缓存：�
 
   assert.equal(outcome.ok, false);
   assert.equal(outcome.ok === false ? outcome.code : 0, 2004);
-  assert.deepEqual(cache.confirmed({ id: "n1", path: "一.md" }), external);
+  assert.deepEqual(cache.confirmed({ path: "一.md" }), external);
   assert.equal(cache.get("一.md")?.title, "外部标题");
   assert.equal(cache.get("一.md")?.mtime, 333);
   assert.deepEqual(mutations.resolveTarget(oldTarget), oldTarget);
@@ -1473,5 +1443,5 @@ test("UpdateMeta 排队期间才出现确认冲突时，也拦截不发请求", 
   assert.equal(outcome.ok, false);
   assert.equal(outcome.ok === false ? outcome.code : 0, 2004);
   assert.equal(metaCalls, 0);
-  assert.equal(cache.confirmed({ id: "n1", path: "一.md" })?.mtime, 222);
+  assert.equal(cache.confirmed({ path: "一.md" })?.mtime, 222);
 });

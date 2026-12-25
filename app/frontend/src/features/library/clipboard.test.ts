@@ -17,13 +17,13 @@ test("复制只缓存选择快照与代际，不写盘；粘贴可用性随库�
     notified += 1;
   });
   assert.equal(clipboardAvailable(store.get(), 1), false);
-  assert.equal(store.copy(0, [noteSelectionItem({ id: "n1", path: "一.md" })]), 0);
+  assert.equal(store.copy(0, [noteSelectionItem({ path: "一.md" })]), 0);
   assert.equal(store.copy(1, []), 0);
   assert.equal(notified, 0);
 
   const items = [
-    noteSelectionItem({ id: "n1", path: "工作/周一.md" }),
-    noteSelectionItem({ id: "n2", path: "学习/Go.md" }),
+    noteSelectionItem({ path: "工作/周一.md" }),
+    noteSelectionItem({ path: "学习/Go.md" }),
   ];
   assert.equal(store.copy(1, items), 2);
   assert.equal(notified, 1);
@@ -53,8 +53,8 @@ test("复制只缓存选择快照与代际，不写盘；粘贴可用性随库�
 test("剪切缓存归并后的快照并带 cut 操作类型；换回复制替换操作类型与修订号", () => {
   const store = createClipboardStore();
   const parent = folderSelectionItem("工作");
-  const childNote = noteSelectionItem({ id: "n1", path: "工作/周一.md" });
-  const rootNote = noteSelectionItem({ id: "n2", path: "根.md" });
+  const childNote = noteSelectionItem({ path: "工作/周一.md" });
+  const rootNote = noteSelectionItem({ path: "根.md" });
 
   assert.equal(store.cut(0, [parent]), 0);
   assert.equal(store.cut(1, []), 0);
@@ -91,8 +91,8 @@ test("剪切缓存归并后的快照并带 cut 操作类型；换回复制替换
 test("拖拽移动后只从剪切剪贴板移除已移动项；部分剩余保留，全部移除才清空", () => {
   const store = createClipboardStore();
   const folder = folderSelectionItem("工作");
-  const noteA = noteSelectionItem({ id: "n1", path: "根A.md" });
-  const noteB = noteSelectionItem({ id: "n2", path: "根B.md" });
+  const noteA = noteSelectionItem({ path: "根A.md" });
+  const noteB = noteSelectionItem({ path: "根B.md" });
   let notified = 0;
   store.subscribe(() => {
     notified += 1;
@@ -132,9 +132,9 @@ test("拖拽移动后只从剪切剪贴板移除已移动项；部分剩余保�
 test("归并父子并去重且保留原顺序；兄弟文件夹与夹外笔记各自保留", () => {
   const parent = folderSelectionItem("工作");
   const childFolder = folderSelectionItem("工作/会议");
-  const childNote = noteSelectionItem({ id: "n1", path: "工作/会议/周一.md" });
+  const childNote = noteSelectionItem({ path: "工作/会议/周一.md" });
   const sibling = folderSelectionItem("工作备份");
-  const loose = noteSelectionItem({ id: "n2", path: "根.md" });
+  const loose = noteSelectionItem({ path: "根.md" });
   const normalized = normalizeClipboardItems([
     childNote,
     parent,
@@ -156,6 +156,6 @@ test("归并父子并去重且保留原顺序；兄弟文件夹与夹外笔记�
 test("粘贴目标：文件夹自身、笔记所在目录或根目录；等待粘贴期间剪贴板替换会使旧快照失效", () => {
   assert.equal(pasteTargetFor(null), "");
   assert.equal(pasteTargetFor(folderSelectionItem("工作/会议")), "工作/会议");
-  assert.equal(pasteTargetFor(noteSelectionItem({ id: "n1", path: "根.md" })), "");
-  assert.equal(pasteTargetFor(noteSelectionItem({ id: "n1", path: "工作/会议/周一.md" })), "工作/会议");
+  assert.equal(pasteTargetFor(noteSelectionItem({ path: "根.md" })), "");
+  assert.equal(pasteTargetFor(noteSelectionItem({ path: "工作/会议/周一.md" })), "工作/会议");
 });

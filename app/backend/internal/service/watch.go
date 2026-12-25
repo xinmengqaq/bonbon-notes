@@ -1,7 +1,6 @@
 package service
 
 import (
-	"slices"
 	"sort"
 	"time"
 
@@ -18,15 +17,12 @@ import (
 const defaultWatchInterval = time.Second
 
 // WatchEvent 是推给页面的外部改动；Kind 为 added / updated / removed。
-// removed 只带 ID 与 Path；added / updated 带整篇 Note 与新 Path。
-// PreviousPath 只在同一身份一对一改名时为旧路径；Gen 是生成这条变化时的库代际。
+// removed 只带 Path；added / updated 带整篇 Note 与新 Path。Gen 是生成这条变化时的库代际。
 type WatchEvent struct {
-	Kind         string     `json:"kind"`
-	Gen          uint64     `json:"gen"`
-	Note         *note.Note `json:"note,omitempty"`
-	ID           string     `json:"id,omitempty"`
-	Path         string     `json:"path,omitempty"`
-	PreviousPath string     `json:"previousPath,omitempty"`
+	Kind string     `json:"kind"`
+	Gen  uint64     `json:"gen"`
+	Note *note.Note `json:"note,omitempty"`
+	Path string     `json:"path,omitempty"`
 }
 
 var watchEvent = mygo.NewEvent[WatchEvent]("watch:change")
@@ -259,7 +255,7 @@ type externalRead struct {
 	size   int
 }
 
-// applyChanges 先读成功所有能读的 upsert 再按整轮磁盘状态统一计算身份、路径与事件。
+// applyChanges 先读成功所有能读的 upsert 再按路径集合统一计算事件。
 // 调用方持着 saveMu；读失败路径保留旧基线等下一轮重读，且本轮不处理任何删除，避免把改名源提前删掉。
 func (s *Service) applyChanges(root string, gen uint64, changes []watch.Change) []WatchEvent {
 	log := logx.For(logx.Store)
@@ -274,7 +270,6 @@ func (s *Service) applyChanges(root string, gen uint64, changes []watch.Change) 
 	}
 
 	read := make([]externalRead, 0, len(upsertChanges))
-	readPaths := make(map[string]bool, len(upsertChanges))
 	readSizes := make(map[string]int, len(upsertChanges))
 	upsertFailed := false
 	for _, c := range upsertChanges {
@@ -288,7 +283,6 @@ func (s *Service) applyChanges(root string, gen uint64, changes []watch.Change) 
 			s.watcher.Confirm(root, c.Path)
 		}
 		read = append(read, externalRead{change: c, note: n, size: size})
-		readPaths[c.Path] = true
 		readSizes[c.Path] = size
 	}
 
@@ -302,85 +296,27 @@ func (s *Service) applyChanges(root string, gen uint64, changes []watch.Change) 
 		}
 	}
 
-	var pruned []string
 	s.mu.Lock()
-	oldPaths := s.paths
 	oldSeen := s.seen
-	newPaths := make(map[string][]string, len(oldPaths)+len(read))
-	for id, ps := range oldPaths {
-		newPaths[id] = slices.Clone(ps)
-	}
 	newSeen := make(map[string]note.Note, len(oldSeen)+len(read))
 	for p, n := range oldSeen {
 		newSeen[p] = n
 	}
-	removePath := func(p string) {
-		old, ok := newSeen[p]
-		if !ok {
-			return
-		}
-		delete(newSeen, p)
-		kept := make([]string, 0, len(newPaths[old.ID]))
-		for _, q := range newPaths[old.ID] {
-			if q != p {
-				kept = append(kept, q)
-			}
-		}
-		if len(kept) == 0 {
-			delete(newPaths, old.ID)
-		} else {
-			newPaths[old.ID] = kept
-		}
-	}
 	if processRemovals {
 		for p := range removedSizes {
-			removePath(p)
+			delete(newSeen, p)
 		}
 	}
 	for _, r := range read {
-		p, n := r.change.Path, r.note
-		if old, ok := newSeen[p]; ok && old.ID != n.ID {
-			removePath(p)
-		}
-		newSeen[p] = n
-		if !slices.Contains(newPaths[n.ID], p) {
-			next := make([]string, 0, len(newPaths[n.ID])+1)
-			next = append(next, newPaths[n.ID]...)
-			next = append(next, p)
-			newPaths[n.ID] = next
-		}
+		newSeen[r.change.Path] = r.note
 	}
-	// 基线漏报删除时（例如改名源已不在磁盘）仍以磁盘为准清掉旧路径，事件按改名配对。
-	if processRemovals {
-		for _, r := range read {
-			p, n := r.change.Path, r.note
-			for _, oldPath := range oldPaths[n.ID] {
-				if oldPath == p {
-					continue
-				}
-				cur, ok := newSeen[oldPath]
-				if !ok || cur.ID != n.ID {
-					continue
-				}
-				if _, pending := removedSizes[oldPath]; pending {
-					continue
-				}
-				if !diskAbsent(root, oldPath) {
-					continue
-				}
-				removePath(oldPath)
-				pruned = append(pruned, oldPath)
-			}
-		}
-	}
-
-	events := buildWatchEvents(gen, root, oldPaths, oldSeen, newPaths, newSeen, removedSizes, readPaths)
+	events := buildWatchEvents(gen, oldSeen, newSeen)
 	for _, ev := range events {
 		if ev.Kind == "removed" {
-			log.Warn("ExternalChange", zap.String("id", ev.ID), zap.String("path", ev.Path), zap.Int64("size", removedSizes[ev.Path]))
+			log.Warn("ExternalChange", zap.String("path", ev.Path), zap.Int64("size", removedSizes[ev.Path]))
 			continue
 		}
-		log.Warn("ExternalChange", zap.String("id", ev.Note.ID), zap.String("path", ev.Note.Path), zap.Int("size", readSizes[ev.Note.Path]))
+		log.Warn("ExternalChange", zap.String("path", ev.Note.Path), zap.Int("size", readSizes[ev.Note.Path]))
 	}
 	// Compact the index only after constructing full event payloads.
 	if s.catalogMode {
@@ -391,12 +327,7 @@ func (s *Service) applyChanges(root string, gen uint64, changes []watch.Change) 
 			}
 		}
 	}
-	s.paths, s.seen = newPaths, newSeen
+	s.seen = newSeen
 	s.mu.Unlock()
-	if s.watcher != nil {
-		for _, p := range pruned {
-			s.watcher.Confirm(root, p)
-		}
-	}
 	return events
 }

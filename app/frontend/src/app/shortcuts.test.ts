@@ -154,8 +154,7 @@ test("事件目标在编辑器内时交给编辑器，不拦截也不保存", ()
 test("有保存失败或没有当前篇时仍拦默认保存页但不触发保存", () => {
   const failed = harness({
     failure: {
-      key: "一.md|n1",
-      id: "n1",
+      key: "一.md",
       path: "一.md",
       title: "一",
       message: "保存失败",
@@ -181,10 +180,10 @@ test("有保存失败或没有当前篇时仍拦默认保存页但不触发保�
 
 const folderWork = folderSelectionItem("工作");
 const folderMeeting = folderSelectionItem("工作/会议");
-const noteMon = noteSelectionItem({ id: "n1", path: "工作/会议/周一.md" });
-const noteTue = noteSelectionItem({ id: "n2", path: "工作/会议/周二.md" });
+const noteMon = noteSelectionItem({ path: "工作/会议/周一.md" });
+const noteTue = noteSelectionItem({ path: "工作/会议/周二.md" });
 const folderStudy = folderSelectionItem("学习");
-const noteRoot = noteSelectionItem({ id: "n4", path: "根.md" });
+const noteRoot = noteSelectionItem({ path: "根.md" });
 /** 学习已折叠时的可见行，与 selection.test.ts 保持同一套样例。 */
 const TREE_VISIBLE = [folderWork, folderMeeting, noteMon, noteTue, folderStudy, noteRoot];
 
@@ -607,7 +606,7 @@ test("Home/End 选中首末行；Ctrl+A 只选可见行且不递归隐藏子项�
   const keys = h.store.get().selected.map(selectionKey);
   assert.equal(keys.length, TREE_VISIBLE.length);
   assert.deepEqual(keys, TREE_VISIBLE.map(selectionKey));
-  assert.equal(keys.includes(selectionKey(noteSelectionItem({ id: "n3", path: "学习/Go.md" }))), false);
+  assert.equal(keys.includes(selectionKey(noteSelectionItem({ path: "学习/Go.md" }))), false);
 
   const escape = keyEvent({ key: "Escape" });
   h.emit(escape);

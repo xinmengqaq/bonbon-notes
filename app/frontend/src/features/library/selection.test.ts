@@ -16,11 +16,11 @@ import type { FocusableRowElement, SelectionItem } from "./selection.ts";
 
 const folderWork = folderSelectionItem("工作");
 const folderMeeting = folderSelectionItem("工作/会议");
-const noteMon = noteSelectionItem({ id: "n1", path: "工作/会议/周一.md" });
-const noteTue = noteSelectionItem({ id: "n2", path: "工作/会议/周二.md" });
+const noteMon = noteSelectionItem({ path: "工作/会议/周一.md" });
+const noteTue = noteSelectionItem({ path: "工作/会议/周二.md" });
 const folderStudy = folderSelectionItem("学习");
-const noteGo = noteSelectionItem({ id: "n3", path: "学习/Go.md" });
-const noteRoot = noteSelectionItem({ id: "n4", path: "根.md" });
+const noteGo = noteSelectionItem({ path: "学习/Go.md" });
+const noteRoot = noteSelectionItem({ path: "根.md" });
 
 /** 学习已折叠时的可见行：文件夹行仍可见，里面的 Go 笔记隐藏。 */
 const TREE_VISIBLE = [folderWork, folderMeeting, noteMon, noteTue, folderStudy, noteRoot];
@@ -29,10 +29,10 @@ const FILTER_VISIBLE = [noteMon, noteTue, noteRoot];
 
 function treeRows() {
   return [
-    { id: "n1", path: "工作/会议/周一.md" },
-    { id: "n2", path: "工作/会议/周二.md" },
-    { id: "n3", path: "学习/Go.md" },
-    { id: "n4", path: "根.md" },
+    { path: "工作/会议/周一.md" },
+    { path: "工作/会议/周二.md" },
+    { path: "学习/Go.md" },
+    { path: "根.md" },
   ];
 }
 
@@ -430,7 +430,7 @@ test("折叠动作判定：只有焦点行位于将被折叠隐藏的子项里�
   assert.equal(collapseHidesFocus(folderWork, { kind: "folder", path: "工作" }), false);
   assert.equal(collapseHidesFocus(noteRoot, { kind: "folder", path: "工作" }), false);
   // 路径按目录段判断，`工作备份` 不属于 `工作`。
-  const backup = noteSelectionItem({ id: "nb", path: "工作备份/一.md" });
+  const backup = noteSelectionItem({ path: "工作备份/一.md" });
   assert.equal(collapseHidesFocus(backup, { kind: "folder", path: "工作" }), false);
 
   assert.equal(collapseHidesFocus(noteMon, { kind: "all" }), true);
@@ -512,8 +512,8 @@ test("selectionSignature 覆盖选中集合、焦点与锚点：任一项变化�
 
 test("可见树行含可信目录枚举的空文件夹：空文件夹可被选中并进入范围选择", () => {
   const rows = [
-    { id: "n1", path: "work/meeting/week.md" },
-    { id: "n2", path: "root.md" },
+    { path: "work/meeting/week.md" },
+    { path: "root.md" },
   ];
   const visible = selectionItemsInTree(rows, new Set(), ["work", "work/empty", "archive"]);
   const keys = visible.map(selectionKey);
@@ -521,7 +521,7 @@ test("可见树行含可信目录枚举的空文件夹：空文件夹可被选�
   assert.equal(keys.includes(selectionKey(folderSelectionItem("archive"))), true);
   assert.ok(
     keys.indexOf(selectionKey(folderSelectionItem("work/meeting"))) <
-      keys.indexOf(selectionKey(noteSelectionItem({ id: "n1", path: "work/meeting/week.md" }))),
+      keys.indexOf(selectionKey(noteSelectionItem({ path: "work/meeting/week.md" }))),
   );
 
   const store = createSelectionStore();
@@ -534,7 +534,7 @@ test("可见树行含可信目录枚举的空文件夹：空文件夹可被选�
 test("操作后选中最终对象：去重、焦点取第一项、空数组等同清空", () => {
   const store = createSelectionStore();
   const first = folderSelectionItem("归档/工作");
-  const second = noteSelectionItem({ id: "n1", path: "归档/工作/周一.md" });
+  const second = noteSelectionItem({ path: "归档/工作/周一.md" });
   store.select([first, second, first]);
   assert.deepEqual(store.get(), {
     selected: [first, second],

@@ -122,13 +122,8 @@ export async function renameFolderInline(
     return { kind: "noop", path: folder.to };
   }
   for (const item of outcome.data.moved) {
-    if (
-      item.kind === "note" &&
-      item.note !== undefined &&
-      item.id !== undefined &&
-      item.id !== ""
-    ) {
-      deps.migrateNote({ id: item.id, path: item.from }, targetOfNote(item.note));
+    if (item.kind === "note" && item.note !== undefined) {
+      deps.migrateNote({ path: item.from }, targetOfNote(item.note));
     }
   }
   return {

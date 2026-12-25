@@ -29,12 +29,12 @@ export function useDeleteFlow(
     batch: readonly NoteTarget[] | null,
   ): void => {
     const plan = planDeleteFocus({
-      singleTarget: single === null ? null : { id: single.id, path: single.path },
+      singleTarget: single === null ? null : { path: single.path },
       visible: visibleSelectionItems,
       selection: selection.get(),
       ...(batch === null
         ? {}
-        : { targets: batch.map((target) => ({ id: target.id, path: target.path })) }),
+        : { targets: batch.map((target) => ({ path: target.path })) }),
     });
     deleteFocusRef.current = {
       plan,
@@ -139,7 +139,7 @@ export function useDeleteFlow(
           if (seen.has(key)) {
             continue;
           }
-          const note = api.cache.getTarget({ id: item.id, path: item.path });
+          const note = api.cache.getTarget({ path: item.path });
           if (note === undefined) {
             continue;
           }

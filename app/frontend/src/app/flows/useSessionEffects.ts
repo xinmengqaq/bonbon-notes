@@ -9,6 +9,7 @@ import {
 import { installLibraryShortcuts, installSaveShortcut } from "../shortcuts.ts";
 import { installCloseAsk, installFlush } from "../../features/autosave/index.ts";
 import { focusEditorArea, leaveEditor } from "../../features/editor/index.ts";
+import { STARTUP_CHECK_DELAY_MS } from "../../features/settings/index.ts";
 import type { Project } from "../../shared/types.ts";
 import { messageOf } from "../../shared/errors.ts";
 import { targetOfNote } from "../../shared/target.ts";
@@ -89,6 +90,17 @@ export function useSessionEffects(
     };
   }, [api, setMediaRetryPath]);
 
+  // 进入主界面后静默检查一次更新；失败不打扰，检查期间用户进入设置则不补提示。
+  useEffect(() => {
+    if (screen.status !== "ready") {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      void settings.checkStartupUpdate();
+    }, STARTUP_CHECK_DELAY_MS);
+    return () => window.clearTimeout(timer);
+  }, [screen.status, settings]);
+
   // 外部改动：副本已由 api/events.ts 更新，这里把变化带到编辑器、页签与自动保存。
   useEffect(
     () =>
@@ -158,13 +170,13 @@ export function useSessionEffects(
       isFolderExpanded: (path) => !library.treeState().collapsed.has(path),
       toggleFolder: (path) => library.toggle(path),
       openNote: (item) => {
-        const note = api.cache.getTarget({ id: item.id, path: item.path });
+        const note = api.cache.getTarget({ path: item.path });
         if (note !== undefined) {
           openNote(targetOfNote(note), "open");
         }
       },
       editNote: (item) => {
-        const note = api.cache.getTarget({ id: item.id, path: item.path });
+        const note = api.cache.getTarget({ path: item.path });
         if (note !== undefined) {
           void noteActions.table.run("edit", { target: targetOfNote(note) });
         }
@@ -173,7 +185,7 @@ export function useSessionEffects(
         startFolderRename(item.path);
       },
       deleteNote: (item) => {
-        const note = api.cache.getTarget({ id: item.id, path: item.path });
+        const note = api.cache.getTarget({ path: item.path });
         if (note !== undefined) {
           void noteActions.table.run("delete", { target: targetOfNote(note) });
         }
@@ -186,7 +198,7 @@ export function useSessionEffects(
       pasteClipboard: requestPaste,
       cancelCut,
       duplicateNote: (item) => {
-        const note = api.cache.getTarget({ id: item.id, path: item.path });
+        const note = api.cache.getTarget({ path: item.path });
         if (note !== undefined) {
           void noteActions.table.run("duplicate", { target: targetOfNote(note) });
         }

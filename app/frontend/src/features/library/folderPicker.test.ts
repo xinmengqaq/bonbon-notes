@@ -21,7 +21,7 @@ function deferred<T>() {
 
 const folderWork = folderSelectionItem("工作");
 const folderMeeting = folderSelectionItem("工作/会议");
-const note = noteSelectionItem({ id: "n1", path: "工作/会议/周一.md" });
+const note = noteSelectionItem({ path: "工作/会议/周一.md" });
 
 test("目标禁用：自身与后代对移动和复制都不可选，目录段判断不把工作备份当后代", () => {
   const folders = ["工作备份", "工作", "工作/会议", "工作/会议/子层"];
@@ -41,7 +41,7 @@ test("目标禁用：移动原位置只在没有对象会真正移动时禁用�
   // 单篇笔记的当前所在目录是移动原位置；复制到同一目录允许自动编号。
   assert.equal(pickerTargetReason("工作/会议", "move", [note]), "current");
   assert.equal(pickerTargetReason("工作", "move", [note]), null);
-  assert.equal(pickerTargetReason("", "move", [noteSelectionItem({ id: "n2", path: "根.md" })]), "current");
+  assert.equal(pickerTargetReason("", "move", [noteSelectionItem({ path: "根.md" })]), "current");
   assert.equal(pickerTargetReason("工作/会议", "copy", [note]), null);
 
   // 文件夹自身对移动和复制都不可作为目标；移动到父目录（原位置）禁用，复制到父目录允许。
@@ -51,12 +51,12 @@ test("目标禁用：移动原位置只在没有对象会真正移动时禁用�
   assert.equal(pickerTargetReason("", "copy", [folderWork]), null);
 
   // 跨目录多选：某个对象的原目录仍可能让另一个对象移动，不误禁有效目标。
-  const other = noteSelectionItem({ id: "n1", path: "学习/Go.md" });
+  const other = noteSelectionItem({ path: "学习/Go.md" });
   assert.equal(pickerTargetReason("工作/会议", "move", [note, other]), null);
   assert.equal(pickerTargetReason("学习", "move", [note, other]), null);
   // 所有对象都在同一个原目录时才禁用。
-  const sameA = noteSelectionItem({ id: "n1", path: "工作/会议/a.md" });
-  const sameB = noteSelectionItem({ id: "n2", path: "工作/会议/b.md" });
+  const sameA = noteSelectionItem({ path: "工作/会议/a.md" });
+  const sameB = noteSelectionItem({ path: "工作/会议/b.md" });
   assert.equal(pickerTargetReason("工作/会议", "move", [sameA, sameB]), "current");
 });
 

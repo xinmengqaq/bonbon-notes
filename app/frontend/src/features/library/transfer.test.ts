@@ -15,7 +15,7 @@ import {
 test("预检问题汇总：冲突、各对象 unresolved 与外部引用方", () => {
   const data: PrecheckItemsData = {
     items: [
-      { kind: "note", id: "n1", path: "a.md", target: "b/a.md", notes: 1, unresolved: ["a.md"] },
+      { kind: "note", path: "a.md", target: "b/a.md", notes: 1, unresolved: ["a.md"] },
       { kind: "folder", path: "f", target: "b/f", notes: 2, fingerprint: "fp", unresolved: ["f/2.md"] },
     ],
     conflicts: ["b/a.md"],
@@ -30,7 +30,7 @@ test("预检问题汇总：冲突、各对象 unresolved 与外部引用方", ()
 
 test("单篇笔记复制确认：目标位置、自动编号后的保存名与标题", () => {
   const precheck: PrecheckItemsData = {
-    items: [{ kind: "note", id: "n1", path: "工作/笔记.md", target: "归档/笔记.md", notes: 1 }],
+    items: [{ kind: "note", path: "工作/笔记.md", target: "归档/笔记.md", notes: 1 }],
   };
   const prompt = transferPromptOf({ op: "copy", dest: "归档", precheck, changed: false });
   assert.equal(prompt.title, "复制《笔记》？");
@@ -48,7 +48,7 @@ test("单篇笔记复制确认：目标位置、自动编号后的保存名与�
   assert.equal(prompt.description, "目标位置：归档");
 
   const numbered: PrecheckItemsData = {
-    items: [{ kind: "note", id: "n1", path: "工作/笔记.md", target: "归档/笔记 (2).md", notes: 1 }],
+    items: [{ kind: "note", path: "工作/笔记.md", target: "归档/笔记 (2).md", notes: 1 }],
   };
   const numberedPrompt = transferPromptOf({
     op: "copy",
@@ -189,8 +189,8 @@ test("多选与混合确认：显示归并后的数量、无需移动项，不�
         subfolders: 0,
         fingerprint: "fp",
       },
-      { kind: "note", id: "n1", path: "学习/Go.md", target: "归档/Go.md", notes: 1 },
-      { kind: "note", id: "n2", path: "归档/已在.md", target: "归档/已在.md", notes: 1, noop: true },
+      { kind: "note", path: "学习/Go.md", target: "归档/Go.md", notes: 1 },
+      { kind: "note", path: "归档/已在.md", target: "归档/已在.md", notes: 1, noop: true },
     ],
   };
   const prompt = transferPromptOf({ op: "move", dest: "归档", precheck, changed: false });
@@ -233,8 +233,8 @@ test("多选与混合确认：显示归并后的数量、无需移动项，不�
 
   const notesOnly: PrecheckItemsData = {
     items: [
-      { kind: "note", id: "n1", path: "a.md", target: "b/a.md", notes: 1 },
-      { kind: "note", id: "n2", path: "c.md", target: "b/c.md", notes: 1 },
+      { kind: "note", path: "a.md", target: "b/a.md", notes: 1 },
+      { kind: "note", path: "c.md", target: "b/c.md", notes: 1 },
     ],
   };
   const notesPrompt = transferPromptOf({ op: "copy", dest: "b", precheck: notesOnly, changed: false });
@@ -258,7 +258,7 @@ test("多选与混合确认：显示归并后的数量、无需移动项，不�
 test("同目录复制确认：目标位置与原目录一致，自动编号名称用徽标呈现", () => {
   const precheck: PrecheckItemsData = {
     items: [
-      { kind: "note", id: "n1", path: "工作/笔记.md", target: "工作/笔记 (2).md", notes: 1 },
+      { kind: "note", path: "工作/笔记.md", target: "工作/笔记 (2).md", notes: 1 },
     ],
   };
   const prompt = transferPromptOf({ op: "copy", dest: "工作", precheck, changed: false });
@@ -344,35 +344,35 @@ test("完成提示、已在目标位置提示与失败标题不夸大", () => {
 
 test("预检目标归并父子选择与重复笔记，缺失笔记单独报告", () => {
   const called: string[] = [];
-  const resolve = (item: { id: string; path: string }): NoteTarget | null => {
+  const resolve = (item: { path: string }): NoteTarget | null => {
     called.push(item.path);
     if (item.path === "学习/丢失.md") {
       return null;
     }
-    return { id: item.id, path: item.path, baseMtime: 123 };
+    return { path: item.path, baseMtime: 123 };
   };
   const result = transferTargetsOf(
     [
       folderSelectionItem("工作"),
       folderSelectionItem("工作/会议"),
-      noteSelectionItem({ id: "n1", path: "工作/会议/周一.md" }),
-      noteSelectionItem({ id: "n2", path: "学习/Go.md" }),
-      noteSelectionItem({ id: "n2", path: "学习/Go.md" }),
+      noteSelectionItem({ path: "工作/会议/周一.md" }),
+      noteSelectionItem({ path: "学习/Go.md" }),
+      noteSelectionItem({ path: "学习/Go.md" }),
     ],
     resolve,
   );
   assert.deepEqual(result.merged.folders, ["工作"]);
   assert.deepEqual(result.targets, [
     { kind: "folder", path: "工作" },
-    { id: "n2", path: "学习/Go.md", baseMtime: 123 },
+    { path: "学习/Go.md", baseMtime: 123 },
   ]);
   assert.equal(result.missing, null);
   assert.deepEqual(called, ["学习/Go.md"]);
 
   const missing = transferTargetsOf(
-    [noteSelectionItem({ id: "n1", path: "学习/丢失.md" })],
+    [noteSelectionItem({ path: "学习/丢失.md" })],
     resolve,
   );
-  assert.deepEqual(missing.missing, noteSelectionItem({ id: "n1", path: "学习/丢失.md" }));
+  assert.deepEqual(missing.missing, noteSelectionItem({ path: "学习/丢失.md" }));
   assert.deepEqual(missing.targets, []);
 });

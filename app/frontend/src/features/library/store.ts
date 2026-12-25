@@ -6,11 +6,9 @@ import { collectFolderPaths, expandAncestors, parentDirOf } from "./tree.ts";
 
 /** 目录里一行要显示的东西；摘要、日期、搜索文本都是算出来的，不落盘。 */
 export interface NoteRow {
-  id: string;
   path: string;
   title: string;
   day: string;
-  updated: string;
   excerpt: string;
   tags: string[];
   /** 封面相对路径；没有封面时省略。 */
@@ -72,8 +70,8 @@ const MISSING_TITLE = "没有标题";
 
 /** 新改的在前；时间缺失或坏掉的排最后。 */
 function compareUpdated(a: CachedNote, b: CachedNote): number {
-  const left = timeOf(a.updated);
-  const right = timeOf(b.updated);
+  const left = timeOf(a.mtime);
+  const right = timeOf(b.mtime);
   if (left === right) {
     return 0;
   }
@@ -255,7 +253,7 @@ export function createLibraryStore(
       initialized = true;
     } else {
       // 只有同一目录内的显式旧路径→新路径才保留原行位置；跨目录移动按新增放到目标目录笔记区最前。
-      // 同 id 的其它路径绝不凭 id 配对。
+      // 改名只按显式旧路径迁移，不跨路径配对。
       const moveSameDir =
         change?.kind === "move" &&
         change.previousPath !== change.path &&
@@ -439,11 +437,9 @@ function rowOf(note: Note, now: Date): NoteRow {
 function rowOfWithBody(note: CachedNote, now: Date, body: BodyFields): NoteRow {
   const title = note.title.trim() === "" ? MISSING_TITLE : note.title.trim();
   return {
-    id: note.id,
     path: note.path,
     title,
-    day: formatDay(note.updated, now),
-    updated: note.updated,
+    day: formatDay(note.mtime, now),
     excerpt: body.excerpt,
     tags: note.tags,
     ...(note.cover === undefined || note.cover === "" ? {} : { cover: note.cover }),
@@ -454,14 +450,16 @@ function rowOfWithBody(note: CachedNote, now: Date, body: BodyFields): NoteRow {
   };
 }
 
-function timeOf(iso: string): number {
-  const time = Date.parse(iso);
-  return Number.isNaN(time) ? Number.NEGATIVE_INFINITY : time;
+function timeOf(mtime: number): number {
+  return Number.isFinite(mtime) && mtime > 0 ? mtime : Number.NEGATIVE_INFINITY;
 }
 
 /** 今年的写「12.12」，往年的带年份；解析不了的日期不显示。 */
-export function formatDay(iso: string, now: Date): string {
-  const date = new Date(iso);
+export function formatDay(mtime: number, now: Date): string {
+  if (!Number.isFinite(mtime) || mtime <= 0) {
+    return "";
+  }
+  const date = new Date(mtime);
   if (Number.isNaN(date.getTime()) || date.getFullYear() < 1970) {
     return "";
   }

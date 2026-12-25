@@ -5,7 +5,7 @@ import { LIBRARY_MENU_ITEMS, libraryMenuFor, libraryMenuPaths } from "./menu.ts"
 import type { LibraryMenu } from "./menu.ts";
 import { folderSelectionItem, noteSelectionItem } from "./selection.ts";
 
-const target: NoteTarget = { id: "n1", path: "工作/周一会议.md", baseMtime: 111 };
+const target: NoteTarget = { path: "工作/周一会议.md", baseMtime: 111 };
 
 function pairs(menu: LibraryMenu): [string, string][] {
   return menu.groups.flatMap((group) => group.items.map((item) => [item.id, item.label] as [string, string]));
@@ -131,8 +131,8 @@ test("空白区域菜单：新建 · 粘贴 │ 全选 · 全部折叠/展开 ·
 });
 
 test("多选菜单：不设标题或数量；三类多选都有剪切/复制/移动到/复制到/复制相对路径/删除，没有粘贴", () => {
-  const noteA = noteSelectionItem({ id: "n1", path: "工作/周一会议.md" });
-  const noteB = noteSelectionItem({ id: "n2", path: "学习/Go.md" });
+  const noteA = noteSelectionItem({ path: "工作/周一会议.md" });
+  const noteB = noteSelectionItem({ path: "学习/Go.md" });
   const folder = folderSelectionItem("工作/会议记录");
 
   for (const items of [
@@ -186,15 +186,15 @@ test("剪切与复制菜单：笔记/文件夹/多选都有剪切；空白与筛
     {
       kind: "multi",
       items: [
-        noteSelectionItem({ id: "n1", path: "工作/周一会议.md" }),
-        noteSelectionItem({ id: "n2", path: "学习/Go.md" }),
+        noteSelectionItem({ path: "工作/周一会议.md" }),
+        noteSelectionItem({ path: "学习/Go.md" }),
       ],
     },
     { kind: "multi", items: [folderSelectionItem("工作")] },
     {
       kind: "multi",
       items: [
-        noteSelectionItem({ id: "n1", path: "工作/周一会议.md" }),
+        noteSelectionItem({ path: "工作/周一会议.md" }),
         folderSelectionItem("工作"),
       ],
     },
@@ -227,7 +227,7 @@ test("剪切与复制菜单：笔记/文件夹/多选都有剪切；空白与筛
 
 test("多选删除是固定动作词「删除」，不随选中篇数带数字；单篇笔记仍只有单个删除", () => {
   const notes = [1, 2, 3].map((index) =>
-    noteSelectionItem({ id: `n${index}`, path: `笔记${index}.md` }),
+    noteSelectionItem({ path: `笔记${index}.md` }),
   );
   const menu = libraryMenuFor({ kind: "multi", items: notes });
   assert.deepEqual(menu.groups.at(-1)?.items.map((item) => [item.id, item.label]), [
@@ -321,8 +321,8 @@ test("菜单项带白名单图标：同动作跨对象一致，图标不改变�
     }
   }
 
-  const noteA = noteSelectionItem({ id: "n1", path: "工作/周一会议.md" });
-  const noteB = noteSelectionItem({ id: "n2", path: "学习/Go.md" });
+  const noteA = noteSelectionItem({ path: "工作/周一会议.md" });
+  const noteB = noteSelectionItem({ path: "学习/Go.md" });
   const folder = folderSelectionItem("工作/会议记录");
   assert.deepEqual(iconPairs(libraryMenuFor({ kind: "multi", items: [noteA, noteB] })), [
     ["cut", "scissors"],
@@ -366,8 +366,8 @@ test("菜单对象对应的库根相对路径：单对象一条，多选按选�
       kind: "multi",
       items: [
         folderSelectionItem("工作"),
-        noteSelectionItem({ id: "n1", path: "工作/周一会议.md" }),
-        noteSelectionItem({ id: "n2", path: "根.md" }),
+        noteSelectionItem({ path: "工作/周一会议.md" }),
+        noteSelectionItem({ path: "根.md" }),
       ],
     }),
     ["工作", "工作/周一会议.md", "根.md"],

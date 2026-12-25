@@ -21,7 +21,7 @@ func folderDeleteTargetOf(t *testing.T, s *Service, path string) DeleteItemTarge
 }
 
 func noteDeleteTargetOf(n note.Note) DeleteItemTarget {
-	return DeleteItemTarget{ID: n.ID, Path: n.Path, BaseMTime: n.MTime}
+	return DeleteItemTarget{Path: n.Path, BaseMTime: n.MTime}
 }
 
 func TestDeleteItemsDeletesFolderContentsAndCleansIndex(t *testing.T) {
@@ -58,9 +58,9 @@ func TestDeleteItemsDeletesFolderContentsAndCleansIndex(t *testing.T) {
 	if got := readFile(t, filepath.Join(root, "保留.md")); !strings.Contains(got, "保留") {
 		t.Errorf("survivor changed: %q", got)
 	}
-	paths, seen := snapshotServiceIndex(s)
-	if len(paths) != 1 || len(seen) != 1 || !slices.Equal(paths["keep"], []string{"保留.md"}) {
-		t.Errorf("index after folder delete: paths=%v seen=%v", paths, seen)
+	seen := snapshotServiceIndex(s)
+	if len(seen) != 1 || seen["保留.md"].Path != "保留.md" {
+		t.Errorf("index after folder delete: seen=%v", seen)
 	}
 	if got := listPaths(listed(t, s)); !slices.Equal(got, []string{"保留.md"}) {
 		t.Errorf("List paths after folder delete = %v, want only survivor", got)
@@ -91,7 +91,7 @@ func TestDeleteItemsProcessesFoldersFirstAndReportsTopMostOnly(t *testing.T) {
 		t.Fatalf("DeleteItems(mixed) = %+v, want ok", res)
 	}
 	data := res.Data.(DeleteItemsData)
-	wantDeleted := []DeletedItem{{Path: "工作", Kind: "folder"}, {ID: outside.ID, Path: "外部.md"}}
+	wantDeleted := []DeletedItem{{Path: "工作", Kind: "folder"}, {Path: "外部.md"}}
 	if !slices.Equal(data.Deleted, wantDeleted) {
 		t.Errorf("deleted = %v, want %v", data.Deleted, wantDeleted)
 	}
@@ -104,8 +104,8 @@ func TestDeleteItemsProcessesFoldersFirstAndReportsTopMostOnly(t *testing.T) {
 			t.Errorf("%s still exists: %v", rel, err)
 		}
 	}
-	if paths, seen := snapshotServiceIndex(s); len(paths) != 0 || len(seen) != 0 {
-		t.Errorf("index after mixed delete: paths=%v seen=%v, want empty", paths, seen)
+	if seen := snapshotServiceIndex(s); len(seen) != 0 {
+		t.Errorf("index after mixed delete: seen=%v, want empty", seen)
 	}
 	s.pollWatch()
 	if len(*events) != 0 {
@@ -120,7 +120,7 @@ func TestDeleteItemsFolderRejectsChangedFingerprint(t *testing.T) {
 	writeNote(t, root, "外部.md", "---\nid: c3\n---\n外部\n")
 	s := startWith(t, root)
 	list := listed(t, s)
-	pathsBefore, seenBefore := snapshotServiceIndex(s)
+	seenBefore := snapshotServiceIndex(s)
 	folder := folderDeleteTargetOf(t, s, "工作")
 	outside := noteDeleteTargetOf(findNote(t, list, "外部.md"))
 	// 确认后外部往目录里放了新文件：锁内重算指纹对不上，整批一篇不动。
@@ -145,7 +145,7 @@ func TestDeleteItemsFolderRejectsChangedFingerprint(t *testing.T) {
 			t.Errorf("%s is gone: %v", rel, err)
 		}
 	}
-	assertServiceIndexUnchanged(t, s, pathsBefore, seenBefore)
+	assertServiceIndexUnchanged(t, s, seenBefore)
 }
 
 func TestDeleteItemsFolderRejectsJunction(t *testing.T) {
@@ -225,7 +225,7 @@ func TestDeleteItemsFolderRollsBackWhenTrashRejected(t *testing.T) {
 		writeNote(t, root, "乙夹/二.md", "---\nid: b2\n---\n二\n")
 		s := startWith(t, root)
 		listed(t, s)
-		pathsBefore, seenBefore := snapshotServiceIndex(s)
+		seenBefore := snapshotServiceIndex(s)
 		first := folderDeleteTargetOf(t, s, "甲夹")
 		second := folderDeleteTargetOf(t, s, "乙夹")
 		trashDir := t.TempDir()
@@ -257,7 +257,7 @@ func TestDeleteItemsFolderRollsBackWhenTrashRejected(t *testing.T) {
 				t.Errorf("%s not restored: %v", rel, err)
 			}
 		}
-		assertServiceIndexUnchanged(t, s, pathsBefore, seenBefore)
+		assertServiceIndexUnchanged(t, s, seenBefore)
 	})
 }
 
@@ -267,7 +267,7 @@ func TestDeleteItemsFolderReportsRestoreConflict(t *testing.T) {
 	writeNote(t, root, "工作/乙/二.md", "---\nid: b2\n---\n二\n")
 	s := startWith(t, root)
 	listed(t, s)
-	pathsBefore, seenBefore := snapshotServiceIndex(s)
+	seenBefore := snapshotServiceIndex(s)
 	first := folderDeleteTargetOf(t, s, "工作/甲")
 	second := folderDeleteTargetOf(t, s, "工作/乙")
 	trashDir := t.TempDir()
@@ -304,7 +304,7 @@ func TestDeleteItemsFolderReportsRestoreConflict(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(root, "工作", "乙", "二.md")); err != nil {
 		t.Errorf("second folder changed: %v", err)
 	}
-	assertServiceIndexUnchanged(t, s, pathsBefore, seenBefore)
+	assertServiceIndexUnchanged(t, s, seenBefore)
 }
 
 func TestDeleteItemsRejectsBadFolderTargets(t *testing.T) {
@@ -320,7 +320,6 @@ func TestDeleteItemsRejectsBadFolderTargets(t *testing.T) {
 	cases := map[string]DeleteItemTarget{
 		"missing fingerprint": {Kind: "folder", Path: "工作"},
 		"empty path":          {Kind: "folder", Path: "", Fingerprint: "fp"},
-		"folder with id":      {Kind: "folder", Path: "工作", Fingerprint: "fp", ID: "x"},
 		"folder with mtime":   {Kind: "folder", Path: "工作", Fingerprint: "fp", BaseMTime: 1},
 		"unknown kind":        {Kind: "weird", Path: "工作", Fingerprint: "fp"},
 		"missing folder":      {Kind: "folder", Path: "没有", Fingerprint: "fp"},
@@ -364,12 +363,12 @@ func TestDeleteItemsFolderWireShape(t *testing.T) {
 	if string(b) != want {
 		t.Errorf("input wire = %s, want %s", b, want)
 	}
-	res := ok(DeleteItemsData{Deleted: []DeletedItem{{Path: "工作", Kind: "folder"}, {ID: "i", Path: "工作/一.md"}}})
+	res := ok(DeleteItemsData{Deleted: []DeletedItem{{Path: "工作", Kind: "folder"}, {Path: "工作/一.md"}}})
 	b, err = json.Marshal(res, wire)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want = `{"ok":true,"data":{"deleted":[{"id":"","path":"工作","kind":"folder"},{"id":"i","path":"工作/一.md"}]}}`
+	want = `{"ok":true,"data":{"deleted":[{"path":"工作","kind":"folder"},{"path":"工作/一.md"}]}}`
 	if string(b) != want {
 		t.Errorf("result wire = %s, want %s", b, want)
 	}

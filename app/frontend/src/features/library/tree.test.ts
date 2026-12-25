@@ -31,16 +31,13 @@ function noteRows(rows: TreeRow<{ path: string }>[]) {
   return rows.flatMap((row) => (row.kind === "note" ? [row] : []));
 }
 
-function note(path: string, updated = new Date(2026, 11, 1, 9).toISOString()): Note {
+function note(path: string, mtime = new Date(2026, 11, 1, 9).getTime()): Note {
   return {
-    id: `id-${path}`,
     path,
     title: path,
     tags: [],
     body: "",
-    created: updated,
-    updated,
-    mtime: 111,
+    mtime,
   };
 }
 
@@ -219,9 +216,9 @@ test("reveal 展开目标笔记的祖先，保留其他折叠并递增定位序�
 
 test("折叠与定位不改整库平铺顺序；筛选提示给所属目录，缩进有视觉上限", async () => {
   const source = [
-    note("工作/会议/周会.md", new Date(2026, 11, 10, 9).toISOString()),
-    note("根.md", new Date(2026, 11, 11, 9).toISOString()),
-    note("工作/直接.md", new Date(2026, 11, 9, 9).toISOString()),
+    note("工作/会议/周会.md", new Date(2026, 11, 10, 9).getTime()),
+    note("根.md", new Date(2026, 11, 11, 9).getTime()),
+    note("工作/直接.md", new Date(2026, 11, 9, 9).getTime()),
   ];
   const store = createLibraryStore(cacheOf(source), () => NOW);
   await store.load();

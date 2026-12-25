@@ -37,7 +37,6 @@ import {
   validCreateInput,
   validRelPath,
   validDeleteTarget,
-  targetKey,
   uniqueTargets,
   itemTargetsOf,
 } from "./directory-targets.ts";
@@ -73,7 +72,7 @@ export interface DirectoryRequests {
 /** 写操作成功后要同步的本地状态：笔记副本与写队列的本地成功目标映射。 */
 export interface DirectoryDeps {
   cache: Pick<NoteCache, "remove" | "add" | "rename" | "all">;
-  /** 只清这些路径对应的本地目标映射；同 id 的其他路径不受影响。 */
+  /** 只清这些路径对应的本地目标映射。 */
   invalidateTargets(paths: readonly string[]): void;
 }
 
@@ -240,7 +239,7 @@ export function createDirectory(
         return outcome;
       }
       const note = noteOf(outcome.data);
-      if (note === null || note.id === "" || !validRelPath(note.path)) {
+      if (note === null || !validRelPath(note.path)) {
         return failure();
       }
       deps.cache.add(note);
@@ -279,7 +278,7 @@ export function createDirectory(
       const items: DeleteItemTarget[] = targets.map((target) =>
         target.kind === "folder"
           ? { kind: "folder", path: target.path, fingerprint: target.fingerprint! }
-          : { id: target.id!, path: target.path, baseMtime: target.baseMtime! },
+          : { path: target.path, baseMtime: target.baseMtime! },
       );
       const requestedNotes = new Set<string>();
       const requestedFolders = new Set<string>();
@@ -287,7 +286,7 @@ export function createDirectory(
         if (item.kind === "folder") {
           requestedFolders.add(item.path);
         } else {
-          requestedNotes.add(targetKey(item.id!, item.path));
+          requestedNotes.add(item.path);
         }
       }
       const outcome = await run(requestGen, () =>
@@ -307,12 +306,12 @@ export function createDirectory(
             if (!pathWithinFolder(note.path, item.path)) {
               continue;
             }
-            deps.cache.remove(note.path, note.id);
+            deps.cache.remove(note.path);
             invalidated.push(note.path);
           }
           continue;
         }
-        deps.cache.remove(item.path, item.id);
+        deps.cache.remove(item.path);
         invalidated.push(item.path);
       }
       if (invalidated.length > 0) {
@@ -408,7 +407,7 @@ export function createDirectory(
       if (
         folders === null ||
         notes === null ||
-        notes.some((note) => note.id === "" || !validRelPath(note.path)) ||
+        notes.some((note) => !validRelPath(note.path)) ||
         (folders.length === 0 && notes.length === 0)
       ) {
         return failure();

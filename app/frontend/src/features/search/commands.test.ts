@@ -11,9 +11,9 @@ const commands: PaletteCommand[] = [
 ];
 
 const notes: PaletteNote[] = [
-  { id: "n1", title: "雪山" },
-  { id: "n2", title: "去雪山旅行" },
-  { id: "n3", title: "雪山之巅" },
+  { path: "a.md", title: "雪山" },
+  { path: "b.md", title: "去雪山旅行" },
+  { path: "c.md", title: "雪山之巅" },
 ];
 
 test("空查询列出全部命令并保持登记顺序，不列笔记", () => {
@@ -62,8 +62,8 @@ test("命令名完全匹配/前缀/包含优先于分类或关键词命中，同
 
 test("笔记只在有查询词时匹配标题，完全/前缀/包含依次优先，同分保留原顺序", () => {
   assert.deepEqual(
-    matchNotes(notes, "雪山").map((note) => note.id),
-    ["n1", "n3", "n2"],
+    matchNotes(notes, "雪山").map((note) => note.path),
+    ["a.md", "c.md", "b.md"],
   );
   assert.deepEqual(matchNotes(notes, "  "), []);
   assert.deepEqual(matchNotes(notes, "不存在"), []);
@@ -71,13 +71,13 @@ test("笔记只在有查询词时匹配标题，完全/前缀/包含依次优先
 
 test("面板结果命令在前、笔记在后，并带稳定 key 与分类", () => {
   const settingNotes: PaletteNote[] = [
-    { id: "n4", title: "设置" },
-    { id: "n5", title: "旧设置" },
+    { path: "d.md", title: "设置" },
+    { path: "e.md", title: "旧设置" },
   ];
   const rows = paletteRows(commands, settingNotes, "设置");
   assert.deepEqual(
     rows.map((row) => row.key),
-    ["command:open-settings", "note:n4", "note:n5"],
+    ["command:open-settings", "note:d.md", "note:e.md"],
   );
   // 命令里只有「打开设置」命中；笔记按标题完全/包含排序。
   assert.equal(rows[0]?.kind, "command");

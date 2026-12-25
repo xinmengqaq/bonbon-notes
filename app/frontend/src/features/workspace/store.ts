@@ -1,7 +1,7 @@
 import { noteKey } from "../../shared/target.ts";
 import type { NoteRef } from "../../shared/types.ts";
 
-/** 打开的页签按目标身份（path + id）区分；同 id 多份文件各开各的页签。 */
+/** 打开的页签按路径区分；不同路径各开各的页签。 */
 export interface WorkspaceState {
   tabs: NoteRef[];
   active: NoteRef | null;
@@ -15,7 +15,7 @@ export interface WorkspaceStore {
   activate(key: string): void;
   /** 关掉一个页签；关的是当前页就选它右边那篇，没有就选左边。 */
   close(key: string): void;
-  /** 同一身份显式改名：保留原页签位置与选中态，不按 id 配对。 */
+  /** 同一路径显式改名：保留原页签位置与选中态，不跨路径配对。 */
   rename(previous: NoteRef, next: NoteRef): void;
   subscribe(listener: () => void): () => void;
 }

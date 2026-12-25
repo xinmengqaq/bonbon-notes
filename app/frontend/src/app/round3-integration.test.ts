@@ -79,13 +79,10 @@ function fakeSource(): EventSource & { emit(payload: unknown): void } {
 
 function note(overrides: Partial<Note> = {}): Note {
   return {
-    id: "n1",
     title: "四月",
     path: "四月.md",
     tags: [],
     body: "V1",
-    created: "2026-12-01T09:00:00Z",
-    updated: "2026-12-01T09:00:00Z",
     mtime: 111,
     ...overrides,
   };
@@ -115,7 +112,7 @@ interface Fixture {
 
 function backendSave(disk: Map<string, Note>, input: SaveInput): Outcome<Note> {
   const current = disk.get(input.path);
-  if (current === undefined || current.id !== input.id) {
+  if (current === undefined) {
     return { ok: false, code: 1001, message: messageOf(1001) };
   }
   if (current.mtime !== input.baseMtime) {
@@ -125,7 +122,6 @@ function backendSave(disk: Map<string, Note>, input: SaveInput): Outcome<Note> {
     ...current,
     body: input.body,
     mtime: current.mtime + 111,
-    updated: "2026-12-02T09:00:00Z",
   };
   disk.set(next.path, next);
   return { ok: true, data: next };
@@ -133,7 +129,7 @@ function backendSave(disk: Map<string, Note>, input: SaveInput): Outcome<Note> {
 
 function backendUpdateMeta(disk: Map<string, Note>, input: MetaInput): Outcome<Note> {
   const current = disk.get(input.path);
-  if (current === undefined || current.id !== input.id) {
+  if (current === undefined) {
     return { ok: false, code: 1001, message: messageOf(1001) };
   }
   if (current.mtime !== input.baseMtime) {
@@ -142,7 +138,6 @@ function backendUpdateMeta(disk: Map<string, Note>, input: MetaInput): Outcome<N
   let next = {
     ...current,
     mtime: current.mtime + 111,
-    updated: "2026-12-02T09:00:00Z",
     ...(input.tags === undefined ? {} : { tags: [...input.tags] }),
   };
   if (input.title !== undefined && input.title !== current.title) {
@@ -167,7 +162,7 @@ function fixture(initial: Note[]): Fixture {
   let metaImpl = (input: MetaInput) => backendUpdateMeta(disk, input);
   let removeImpl = (input: NoteRefInput): Outcome<unknown> => {
     const current = disk.get(input.path);
-    if (current === undefined || current.id !== input.id) {
+    if (current === undefined) {
       return { ok: false, code: 1001, message: messageOf(1001) };
     }
     if (current.mtime !== input.baseMtime) {
@@ -177,7 +172,6 @@ function fixture(initial: Note[]): Fixture {
     return { ok: true, data: null };
   };
   const createImpl = (input: MetaInput): Outcome<Note> => {
-    const id = `new${creates.length}`;
     const title = input.title ?? "新";
     let path = `${title}.md`;
     let index = 2;
@@ -186,7 +180,6 @@ function fixture(initial: Note[]): Fixture {
       index += 1;
     }
     const created = note({
-      id,
       title,
       path,
       tags: input.tags === undefined ? [] : [...input.tags],
@@ -233,11 +226,10 @@ function fixture(initial: Note[]): Fixture {
     targetValid: (target) => {
       const resolved = mutations.resolveTarget(target);
       return (
-        resolved.id !== "" &&
         resolved.path !== "" &&
         Number.isFinite(resolved.baseMtime) &&
         resolved.baseMtime > 0 &&
-        cache.confirmed({ id: resolved.id, path: resolved.path }) !== undefined
+        cache.confirmed({ path: resolved.path }) !== undefined
       );
     },
     previewReferenced: (url) => editor.usesImage(url),
@@ -287,8 +279,8 @@ function fixture(initial: Note[]): Fixture {
       return reloadDiskNote(cache, ref);
     },
     migrateSavedAs: (previous, created) => {
-      const prevRef = { id: previous.id, path: previous.path };
-      const nextRef = { id: created.id, path: created.path };
+      const prevRef = { path: previous.path };
+      const nextRef = { path: created.path };
       image.retarget(prevRef, targetOfNote(created));
       workspace.rename(prevRef, nextRef);
       editor.rename(prevRef, nextRef);
@@ -298,31 +290,31 @@ function fixture(initial: Note[]): Fixture {
       }
     },
     applyReloaded: (previous, latest) => {
-      const prevRef = { id: previous.id, path: previous.path };
-      const nextRef = { id: latest.id, path: latest.path };
-      if (prevRef.id !== nextRef.id || prevRef.path !== nextRef.path) {
+      const prevRef = { path: previous.path };
+      const nextRef = { path: latest.path };
+      if (prevRef.path !== nextRef.path) {
         workspace.rename(prevRef, nextRef);
         editor.rename(prevRef, nextRef);
       }
       editor.setBody(nextRef, image.toDisplay(latest.body));
     },
     applyDiscarded: (previous, latest) => {
-      const prevRef = { id: previous.id, path: previous.path };
+      const prevRef = { path: previous.path };
       image.cancelTarget(prevRef);
-      mutations.invalidateTargets(previous.id);
+      mutations.invalidateTargets([previous.path]);
       if (latest === null) {
-        cache.remove(prevRef.path, prevRef.id);
+        cache.remove(prevRef.path);
         editor.forget(prevRef);
         workspace.close(noteKey(prevRef));
         return;
       }
-      const nextRef = { id: latest.id, path: latest.path };
-      if (nextRef.id !== prevRef.id || nextRef.path !== prevRef.path) {
+      const nextRef = { path: latest.path };
+      if (nextRef.path !== prevRef.path) {
         image.cancelTarget(nextRef);
       }
       cache.add(latest);
-      if (nextRef.id !== prevRef.id || nextRef.path !== prevRef.path) {
-        cache.remove(prevRef.path, prevRef.id);
+      if (nextRef.path !== prevRef.path) {
+        cache.remove(prevRef.path);
         workspace.rename(prevRef, nextRef);
         editor.rename(prevRef, nextRef);
       }
@@ -361,20 +353,14 @@ function fixture(initial: Note[]): Fixture {
   };
 }
 
-function parseRef(key: string): { id: string; path: string } | null {
-  const cut = key.indexOf("|");
-  if (cut <= 0) {
-    return null;
-  }
-  const path = key.slice(0, cut);
-  const id = key.slice(cut + 1);
-  return path === "" || id === "" ? null : { id, path };
+function parseRef(key: string): { path: string } | null {
+  return key === "" ? null : { path: key };
 }
 
 test("#1 场景②：有草稿时合法改标题/标签响应推进目标版本与新路径，D 随后正常保存不冲突", async () => {
   const f = fixture([note()]);
   await f.cache.load();
-  const ref = { id: "n1", path: "四月.md" };
+  const ref = { path: "四月.md" };
   f.editor.setBody(ref, "本地草稿 D");
   f.autosave.touch(targetOfNote(f.cache.confirmed(ref)!));
   assert.equal(f.autosave.phaseOf(noteKey(ref)), "dirty");
@@ -422,7 +408,7 @@ test("#1 场景②：有草稿时合法改标题/标签响应推进目标版本�
 test("#1 场景①：元数据响应带外部正文 V2 时拒绝推进，保留草稿与磁盘结果并进入 #6", async () => {
   const f = fixture([note()]);
   await f.cache.load();
-  const ref = { id: "n1", path: "四月.md" };
+  const ref = { path: "四月.md" };
   const target = targetOfNote(f.cache.confirmed(ref)!);
   f.editor.setBody(ref, "本地草稿 D");
   f.autosave.touch(target);
@@ -458,7 +444,7 @@ test("#1 场景①：元数据响应带外部正文 V2 时拒绝推进，保留�
 test("#1 场景④：已发生 2004 后再改元数据，冲突不解除且不允许用旧基线覆盖", async () => {
   const f = fixture([note()]);
   await f.cache.load();
-  const ref = { id: "n1", path: "四月.md" };
+  const ref = { path: "四月.md" };
   const target = targetOfNote(f.cache.confirmed(ref)!);
   f.editor.setBody(ref, "本地草稿 D");
   f.autosave.touch(target);
@@ -498,7 +484,7 @@ test("#1 场景④：已发生 2004 后再改元数据，冲突不解除且不�
 test("#1 场景③：提交 D1 后继续输入 D2，D1 成功只确认 D1，D2 仍脏并随后保存", async () => {
   const f = fixture([note()]);
   await f.cache.load();
-  const ref = { id: "n1", path: "四月.md" };
+  const ref = { path: "四月.md" };
   const target = targetOfNote(f.cache.confirmed(ref)!);
   let release!: (outcome: Outcome<Note>) => void;
   const gate = new Promise<Outcome<Note>>((resolve) => {
@@ -523,7 +509,6 @@ test("#1 场景③：提交 D1 后继续输入 D2，D1 成功只确认 D1，D2 �
   f.editor.setBody(ref, "D2");
   f.autosave.touch(target);
   const savedD1 = backendSave(f.disk, {
-    id: "n1",
     path: "四月.md",
     body: "D1",
     baseMtime: 111,
@@ -549,7 +534,7 @@ test("#1 场景③：提交 D1 后继续输入 D2，D1 成功只确认 D1，D2 �
 test("#1 在途失败只撤本次乐观副本，不回退新编辑也不推进基线", async () => {
   const f = fixture([note()]);
   await f.cache.load();
-  const ref = { id: "n1", path: "四月.md" };
+  const ref = { path: "四月.md" };
   const target = targetOfNote(f.cache.confirmed(ref)!);
   let release!: (outcome: Outcome<Note>) => void;
   const gate = new Promise<Outcome<Note>>((resolve) => {
@@ -587,7 +572,7 @@ test("#1 图片比较用 toDisk 映射后的磁盘正文：显示协议地址不
   const initial = note({ body: "![图](media/2026/a.png)" });
   const f = fixture([initial]);
   await f.cache.load();
-  const ref = { id: "n1", path: "四月.md" };
+  const ref = { path: "四月.md" };
 
   f.editor.setBody(ref, "![图](http://media.localhost/media/2026/a.png)");
   assert.equal(f.autosave.phaseOf(noteKey(ref)), "saved", "显示地址映射回相对正文后与基线一致");
@@ -610,7 +595,7 @@ test("#1 图片比较用 toDisk 映射后的磁盘正文：显示协议地址不
 test("#4 输入后立即删除：删除前保存最新草稿，删除请求使用新版本，回收后清理关联状态", async () => {
   const f = fixture([note()]);
   await f.cache.load();
-  const ref = { id: "n1", path: "四月.md" };
+  const ref = { path: "四月.md" };
   const target = targetOfNote(f.cache.confirmed(ref)!);
   f.editor.setBody(ref, "最新正文");
   f.autosave.touch(target);
@@ -646,7 +631,7 @@ test("#4 输入后立即删除：删除前保存最新草稿，删除请求使�
 test("#4 保存成功但回收失败：保留最新已保存笔记并允许重新删除，不提前 forget", async () => {
   const f = fixture([note()]);
   await f.cache.load();
-  const ref = { id: "n1", path: "四月.md" };
+  const ref = { path: "四月.md" };
   const target = targetOfNote(f.cache.confirmed(ref)!);
   f.editor.setBody(ref, "最新正文");
   f.autosave.touch(target);
@@ -658,7 +643,7 @@ test("#4 保存成功但回收失败：保留最新已保存笔记并允许重�
       return { ok: false, code: 5002, message: messageOf(5002) };
     }
     const current = f.disk.get(input.path);
-    if (current === undefined || current.id !== input.id) {
+    if (current === undefined) {
       return { ok: false, code: 1001, message: messageOf(1001) };
     }
     if (current.mtime !== input.baseMtime) {
@@ -700,8 +685,8 @@ test("#4 保存成功但回收失败：保留最新已保存笔记并允许重�
 });
 
 test("#4 无关 B 笔记保存失败不阻塞已保存的 A 删除", async () => {
-  const a = note({ id: "a", title: "A", path: "A.md", body: "旧A" });
-  const b = note({ id: "b", title: "B", path: "B.md", body: "旧B" });
+  const a = note({ title: "A", path: "A.md", body: "旧A" });
+  const b = note({ title: "B", path: "B.md", body: "旧B" });
   const f = fixture([a, b]);
   await f.cache.load();
   f.setSave((input) =>
@@ -709,8 +694,8 @@ test("#4 无关 B 笔记保存失败不阻塞已保存的 A 删除", async () =>
       ? { ok: false, code: 2002, message: "B 写不进去" }
       : backendSave(f.disk, input),
   );
-  const refA = { id: "a", path: "A.md" };
-  const refB = { id: "b", path: "B.md" };
+  const refA = { path: "A.md" };
+  const refB = { path: "B.md" };
   f.editor.setBody(refB, "新B");
   f.autosave.touch(targetOfNote(f.cache.confirmed(refB)!));
   for (const wait of [1500, 1500, 3000, 6000]) {
@@ -745,11 +730,11 @@ test("#4 无关 B 笔记保存失败不阻塞已保存的 A 删除", async () =>
   assert.equal(f.autosave.listFailures()[0]?.key, noteKey(refB));
 });
 
-test("#6 外改冲突另存新笔记：新笔记正文/标签/原文件不变，原冲突迁到新 ID/路径", async () => {
+test("#6 外改冲突另存新笔记：新笔记正文/标签/原文件不变，原冲突迁到新路径", async () => {
   const initial = note({ tags: ["旧标签"], body: "V1" });
   const f = fixture([initial]);
   await f.cache.load();
-  const ref = { id: "n1", path: "四月.md" };
+  const ref = { path: "四月.md" };
   const target = targetOfNote(f.cache.confirmed(ref)!);
   f.editor.setBody(ref, "本地草稿 D");
   f.autosave.touch(target);
@@ -765,12 +750,12 @@ test("#6 外改冲突另存新笔记：新笔记正文/标签/原文件不变，
   assert.deepEqual(f.creates[0]?.tags, ["旧标签"]);
   assert.equal(f.creates[0]?.title, "四月");
   assert.equal(f.disk.get("四月.md")?.body, "外部 V2", "原文件不被修改");
-  const created = [...f.cache.all()].find((n) => n.id.startsWith("new"));
+  const created = [...f.cache.all()].find((n) => n.path !== "四月.md");
   assert.notEqual(created, undefined);
   assert.equal(created?.path, "四月 (2).md");
   assert.equal(f.autosave.hasConflict(noteKey(ref)), false);
-  assert.equal(f.autosave.hasConflict(noteKey({ id: created!.id, path: created!.path })), false);
-  assert.equal(f.autosave.phaseOf(noteKey({ id: created!.id, path: created!.path })), "saved");
+  assert.equal(f.autosave.hasConflict(noteKey({ path: created!.path })), false);
+  assert.equal(f.autosave.phaseOf(noteKey({ path: created!.path })), "saved");
   assert.equal(f.cache.get(created!.path)?.body, "本地草稿 D");
 });
 
@@ -778,7 +763,7 @@ test("#6 外改冲突另存带图片：另存提交 toDisk 相对路径正文，
   const initial = note({ body: "V1" });
   const f = fixture([initial]);
   await f.cache.load();
-  const ref = { id: "n1", path: "四月.md" };
+  const ref = { path: "四月.md" };
   const target = targetOfNote(f.cache.confirmed(ref)!);
   const display = "![图](http://media.localhost/media/2026/a.png) 本地";
   f.editor.setBody(ref, display);
@@ -789,10 +774,10 @@ test("#6 外改冲突另存带图片：另存提交 toDisk 相对路径正文，
 
   assert.equal(await f.autosave.saveAs(), true);
   assert.equal(f.creates[0]?.body, "![图](media/2026/a.png) 本地");
-  const created = [...f.cache.all()].find((n) => n.id.startsWith("new"));
+  const created = [...f.cache.all()].find((n) => n.path !== "四月.md");
   assert.notEqual(created, undefined);
   assert.equal(created?.body, "![图](media/2026/a.png) 本地");
-  const newRef = { id: created!.id, path: created!.path };
+  const newRef = { path: created!.path };
   assert.equal(f.editor.bodyOf(newRef), display);
   assert.equal(f.autosave.phaseOf(noteKey(newRef)), "saved");
   // 重开新笔记时按显示格式转换，图片协议地址可用。
@@ -803,10 +788,10 @@ test("#6 外改冲突另存带图片：另存提交 toDisk 相对路径正文，
   assert.equal(f.disk.get("四月.md")?.body, "外部 V2", "原文件不被修改");
 });
 
-test("#6 外删冲突另存：另存成功后登记新 ID/路径；原路径保持消失", async () => {
+test("#6 外删冲突另存：另存成功后登记新笔记与自动保存状态", async () => {
   const f = fixture([note()]);
   await f.cache.load();
-  const ref = { id: "n1", path: "四月.md" };
+  const ref = { path: "四月.md" };
   const target = targetOfNote(f.cache.confirmed(ref)!);
   f.editor.setBody(ref, "可抢救草稿");
   f.autosave.touch(target);
@@ -817,12 +802,12 @@ test("#6 外删冲突另存：另存成功后登记新 ID/路径；原路径保�
   assert.equal(f.disk.has("四月.md"), false, "外删后不会自动重建原文件");
 
   assert.equal(await f.autosave.saveAs(), true);
-  const created = [...f.cache.all()].find((n) => n.id.startsWith("new"));
+  const created = [...f.cache.all()].find((n) => n.body === "可抢救草稿");
   assert.notEqual(created, undefined);
   assert.equal(created?.body, "可抢救草稿");
   assert.equal(f.autosave.hasConflict(noteKey(ref)), false);
   assert.equal(
-    f.autosave.phaseOf(noteKey({ id: created!.id, path: created!.path })),
+    f.autosave.phaseOf(noteKey({ path: created!.path })),
     "saved",
   );
 });
@@ -830,7 +815,7 @@ test("#6 外删冲突另存：另存成功后登记新 ID/路径；原路径保�
 test("#6 重载最新磁盘版本：丢弃本地草稿并更新缓存/编辑器，读取磁盘又有变化的最新正文", async () => {
   const f = fixture([note()]);
   await f.cache.load();
-  const ref = { id: "n1", path: "四月.md" };
+  const ref = { path: "四月.md" };
   const target = targetOfNote(f.cache.confirmed(ref)!);
   f.editor.setBody(ref, "本地草稿 D");
   f.autosave.touch(target);
@@ -848,13 +833,13 @@ test("#6 重载最新磁盘版本：丢弃本地草稿并更新缓存/编辑器�
   assert.equal(f.disk.get("四月.md")?.body, "磁盘 V3");
 });
 
-test("#2 重载只接受请求路径：同 id 的 b.md 不会被接收为 a.md 的草稿/页签迁移", async () => {
-  const a = note({ id: "same", path: "a.md", title: "A", body: "a旧", mtime: 111 });
-  const b = note({ id: "same", path: "b.md", title: "B", body: "b旧", mtime: 111 });
+test("#2 重载只接受请求路径：b.md 不会被接收为 a.md 的草稿/页签迁移", async () => {
+  const a = note({ path: "a.md", title: "A", body: "a旧", mtime: 111 });
+  const b = note({ path: "b.md", title: "B", body: "b旧", mtime: 111 });
   const f = fixture([a, b]);
   await f.cache.load();
-  const refA = { id: "same", path: "a.md" };
-  const refB = { id: "same", path: "b.md" };
+  const refA = { path: "a.md" };
+  const refB = { path: "b.md" };
   const targetA = targetOfNote(f.cache.confirmed(refA)!);
   f.workspace.open(refA);
   f.editor.setBody(refA, "A 本地草稿");
@@ -875,7 +860,7 @@ test("#2 重载只接受请求路径：同 id 的 b.md 不会被接收为 a.md �
 test("#5 明确放弃外部冲突：重载最新磁盘更新副本/编辑器，后续保存用新版本", async () => {
   const f = fixture([note()]);
   await f.cache.load();
-  const ref = { id: "n1", path: "四月.md" };
+  const ref = { path: "四月.md" };
   const key = noteKey(ref);
   f.editor.setBody(ref, "本地草稿 D");
   f.autosave.touch(targetOfNote(f.cache.confirmed(ref)!));
@@ -904,7 +889,7 @@ test("#5 明确放弃外部冲突：重载最新磁盘更新副本/编辑器，�
 test("#5 放弃时文件已不存在：清掉缓存行/草稿/页签，不回填旧正文", async () => {
   const f = fixture([note()]);
   await f.cache.load();
-  const ref = { id: "n1", path: "四月.md" };
+  const ref = { path: "四月.md" };
   const key = noteKey(ref);
   f.workspace.open(ref);
   f.editor.setBody(ref, "本地草稿 D");
@@ -929,7 +914,7 @@ test("#6 另存时原封面读取失败：不创建无封面新笔记，保留�
   const initial = note({ cover: "covers/四月.png" });
   const f = fixture([initial]);
   await f.cache.load();
-  const ref = { id: "n1", path: "四月.md" };
+  const ref = { path: "四月.md" };
   const key = noteKey(ref);
   f.editor.setBody(ref, "本地草稿 D");
   f.autosave.touch(targetOfNote(f.cache.confirmed(ref)!));
@@ -972,7 +957,7 @@ test("#6 另存时原封面读取失败：不创建无封面新笔记，保留�
 test("#7 删除请求在途时继续编辑：回收成功后保留新草稿并转入缺失冲突，不清页签/草稿", async () => {
   const f = fixture([note()]);
   await f.cache.load();
-  const ref = { id: "n1", path: "四月.md" };
+  const ref = { path: "四月.md" };
   const key = noteKey(ref);
   f.workspace.open(ref);
   f.editor.setBody(ref, "删除前正文");
@@ -1034,7 +1019,7 @@ test("#7 删除请求在途时继续编辑：回收成功后保留新草稿并�
 test("#6 外部移除保留已完成图片草稿：仍按缺失冲突另存提交相对路径正文", async () => {
   const f = fixture([note()]);
   await f.cache.load();
-  const ref = { id: "n1", path: "四月.md" };
+  const ref = { path: "四月.md" };
   const target = targetOfNote(f.cache.confirmed(ref)!);
   const item = createImageDraft(new File(["image"], "a.png", { type: "image/png" }));
   assert.equal(await f.image.upload(target, item), "done");
@@ -1054,8 +1039,8 @@ test("#6 外部移除保留已完成图片草稿：仍按缺失冲突另存提�
     leaveEditor: () => {},
     prepareBody: () => {},
   });
-  source.emit({ kind: "removed", gen: 1, id: "n1", path: "四月.md" });
-  assert.equal(f.cache.get("四月.md")?.id, "n1");
+  source.emit({ kind: "removed", gen: 1, path: "四月.md" });
+  assert.equal(f.cache.get("四月.md")?.body, "V1");
   await f.timers.advance(1500);
 
   assert.equal(f.autosave.failure()?.kind, "missing");
@@ -1066,10 +1051,10 @@ test("#6 外部移除保留已完成图片草稿：仍按缺失冲突另存提�
 
   assert.equal(await f.autosave.saveAs(), true);
   assert.equal(f.creates.at(-1)?.body, "![图](media/2026/upload.png) 本地");
-  const created = [...f.cache.all()].find((item) => item.id.startsWith("new"));
+  const created = [...f.cache.all()].find((item) => item.body.includes("media/2026/upload.png"));
   assert.notEqual(created, undefined);
   assert.equal(created?.body, "![图](media/2026/upload.png) 本地");
-  const newRef = { id: created!.id, path: created!.path };
+  const newRef = { path: created!.path };
   assert.equal(f.editor.bodyOf(newRef), display);
   assert.equal(f.autosave.phaseOf(noteKey(newRef)), "saved");
   off();
@@ -1078,7 +1063,7 @@ test("#6 外部移除保留已完成图片草稿：仍按缺失冲突另存提�
 test("#7 删除请求在途时写入含已完成图片的新草稿：回收成功仍保留草稿并另存相对路径", async () => {
   const f = fixture([note()]);
   await f.cache.load();
-  const ref = { id: "n1", path: "四月.md" };
+  const ref = { path: "四月.md" };
   const key = noteKey(ref);
   f.workspace.open(ref);
   f.editor.setBody(ref, "删除前正文");

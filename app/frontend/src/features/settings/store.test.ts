@@ -624,6 +624,139 @@ test("取消或失败后下一次下载可启动，旧 done 路径不残留", as
   assert.equal(openCalls, 1);
 });
 
+test("启动检查只运行一次，发现新版本才提示，查看直接进入关于页且不重查", async () => {
+  const gate = deferred<UpdateCheckResult>();
+  let calls = 0;
+  const store = createSettingsStore({
+    repoUrl: "https://github.com/acme/tangzhi",
+    getPlatform: async () => ({
+      ok: true,
+      data: { os: "Windows 11", version: "10.0.26200", arch: "amd64" },
+    }),
+    checkUpdate: async (_repoUrl, arch) => {
+      calls += 1;
+      assert.equal(arch, "amd64");
+      return gate.promise;
+    },
+  });
+
+  const first = store.checkStartupUpdate();
+  const second = store.checkStartupUpdate();
+  await flushTasks();
+  assert.equal(calls, 1);
+  assert.equal(store.get().notice, null);
+
+  gate.resolve({
+    status: "available",
+    version: "0.2.0",
+    url: "https://github.com/acme/tangzhi/releases/tag/v0.2.0",
+    installer: INSTALLER,
+  });
+  await Promise.all([first, second]);
+  assert.deepEqual(store.get().notice, {
+    version: "0.2.0",
+    url: "https://github.com/acme/tangzhi/releases/tag/v0.2.0",
+    installer: INSTALLER,
+  });
+
+  await store.checkStartupUpdate();
+  assert.equal(calls, 1);
+  store.openUpdateFromNotice();
+  assert.equal(store.get().open, true);
+  assert.equal(store.get().tab, "about");
+  assert.equal(store.get().notice, null);
+  assert.deepEqual(store.get().update, {
+    status: "available",
+    version: "0.2.0",
+    url: "https://github.com/acme/tangzhi/releases/tag/v0.2.0",
+    installer: INSTALLER,
+  });
+  assert.equal(calls, 1);
+});
+
+test("启动检查失败、已是最新或抛错都不显示提示，手动检查会跳过启动检查", async () => {
+  for (const result of [{ status: "latest" }, { status: "failed" }] as UpdateCheckResult[]) {
+    const store = createSettingsStore({
+      repoUrl: "https://github.com/acme/tangzhi",
+      checkUpdate: async () => result,
+    });
+    await store.checkStartupUpdate();
+    assert.equal(store.get().notice, null);
+  }
+
+  const throwing = createSettingsStore({
+    repoUrl: "https://github.com/acme/tangzhi",
+    checkUpdate: async () => {
+      throw new Error("boom");
+    },
+  });
+  await throwing.checkStartupUpdate();
+  assert.equal(throwing.get().notice, null);
+
+  let checks = 0;
+  const manual = createSettingsStore({
+    repoUrl: "https://github.com/acme/tangzhi",
+    checkUpdate: async () => {
+      checks += 1;
+      return { status: "latest" };
+    },
+  });
+  await manual.checkUpdate();
+  await manual.checkStartupUpdate();
+  assert.equal(checks, 1);
+  assert.equal(manual.get().notice, null);
+});
+
+test("设置打开后启动检查不弹提示；打开设置会收起已有提示，关闭可手动收起", async () => {
+  const gate = deferred<UpdateCheckResult>();
+  const pendingStore = createSettingsStore({
+    repoUrl: "https://github.com/acme/tangzhi",
+    checkUpdate: () => gate.promise,
+  });
+  const pending = pendingStore.checkStartupUpdate();
+  pendingStore.open();
+  gate.resolve({
+    status: "available",
+    version: "0.2.0",
+    url: "https://github.com/acme/tangzhi/releases/tag/v0.2.0",
+    installer: null,
+  });
+  await pending;
+  assert.equal(pendingStore.get().open, true);
+  assert.equal(pendingStore.get().notice, null);
+  assert.deepEqual(pendingStore.get().update, { status: "idle" });
+
+  const shown = createSettingsStore({
+    repoUrl: "https://github.com/acme/tangzhi",
+    checkUpdate: async () => ({
+      status: "available",
+      version: "0.2.0",
+      url: "https://github.com/acme/tangzhi/releases/tag/v0.2.0",
+      installer: null,
+    }),
+  });
+  await shown.checkStartupUpdate();
+  assert.notEqual(shown.get().notice, null);
+  shown.dismissUpdateNotice();
+  assert.equal(shown.get().notice, null);
+
+  await shown.checkStartupUpdate();
+  assert.equal(shown.get().notice, null);
+  const fresh = createSettingsStore({
+    repoUrl: "https://github.com/acme/tangzhi",
+    checkUpdate: async () => ({
+      status: "available",
+      version: "0.2.0",
+      url: "https://github.com/acme/tangzhi/releases/tag/v0.2.0",
+      installer: null,
+    }),
+  });
+  await fresh.checkStartupUpdate();
+  assert.notEqual(fresh.get().notice, null);
+  fresh.open();
+  assert.equal(fresh.get().notice, null);
+});
+
 test("打开安装包失败清掉 done 且不可重复打开；连续双击只调用一次", async () => {
   const openGate = deferred<Outcome<unknown>>();
   let openCalls = 0;

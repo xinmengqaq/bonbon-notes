@@ -12,7 +12,7 @@ export interface EditorStore {
   setMode(mode: EditorMode): void;
   /** 这一目标有没有本地草稿：打开页签时据此决定要不要把磁盘正文换成显示格式。 */
   hasDraft(ref: NoteRef): boolean;
-  /** 删除成功后丢掉指定目标的草稿；同 id 的其他路径不动。 */
+  /** 删除成功后丢掉指定路径的草稿；其他路径不动。 */
   forget(ref: NoteRef): void;
   /** 同一身份显式改名：把草稿移到新路径键，正文保留。 */
   rename(previous: NoteRef, next: NoteRef): void;
@@ -28,7 +28,7 @@ export interface EditorStore {
 export type ImageReferenceMatcher = (body: string, url: string) => boolean;
 
 /**
- * 正在编辑的正文，每篇一份、按目标身份（path + id）存。
+ * 正在编辑的正文，每篇一份、按路径存。
  * 关闭页签不删草稿：autosave 还要用它把没保存的正文落盘。
  */
 export function createEditorStore(
@@ -182,9 +182,12 @@ export interface NoteStamp {
   time: string;
 }
 
-/** 纸面头部的日期与时间；时间来自 Note.updated，解析不了就留空。 */
-export function formatStamp(iso: string, now: Date = new Date()): NoteStamp {
-  const date = new Date(iso);
+/** 纸面头部的日期与时间；时间来自文件 mtime（Unix 毫秒），解析不了就留空。 */
+export function formatStamp(mtime: number, now: Date = new Date()): NoteStamp {
+  if (!Number.isFinite(mtime) || mtime <= 0) {
+    return { day: "", time: "" };
+  }
+  const date = new Date(mtime);
   if (Number.isNaN(date.getTime()) || date.getFullYear() < 1970) {
     return { day: "", time: "" };
   }

@@ -16,6 +16,7 @@ import (
 
 	"tangzhi/internal/boot"
 	"tangzhi/internal/errs"
+	"tangzhi/internal/library"
 	"tangzhi/internal/note"
 	"tangzhi/internal/txn"
 )
@@ -37,16 +38,26 @@ func installSync(t *testing.T, step string, fn func()) *bool {
 
 func setupSaveWithCover(t *testing.T) (*Service, string, note.Note, string, []byte) {
 	t.Helper()
-	s, root, n := setupSave(t)
-	coverPath := filepath.Join(root, "covers", "7f3a2c.webp")
+	root := t.TempDir()
+	coverRel := library.CoversDir + "/cover.webp"
+	coverPath := filepath.Join(root, filepath.FromSlash(coverRel))
 	coverData := coverPNG(t, 4, 4, true)
 	if err := writeBytes(coverPath, coverData, 0o666); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chtimes(coverPath, time.UnixMilli(n.MTime), time.UnixMilli(n.MTime)); err != nil {
-		t.Fatal(err)
-	}
-	return s, root, n, coverPath, coverData
+	writeNote(t, root, "notes/三月.md", "---\n"+
+		"id: 7f3a2c\n"+
+		"cover: "+coverRel+"\n"+
+		"created: 2026-12-01T09:00:00Z\n"+
+		"updated: 2026-12-11T14:20:00Z\n"+
+		"tags: [日记, 家里]\n"+
+		"---\n\n旧正文\n")
+	notePath := filepath.Join(root, "notes", "三月.md")
+	old := time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)
+	setMTime(t, notePath, old)
+	setMTime(t, coverPath, old)
+	s := startWith(t, root)
+	return s, root, findNote(t, listed(t, s), "notes/三月.md"), coverPath, coverData
 }
 
 func replaceFileAt(t *testing.T, path, content string, keepTime time.Time) {
@@ -88,17 +99,17 @@ func TestDeleteSyncCoverReplacedRestoresAndRetries(t *testing.T) {
 	if got := readFile(t, notePath); !strings.Contains(got, "旧正文") {
 		t.Errorf("note changed after rejected delete: %q", got)
 	}
-	paths, _ := snapshotServiceIndex(s)
-	if !slices.Equal(paths[n.ID], []string{"notes/三月.md"}) {
-		t.Errorf("index changed after rejected delete: %v", paths)
+	seen := snapshotServiceIndex(s)
+	if _, ok := seen["notes/三月.md"]; !ok {
+		t.Errorf("index changed after rejected delete: %v", seen)
 	}
 
 	if res := s.Delete(refOf(s, n)); !res.OK {
 		t.Fatalf("retry Delete() = %+v, want success", res)
 	}
-	paths, _ = snapshotServiceIndex(s)
-	if len(paths) != 0 {
-		t.Errorf("index after retry delete = %v, want empty", paths)
+	seen = snapshotServiceIndex(s)
+	if len(seen) != 0 {
+		t.Errorf("index after retry delete = %v, want empty", seen)
 	}
 	for _, p := range []string{notePath, coverPath} {
 		if _, err := os.Stat(p); !errors.Is(err, os.ErrNotExist) {
@@ -108,7 +119,7 @@ func TestDeleteSyncCoverReplacedRestoresAndRetries(t *testing.T) {
 }
 
 func TestDeleteSyncNoteReplacedRestoresAndRetries(t *testing.T) {
-	for _, mode := range []string{"another id", "same id new content", "same size and time"} {
+	for _, mode := range []string{"longer content", "same size and time"} {
 		t.Run(mode, func(t *testing.T) {
 			s, root, n, coverPath, coverData := setupSaveWithCover(t)
 			notePath := filepath.Join(root, "notes", "三月.md")
@@ -135,31 +146,17 @@ func TestDeleteSyncNoteReplacedRestoresAndRetries(t *testing.T) {
 			if got, err := os.ReadFile(coverPath); err != nil || !bytes.Equal(got, coverData) {
 				t.Errorf("cover was not restored: %q, %v", got, err)
 			}
-			paths, _ := snapshotServiceIndex(s)
-			if !slices.Equal(paths[n.ID], []string{"notes/三月.md"}) {
-				t.Errorf("index changed after rejected delete: %v", paths)
+			seen := snapshotServiceIndex(s)
+			if _, ok := seen["notes/三月.md"]; !ok {
+				t.Errorf("index changed after rejected delete: %v", seen)
 			}
 
-			if mode == "another id" {
-				notes := listed(t, s)
-				got := findNote(t, notes, "notes/三月.md")
-				if got.ID == n.ID {
-					t.Fatal("replacement id was not picked up by List")
-				}
-				if res := s.Delete(refOf(s, got)); !res.OK {
-					t.Fatalf("retry Delete(replacement) = %+v, want success", res)
-				}
-				if _, err := os.Stat(notePath); !errors.Is(err, os.ErrNotExist) {
-					t.Errorf("note still on disk after retry: %v", err)
-				}
-				return
-			}
 			if res := s.Delete(refOf(s, n)); !res.OK {
 				t.Fatalf("retry Delete() = %+v, want success", res)
 			}
-			paths, _ = snapshotServiceIndex(s)
-			if len(paths) != 0 {
-				t.Errorf("index after retry = %v, want empty", paths)
+			seen = snapshotServiceIndex(s)
+			if len(seen) != 0 {
+				t.Errorf("index after retry = %v, want empty", seen)
 			}
 			if _, err := os.Stat(notePath); !errors.Is(err, os.ErrNotExist) {
 				t.Errorf("note still on disk after retry: %v", err)
@@ -212,9 +209,9 @@ func TestDeleteSyncReplacementRestoreConflictKeepsNewFile(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(root, "notes", "三月.md")); err != nil {
 			t.Errorf("note missing after failed cover restore: %v", err)
 		}
-		paths, _ := snapshotServiceIndex(s)
-		if !slices.Equal(paths[n.ID], []string{"notes/三月.md"}) {
-			t.Errorf("index changed after failed cover restore: %v", paths)
+		seen := snapshotServiceIndex(s)
+		if _, ok := seen["notes/三月.md"]; !ok {
+			t.Errorf("index changed after failed cover restore: %v", seen)
 		}
 	})
 
@@ -222,7 +219,7 @@ func TestDeleteSyncReplacementRestoreConflictKeepsNewFile(t *testing.T) {
 		s, root, n, coverPath, coverData := setupSaveWithCover(t)
 		notePath := filepath.Join(root, "notes", "三月.md")
 		original := readFile(t, notePath)
-		replacement := replacementForMode(t, original, "same id new content")
+		replacement := replacementForMode(t, original, "longer content")
 		newUserFile := []byte("新出现的同名正文文件")
 		trashDir := t.TempDir()
 		movedNote := ""
@@ -256,9 +253,9 @@ func TestDeleteSyncReplacementRestoreConflictKeepsNewFile(t *testing.T) {
 		if got, err := os.ReadFile(coverPath); err != nil || !bytes.Equal(got, coverData) {
 			t.Errorf("cover was not restored: %q, %v", got, err)
 		}
-		paths, _ := snapshotServiceIndex(s)
-		if !slices.Equal(paths[n.ID], []string{"notes/三月.md"}) {
-			t.Errorf("index changed after failed note restore: %v", paths)
+		seen := snapshotServiceIndex(s)
+		if _, ok := seen["notes/三月.md"]; !ok {
+			t.Errorf("index changed after failed note restore: %v", seen)
 		}
 	})
 }
@@ -289,9 +286,9 @@ func TestDeleteSkipsCoverRemovedAfterSnapshot(t *testing.T) {
 	if _, err := os.Stat(coverPath); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("removed cover reappeared: %v", err)
 	}
-	paths, _ := snapshotServiceIndex(s)
-	if len(paths) != 0 {
-		t.Errorf("index after delete = %v, want empty", paths)
+	seen := snapshotServiceIndex(s)
+	if len(seen) != 0 {
+		t.Errorf("index after delete = %v, want empty", seen)
 	}
 }
 
@@ -303,7 +300,7 @@ func TestUpdateMetaSkipsOldCoverRemovedBeforeCommit(t *testing.T) {
 				t.Fatal(err)
 			}
 		})
-		res := s.UpdateMeta(MetaInput{ID: n.ID, Path: n.Path, BaseMTime: n.MTime, Gen: genOf(s), Cover: &CoverInput{Data: ""}})
+		res := s.UpdateMeta(MetaInput{Path: n.Path, BaseMTime: n.MTime, Gen: genOf(s), Cover: &CoverInput{Data: ""}})
 		if !res.OK {
 			t.Fatalf("UpdateMeta() = %+v, want success after old cover vanished", res)
 		}
@@ -320,9 +317,9 @@ func TestUpdateMetaSkipsOldCoverRemovedBeforeCommit(t *testing.T) {
 		if _, err := os.Stat(coverPath); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("removed cover reappeared: %v", err)
 		}
-		paths, _ := snapshotServiceIndex(s)
-		if !slices.Equal(paths[n.ID], []string{"notes/三月.md"}) {
-			t.Errorf("index changed after cover removal: %v", paths)
+		seen := snapshotServiceIndex(s)
+		if _, ok := seen["notes/三月.md"]; !ok {
+			t.Errorf("index changed after cover removal: %v", seen)
 		}
 	})
 
@@ -334,7 +331,7 @@ func TestUpdateMetaSkipsOldCoverRemovedBeforeCommit(t *testing.T) {
 				t.Fatal(err)
 			}
 		})
-		res := s.UpdateMeta(MetaInput{ID: n.ID, Path: n.Path, BaseMTime: n.MTime, Gen: genOf(s), Cover: &CoverInput{Data: newCover}})
+		res := s.UpdateMeta(MetaInput{Path: n.Path, BaseMTime: n.MTime, Gen: genOf(s), Cover: &CoverInput{Data: newCover}})
 		if !res.OK {
 			t.Fatalf("UpdateMeta() = %+v, want success after old cover vanished", res)
 		}
@@ -342,7 +339,7 @@ func TestUpdateMetaSkipsOldCoverRemovedBeforeCommit(t *testing.T) {
 			t.Fatal("sync point updateMeta:before-commit was not hit")
 		}
 		got := res.Data.(note.Note)
-		if got.Cover == "" || got.Cover == n.Cover || !coverRelPattern("7f3a2c", ".png").MatchString(got.Cover) {
+		if got.Cover == "" || got.Cover == n.Cover || !coverRelPattern(".png").MatchString(got.Cover) {
 			t.Errorf("cover = %q, want a new cover path", got.Cover)
 		}
 		newCoverPath := filepath.Join(root, filepath.FromSlash(got.Cover))
@@ -371,7 +368,7 @@ func TestUpdateMetaRejectsCoverErrorsBeforeCommit(t *testing.T) {
 		installSync(t, "updateMeta:before-commit", func() {
 			replaceFileAt(t, coverPath, string(replacement), info.ModTime())
 		})
-		res := s.UpdateMeta(MetaInput{ID: n.ID, Path: n.Path, BaseMTime: n.MTime, Gen: genOf(s), Cover: &CoverInput{Data: ""}})
+		res := s.UpdateMeta(MetaInput{Path: n.Path, BaseMTime: n.MTime, Gen: genOf(s), Cover: &CoverInput{Data: ""}})
 		if res.OK || res.Code != 2004 || res.Op != "UpdateMeta" {
 			t.Fatalf("UpdateMeta() = %+v, want 2004", res)
 		}
@@ -394,7 +391,7 @@ func TestUpdateMetaRejectsCoverErrorsBeforeCommit(t *testing.T) {
 				t.Fatal(err)
 			}
 		})
-		res := s.UpdateMeta(MetaInput{ID: n.ID, Path: n.Path, BaseMTime: n.MTime, Gen: genOf(s), Cover: &CoverInput{Data: ""}})
+		res := s.UpdateMeta(MetaInput{Path: n.Path, BaseMTime: n.MTime, Gen: genOf(s), Cover: &CoverInput{Data: ""}})
 		if res.OK || res.Code != 2003 || res.Op != "UpdateMeta" {
 			t.Fatalf("UpdateMeta() = %+v, want 2003 read failure for a directory cover", res)
 		}
@@ -418,7 +415,7 @@ func TestUpdateMetaRejectsCoverErrorsBeforeCommit(t *testing.T) {
 		installSync(t, "updateMeta:before-commit", func() {
 			unlock = lockFileExclusive(t, coverPath)
 		})
-		res := s.UpdateMeta(MetaInput{ID: n.ID, Path: n.Path, BaseMTime: n.MTime, Gen: genOf(s), Cover: &CoverInput{Data: ""}})
+		res := s.UpdateMeta(MetaInput{Path: n.Path, BaseMTime: n.MTime, Gen: genOf(s), Cover: &CoverInput{Data: ""}})
 		if res.OK || res.Code != 2003 || res.Op != "UpdateMeta" {
 			t.Fatalf("UpdateMeta() = %+v, want 2003 read failure for unreadable cover", res)
 		}

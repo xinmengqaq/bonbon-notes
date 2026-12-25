@@ -201,7 +201,6 @@ export function createFlushActions(session: SaveSession): Pick<AutosaveStore,
       writeFailure(
         key,
         {
-          id: target.id,
           path: target.path,
           title: deps.titleOf(key),
           message: messageOf(code),

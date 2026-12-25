@@ -77,10 +77,7 @@ export interface WatchEvent {
   kind: string;
   gen: number;
   note?: Note;
-  id?: string;
   path?: string;
-  /** 只在同一身份一对一改名时给出旧路径。 */
-  previousPath?: string;
 }
 
 /** 对应 internal/service/watch.go 的 MediaEvent：外部图片新增/替换/删除的轻量失效通知。 */
@@ -89,9 +86,8 @@ export interface MediaEvent {
   gen: number;
 }
 
-/** 笔记的物理身份：id 确认 frontmatter，path 选中同一 id 多份中的具体文件。 */
+/** 笔记身份就是库内相对路径。 */
 export interface NoteRef {
-  id: string;
   path: string;
 }
 
@@ -160,7 +156,6 @@ export interface InspectFolderData {
 /** 对应 internal/service/items.go 的 DeleteItemTarget：笔记目标证据，或 kind 为 folder 的目录与确认时指纹。 */
 export interface DeleteItemTarget {
   kind?: "folder";
-  id?: string;
   path: string;
   baseMtime?: number;
   fingerprint?: string;
@@ -172,9 +167,8 @@ export interface DeleteItemsInput {
   items: DeleteItemTarget[];
 }
 
-/** 对应 internal/service/items.go 的 DeletedItem：已移入回收站的笔记，或 kind 为 folder 的目录（id 为空）。 */
+/** 对应 internal/service/items.go 的 DeletedItem：已移入回收站的笔记，或 kind 为 folder 的目录。 */
 export interface DeletedItem {
-  id: string;
   path: string;
   kind?: "folder";
 }
@@ -195,10 +189,9 @@ export interface DuplicateItemsData {
   notes: Note[];
 }
 
-/** 对应 internal/service/items_transfer.go 的 ItemTarget：笔记带 id/path/baseMtime；文件夹 kind 为 folder，带 path，移动时还须带指纹。 */
+/** 对应 internal/service/items_transfer.go 的 ItemTarget：笔记带 path/baseMtime；文件夹 kind 为 folder，带 path，移动时还须带指纹。 */
 export interface ItemTarget {
   kind?: "folder";
-  id?: string;
   path: string;
   baseMtime?: number;
   fingerprint?: string;
@@ -215,7 +208,6 @@ export interface PrecheckItemsInput {
 /** 对应 internal/service/items_transfer.go 的 PrecheckItem：一个归并顶层对象的预计落位、冲突、数量、文件夹指纹与未解析引用。 */
 export interface PrecheckItem {
   kind: string;
-  id?: string;
   path: string;
   target: string;
   noop?: boolean;
@@ -244,7 +236,6 @@ export interface MoveItemsInput {
 /** 对应 internal/service/items_move_plan.go 的 MovedItem：笔记带更新后的 Note，文件夹不带；NoOp 表示原位置无需移动。 */
 export interface MovedItem {
   kind: string;
-  id?: string;
   from: string;
   to: string;
   noop?: boolean;
@@ -296,21 +287,18 @@ export interface TagCandidate {
 
 /**
  * 对应 internal/note/note.go 的 Note。
- * 时间是 Go time.Time 编成的 RFC3339 字符串；cover 为空时后端省略这个字段。
+ * 时间来自文件 mtime（Unix 毫秒）；cover 为空时后端省略这个字段。
  */
 export type CatalogEntry = Omit<Note, "body"> & { preview: string; body?: undefined };
 export type CachedNote = Note | CatalogEntry;
 export interface BodyMatches { hits: Record<string, number>; failed: number }
 
 export interface Note {
-  id: string;
   title: string;
   path: string;
   cover?: string;
   tags: string[];
   body: string;
-  created: string;
-  updated: string;
   /** 文件修改时间（Unix 毫秒）；SaveBody 原样带回，后端用它认外部改动。 */
   mtime: number;
 }

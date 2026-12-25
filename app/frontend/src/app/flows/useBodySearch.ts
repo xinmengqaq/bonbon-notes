@@ -16,7 +16,7 @@ export function useBodySearch(api: Api, rows: readonly NoteRow[], query: string,
       let failed = false;
       for (let offset=0; offset<pending.length; offset+=32) {
         if (!current) return;
-        const targets = pending.slice(offset,offset+32).map(({id,path,mtime})=>({id,path,baseMtime:mtime}));
+        const targets = pending.slice(offset,offset+32).map(({path,mtime})=>({path,baseMtime:mtime}));
         const batch = await api.searchBodies(needle,targets);
         if (!current) return;
         if (!batch.ok) {report(batch.message);return;}

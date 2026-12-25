@@ -2,7 +2,7 @@ import type { Outcome } from "../../shared/call.ts";
 import { messageOf } from "../../shared/errors.ts";
 import type { CachedNote, Note, NoteTarget } from "../../shared/types.ts";
 
-/** 新建一篇；标题、标签、封面与目标目录（"" 为根目录）一次发出，id 与库代际由 api 生成。 */
+/** 新建一篇；标题、标签、封面与目标目录（"" 为根目录）一次发出，路径由后端生成，库代际由 api 捕获。 */
 export type CreateNote = (
   input: {
     title: string;

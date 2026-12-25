@@ -6,7 +6,7 @@ import type { Outcome } from "../../shared/call.ts";
 import type { NoteTarget } from "../../shared/types.ts";
 import { createImageStore } from "./store.ts";
 
-const TARGET: NoteTarget = { id: "n1", path: "n1.md", baseMtime: 111 };
+const TARGET: NoteTarget = { path: "n1.md", baseMtime: 111 };
 
 function draft(previewUrl = "blob:http://localhost/draft-1", content = "image"): ImageDraft {
   const blob = new Blob([content], { type: "image/png" });
@@ -55,7 +55,7 @@ test("读图与 SaveImage 都用 blob 读出来的 base64，并传发起上传�
     },
     readBlob: async () => "QUJD",
   });
-  const target: NoteTarget = { id: "same", path: "a.md", baseMtime: 111 };
+  const target: NoteTarget = { path: "a.md", baseMtime: 111 };
 
   await store.upload(target, draft());
 
@@ -531,7 +531,7 @@ test("编辑器已释放但草稿仍共享引用时保留，最后引用消失�
   assert.equal(notified, 3);
 });
 
-test("cancelTarget 只取消在途任务：保留已完成映射与失败原因，不误伤同 id 其他路径", async () => {
+test("cancelTarget 只取消在途任务：保留已完成映射与失败原因，不误伤其他路径", async () => {
   const UNKNOWN = "这张图片还没存好，删掉它再试";
   const readGate = deferred<string>();
   let saveCalls = 0;
@@ -561,7 +561,7 @@ test("cancelTarget 只取消在途任务：保留已完成映射与失败原因�
   });
   const done = draft("blob:http://localhost/cancel-done");
   const sibling = draft("blob:http://localhost/sibling");
-  const SIBLING_TARGET: NoteTarget = { id: "n1", path: "n1b.md", baseMtime: 222 };
+  const SIBLING_TARGET: NoteTarget = { path: "n1b.md", baseMtime: 222 };
   await store.upload(TARGET, done);
   await store.upload(SIBLING_TARGET, sibling);
 
@@ -624,7 +624,7 @@ test("cancelTarget 只取消在途任务：保留已完成映射与失败原因�
   assert.equal(savingStore.blockedReason(body), UNKNOWN);
   assert.equal(savingStore.toDisk(body), null);
 
-  // 同 id 其他路径的在途任务不能被这个目标的取消误伤。
+  // 其他路径的在途任务不能被这个目标的取消误伤。
   const siblingGate = deferred<Outcome<string>>();
   let siblingStarted!: () => void;
   const siblingWaiting = new Promise<void>((resolve) => {
@@ -654,7 +654,7 @@ test("retarget 推进记录与任务目标、不清完成态；保存中按新�
   const done = draft("blob:http://localhost/retarget-done");
   const doneBody = `![图](${done.previewUrl})`;
   await doneStore.upload(TARGET, done);
-  const moved: NoteTarget = { id: "n1", path: "改名.md", baseMtime: 222 };
+  const moved: NoteTarget = { path: "改名.md", baseMtime: 222 };
   doneStore.retarget(TARGET, moved);
   assert.equal(doneStore.toDisk(doneBody), "![图](media/2026/a.png)");
   doneStore.cancelTarget(TARGET);
@@ -682,7 +682,7 @@ test("retarget 推进记录与任务目标、不清完成态；保存中按新�
 
   const pending = store.upload(TARGET, item);
   await startedPromise;
-  const next: NoteTarget = { id: "n1", path: "改名.md", baseMtime: 222 };
+  const next: NoteTarget = { path: "改名.md", baseMtime: 222 };
   store.retarget(TARGET, next);
   store.cancelTarget(TARGET);
   assert.equal(store.blockedReason(body), null);
@@ -876,7 +876,7 @@ test("读图期间 retarget 推进路径与版本：SaveImage 使用新目标成
   const item = draft("blob:http://localhost/read-retarget");
   const pending = store.upload(TARGET, item);
   await started;
-  const next: NoteTarget = { id: "n1", path: "改名.md", baseMtime: 222 };
+  const next: NoteTarget = { path: "改名.md", baseMtime: 222 };
   store.retarget(TARGET, next);
   readGate.resolve("QUJD");
 
@@ -912,7 +912,7 @@ test("SaveImage 首回包 2004 且目标经 retarget 推进：用当前目标重
   const body = `![图](${item.previewUrl})`;
   const pending = store.upload(TARGET, item);
   await waiting;
-  const next: NoteTarget = { id: "n1", path: "改名.md", baseMtime: 222 };
+  const next: NoteTarget = { path: "改名.md", baseMtime: 222 };
   store.retarget(TARGET, next);
   firstGate.resolve({ ok: false, code: 2004, message: "这篇笔记被别的程序改过，这次没有保存" });
 
@@ -968,7 +968,7 @@ test("目标推进后的重试只做一次：再次 2004 明确失败，不再�
     readBlob: async () => "QUJD",
   });
   const item = draft("blob:http://localhost/2004-twice");
-  const next: NoteTarget = { id: "n1", path: "改名.md", baseMtime: 222 };
+  const next: NoteTarget = { path: "改名.md", baseMtime: 222 };
   const pending = store.upload(TARGET, item);
   await firstWaiting;
   store.retarget(TARGET, next);
@@ -1005,7 +1005,7 @@ test("首回包 2004 后目标已失效应结算缺失失败，不再重试", as
   const item = draft("blob:http://localhost/2004-invalid");
   const pending = store.upload(TARGET, item);
   await waiting;
-  store.retarget(TARGET, { id: "n1", path: "改名.md", baseMtime: 222 });
+  store.retarget(TARGET, { path: "改名.md", baseMtime: 222 });
   valid = false;
   firstGate.resolve({ ok: false, code: 2004, message: "这篇笔记被别的程序改过，这次没有保存" });
 
@@ -1049,8 +1049,8 @@ test("逆映射按笔记路径隔离，改名迁移、旧路径与销毁后不�
   assert.equal(store.toDisk(shown, "根.md"), "![外图](%E7%AC%94%E8%AE%B0/assets/a.png)");
 
   store.retarget(
-    { id: "n1", path: "笔记/a.md" },
-    { id: "n1", path: "笔记/b.md", baseMtime: 222 },
+    { path: "笔记/a.md" },
+    { path: "笔记/b.md", baseMtime: 222 },
   );
   assert.equal(store.toDisk(shown, "笔记/b.md"), original);
   assert.equal(store.toDisk(shown, "笔记/a.md"), "![外图](assets/a.png)");

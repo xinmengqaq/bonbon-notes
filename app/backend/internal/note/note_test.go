@@ -22,8 +22,8 @@ func TestParseReadsFencedFrontmatter(t *testing.T) {
 
 	got := Parse("旧事/三月.md", []byte(src), mod)
 
-	if got.ID != "7f3a2c" || got.Cover != "covers/7f3a2c.webp" {
-		t.Errorf("id/cover = %q/%q", got.ID, got.Cover)
+	if got.Cover != "covers/7f3a2c.webp" {
+		t.Errorf("cover = %q", got.Cover)
 	}
 	if got.Title != "三月" || got.Path != "旧事/三月.md" {
 		t.Errorf("title/path = %q/%q", got.Title, got.Path)
@@ -34,11 +34,13 @@ func TestParseReadsFencedFrontmatter(t *testing.T) {
 	if got.Body != "\n今天妈又提起那年的事。\n" {
 		t.Errorf("body = %q, want it without the frontmatter", got.Body)
 	}
-	if want := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC); !got.Created.Equal(want) {
-		t.Errorf("created = %v, want %v", got.Created, want)
+	if got.MTime != mod.UnixMilli() {
+		t.Errorf("mtime = %d, want %d", got.MTime, mod.UnixMilli())
 	}
-	if want := time.Date(2026, 12, 11, 14, 20, 0, 0, time.UTC); !got.Updated.Equal(want) {
-		t.Errorf("updated = %v, want %v", got.Updated, want)
+	for _, key := range []string{"id", "created", "updated"} {
+		if _, ok := got.extra[key]; !ok {
+			t.Errorf("legacy key %q must stay in extra for rendering", key)
+		}
 	}
 }
 
@@ -47,8 +49,11 @@ func TestParseAcceptsBlockTagsAndIgnoresOtherKeys(t *testing.T) {
 
 	got := Parse("notes/x.md", []byte(src), mod)
 
-	if got.ID != "abc" || !slices.Equal(got.Tags, []string{"日记", "家里"}) || got.Body != "正文\n" {
-		t.Errorf("got id=%q tags=%v body=%q", got.ID, got.Tags, got.Body)
+	if !slices.Equal(got.Tags, []string{"日记", "家里"}) || got.Body != "正文\n" {
+		t.Errorf("got tags=%v body=%q", got.Tags, got.Body)
+	}
+	if got, _ := got.extra["id"].(string); got != "abc" {
+		t.Errorf("legacy id = %q, want it kept as an unknown key", got)
 	}
 }
 
@@ -57,8 +62,8 @@ func TestParseHandlesCRLFAndBOM(t *testing.T) {
 
 	got := Parse("notes/a.md", []byte(src), mod)
 
-	if got.ID != "abc" || got.Body != "第一行\r\n" {
-		t.Errorf("id/body = %q/%q", got.ID, got.Body)
+	if got.Body != "第一行\r\n" {
+		t.Errorf("body = %q", got.Body)
 	}
 }
 
@@ -72,14 +77,8 @@ func TestParseWithoutFrontmatterKeepsEverythingAsBody(t *testing.T) {
 	if got.Tags == nil || len(got.Tags) != 0 {
 		t.Errorf("tags = %v, want an empty slice so the wire carries []", got.Tags)
 	}
-	if got.ID == "" {
-		t.Fatal("a file without id must still get one")
-	}
-	if again := Parse("notes/随手记.md", []byte(src), mod); again.ID != got.ID {
-		t.Errorf("the same path got two ids: %q, %q", got.ID, again.ID)
-	}
-	if other := Parse("notes/另一篇.md", []byte(src), mod); other.ID == got.ID {
-		t.Errorf("two paths share the id %q", other.ID)
+	if got.Cover != "" || len(got.extra) != 0 {
+		t.Errorf("plain body gained metadata: cover=%q extra=%v", got.Cover, got.extra)
 	}
 }
 
@@ -93,8 +92,8 @@ func TestParseKeepsAFileWithBrokenFrontmatter(t *testing.T) {
 			if got.Body != src {
 				t.Errorf("body = %q, want the whole file", got.Body)
 			}
-			if got.ID == "" {
-				t.Error("no id")
+			if got.extra != nil {
+				t.Errorf("broken frontmatter leaked into extra: %v", got.extra)
 			}
 		})
 	}
@@ -122,11 +121,15 @@ func TestParseTreatsLooseDashesAsBody(t *testing.T) {
 
 func TestParseEmptyFrontmatterIsFine(t *testing.T) {
 	got := Parse("notes/a.md", []byte("---\n---\n正文"), mod)
-	if got.Body != "正文" || got.ID == "" {
-		t.Errorf("body=%q id=%q", got.Body, got.ID)
+	if got.Body != "正文" {
+		t.Errorf("body=%q", got.Body)
 	}
 	if strings.Contains(got.Body, "---") {
 		t.Error("the fence leaked into the body")
+	}
+	got.Body = "新正文"
+	if out := string(got.RenderBody()); out != "---\n---\n新正文" {
+		t.Errorf("RenderBody() = %q, want the empty frontmatter kept", out)
 	}
 }
 
@@ -139,8 +142,8 @@ func TestParseDoesNotEndOnAnIndentedFence(t *testing.T) {
 		"id: abc\n" +
 		"---\n正文\n"
 	n := Parse("notes/a.md", []byte(src), mod)
-	if n.ID != "abc" || n.Body != "正文\n" {
-		t.Errorf("id/body = %q/%q", n.ID, n.Body)
+	if n.Body != "正文\n" {
+		t.Errorf("body = %q", n.Body)
 	}
 	want := "line one\n---\nline three\n"
 	if got, _ := n.extra["summary"].(string); got != want {
@@ -155,8 +158,11 @@ func TestParseDoesNotEndOnAnIndentedFence(t *testing.T) {
 	if got, _ := again.extra["summary"].(string); got != want {
 		t.Errorf("summary after Render = %q, want %q", got, want)
 	}
-	if again.ID != "abc" || again.Body != "正文\n" {
-		t.Errorf("id/body after Render = %q/%q", again.ID, again.Body)
+	if again.Body != "正文\n" {
+		t.Errorf("body after Render = %q", again.Body)
+	}
+	if got, _ := again.extra["id"].(string); got != "abc" {
+		t.Errorf("legacy id after Render = %q, want it kept as an unknown key", got)
 	}
 }
 
@@ -184,26 +190,32 @@ func TestRenderWritesTheBodyBackWithFrontmatter(t *testing.T) {
 		"\n旧正文\n"
 	n := Parse("旧事/三月.md", []byte(src), mod)
 	n.Body = "\n新正文\n"
-	n.Updated = time.Date(2026, 12, 12, 12, 0, 0, 0, time.UTC)
+	n.Tags = []string{"日记"}
 
 	out, err := Render(n)
 	if err != nil {
 		t.Fatal(err)
 	}
 	again := Parse("旧事/三月.md", out, mod)
-	if again.ID != "7f3a2c" || again.Cover != "covers/7f3a2c.webp" {
-		t.Errorf("id/cover = %q/%q", again.ID, again.Cover)
+	if again.Cover != "covers/7f3a2c.webp" {
+		t.Errorf("cover = %q", again.Cover)
 	}
-	if !slices.Equal(again.Tags, []string{"日记", "家里"}) {
+	if got, _ := again.extra["id"].(string); got != "7f3a2c" {
+		t.Errorf("legacy id after Render = %q, want it kept as an unknown key", got)
+	}
+	if !slices.Equal(again.Tags, []string{"日记"}) {
 		t.Errorf("tags = %v", again.Tags)
 	}
 	if again.Body != "\n新正文\n" {
 		t.Errorf("body = %q", again.Body)
 	}
-	if !again.Created.Equal(n.Created) || !again.Updated.Equal(n.Updated) {
-		t.Errorf("created/updated = %v/%v", again.Created, again.Updated)
+	// 旧版本写的时间字段现在按未知键处理，元数据重写时原样保留。
+	for _, want := range []string{"created: 2026-12-01T09:00:00Z\n", "updated: 2026-12-11T14:20:00Z\n"} {
+		if !strings.Contains(string(out), want) {
+			t.Errorf("rendered frontmatter lost %q:\n%s", want, out)
+		}
 	}
-	// 别的工具写的键要留着，否则用户换回 Obsidian 就丢了元数据。
+	// 别的工具写的键也要留着，否则用户换回 Obsidian 就丢了元数据。
 	for _, key := range []string{"obsidian: true", "aliases:", "三月"} {
 		if !strings.Contains(string(out), key) {
 			t.Errorf("rendered frontmatter lost %q:\n%s", key, out)
@@ -211,52 +223,70 @@ func TestRenderWritesTheBodyBackWithFrontmatter(t *testing.T) {
 	}
 }
 
-func TestRenderGivesAFileWithoutFrontmatterOne(t *testing.T) {
+func TestRenderKeepsPlainBodyWhenThereIsNoUserMetadata(t *testing.T) {
 	n := Parse("notes/随手记.md", []byte("想到就写。\n"), mod)
 	n.Body = "改过了。\n"
-	n.Updated = mod.Add(time.Hour)
 
 	out, err := Render(n)
 	if err != nil {
 		t.Fatal(err)
 	}
+	if string(out) != "改过了。\n" {
+		t.Errorf("Render() = %q, want the plain body without a fence", out)
+	}
+
+	n.Tags = []string{"日记"}
+	out, err = Render(n)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(string(out), "---\n") || strings.Contains(string(out), "id:") ||
+		strings.Contains(string(out), "created:") || strings.Contains(string(out), "updated:") {
+		t.Errorf("Render() with tags = %q, want tags only, no identity or times", out)
+	}
 	again := Parse("notes/随手记.md", out, mod)
-	if again.ID != n.ID {
-		t.Errorf("id = %q, want the derived %q", again.ID, n.ID)
-	}
-	if again.Body != "改过了。\n" {
-		t.Errorf("body = %q", again.Body)
-	}
-	if !again.Created.Equal(mod) {
-		t.Errorf("created = %v, want the file mtime %v", again.Created, mod)
-	}
-	if !again.Updated.Equal(n.Updated) {
-		t.Errorf("updated = %v, want %v", again.Updated, n.Updated)
+	if again.Body != "改过了。\n" || !slices.Equal(again.Tags, []string{"日记"}) {
+		t.Errorf("body/tags = %q/%v", again.Body, again.Tags)
 	}
 }
 
-// md 是给人和别的软件读的：时间按这台机器的时区写、带偏移量、不带小数。
-func TestRenderWritesLocalTimeToTheSecond(t *testing.T) {
-	previous := time.Local
-	time.Local = time.FixedZone("UTC+8", 8*60*60)
-	defer func() { time.Local = previous }()
+// 只改正文时保留原 frontmatter 的原始字节：注释、键序、旧时间字段、BOM 与换行都不动。
+func TestRenderBodyKeepsRawFrontmatter(t *testing.T) {
+	src := "\ufeff---\r\n" +
+		"# 用户注释\r\n" +
+		"updated: 2026-12-11T14:20:00Z\r\n" +
+		"id: 7f3a2c\r\n" +
+		"created: 2026-12-01T09:00:00Z\r\n" +
+		"---\r\n\r\n旧正文\r\n"
+	n := Parse("notes/a.md", []byte(src), mod)
+	n.Body = "\n新正文\n"
 
-	// 老版本写的 Z 时间和带纳秒的 updated，都要换成本地写法。
-	n := Parse("notes/a.md", []byte("---\nid: abc\ncreated: 2026-12-01T09:00:00Z\nupdated: 2026-12-01T09:00:00Z\n---\n正文\n"), mod)
-	n.Updated = time.Date(2026, 12, 19, 12, 31, 40, 52286100, time.UTC)
+	want := "\ufeff---\r\n# 用户注释\r\nupdated: 2026-12-11T14:20:00Z\r\nid: 7f3a2c\r\ncreated: 2026-12-01T09:00:00Z\r\n---\r\n\n新正文\n"
+	if got := string(n.RenderBody()); got != want {
+		t.Errorf("RenderBody() =\n%q\nwant\n%q", got, want)
+	}
+}
 
-	out, err := Render(n)
-	if err != nil {
-		t.Fatal(err)
+func TestRenderBodyWithoutFrontmatterDoesNotAddOne(t *testing.T) {
+	for name, src := range map[string]string{
+		"plain":  "想到就写。\n",
+		"broken": "---\nid: [unclosed\n---\n正文\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			n := Parse("notes/a.md", []byte(src), mod)
+			n.Body = "改过的正文\n"
+			if got := string(n.RenderBody()); got != "改过的正文\n" {
+				t.Errorf("RenderBody() = %q, want the new body only", got)
+			}
+		})
 	}
-	for _, want := range []string{"created: 2026-12-01T17:00:00+08:00\n", "updated: 2026-12-19T20:31:40+08:00\n"} {
-		if !strings.Contains(string(out), want) {
-			t.Errorf("Render() must write %q:\n%s", want, out)
-		}
-	}
-	again := Parse("notes/a.md", out, mod)
-	if !again.Created.Equal(n.Created) || !again.Updated.Equal(n.Updated.Truncate(time.Second)) {
-		t.Errorf("created/updated = %v/%v, want the same moments", again.Created, again.Updated)
+}
+
+func TestRenderBodyAddsNewlineAfterFenceAtEOF(t *testing.T) {
+	n := Parse("notes/a.md", []byte("---\nid: abc\n---"), mod)
+	n.Body = "正文"
+	if got := string(n.RenderBody()); got != "---\nid: abc\n---\n正文" {
+		t.Errorf("RenderBody() = %q", got)
 	}
 }
 
@@ -270,24 +300,33 @@ func TestRenderKeepsABrokenFrontmatterAsBody(t *testing.T) {
 		t.Fatal(err)
 	}
 	again := Parse("notes/坏掉.md", out, mod)
-	if again.ID != n.ID || again.Body != src+"补一句\n" {
-		t.Errorf("id/body = %q/%q", again.ID, again.Body)
+	if again.Body != src+"补一句\n" {
+		t.Errorf("body = %q", again.Body)
 	}
 }
 
-func TestParseFallsBackToModTime(t *testing.T) {
+func TestParseDoesNotInventTimes(t *testing.T) {
 	got := Parse("notes/旧.md", []byte("正文"), mod)
-	if !got.Created.Equal(mod) || !got.Updated.Equal(mod) {
-		t.Errorf("created/updated = %v/%v, want the file mtime %v", got.Created, got.Updated, mod)
+	if got.MTime != mod.UnixMilli() {
+		t.Errorf("mtime = %d, want %d", got.MTime, mod.UnixMilli())
 	}
+	for _, key := range []string{"created", "updated"} {
+		if _, ok := got.extra[key]; ok {
+			t.Errorf("plain body must not gain legacy key %q", key)
+		}
+	}
+	if strings.Contains(string(got.RenderBody()), "created") || strings.Contains(string(got.RenderBody()), "updated") {
+		t.Error("a plain body must stay plain")
+	}
+}
 
-	full := Parse("notes/新.md", []byte("---\ncreated: 2026-12-01T09:00:00Z\n---\n"), mod)
-	want := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
-	if !full.Created.Equal(want) {
-		t.Errorf("written created = %v, want it kept over mtime", full.Created)
+func TestIndexEntryDropsRawFrontmatter(t *testing.T) {
+	got := Parse("notes/a.md", []byte("---\nid: abc\ntags: [日记]\n---\n正文\n"), mod).IndexEntry()
+	if got.Body != "" || got.prefix != "" || got.extra != nil {
+		t.Errorf("indexed note kept raw fields: body=%q prefix=%q extra=%v", got.Body, got.prefix, got.extra)
 	}
-	if !full.Updated.Equal(want) {
-		t.Errorf("missing updated = %v, want it to follow created", full.Updated)
+	if got.Preview() != "正文\n" {
+		t.Errorf("preview = %q, want 正文", got.Preview())
 	}
 }
 
@@ -355,21 +394,5 @@ func TestFileRelAddsNumbersInTheSameFolder(t *testing.T) {
 	}
 	if got := FileRel("待办.md", "待办", isTaken); got != "待办.md" {
 		t.Errorf("a note at the root = %q", got)
-	}
-}
-
-func TestNewIDIsTwelveBase32Chars(t *testing.T) {
-	const base32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
-	first, second := NewID(), NewID()
-	if len(first) != 12 {
-		t.Errorf("len(NewID()) = %d, want 12: %q", len(first), first)
-	}
-	if first == second {
-		t.Errorf("two calls returned the same id %q", first)
-	}
-	for _, c := range first + second {
-		if !strings.ContainsRune(base32, c) {
-			t.Errorf("%q is not a base32 letter", c)
-		}
 	}
 }

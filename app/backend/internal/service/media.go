@@ -4,7 +4,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"net/http"
-	"slices"
+	"path/filepath"
 	"strings"
 
 	"go.uber.org/zap"
@@ -22,7 +22,6 @@ type CoverInput struct {
 
 // ImageInput 是 SaveImage 的入参；Data 的写法与封面相同，Path/BaseMTime/Gen 是目标证据。
 type ImageInput struct {
-	ID        string `json:"id"`
 	Data      string `json:"data"`
 	Path      string `json:"path"`
 	BaseMTime int64  `json:"baseMtime"`
@@ -56,21 +55,21 @@ func (s *Service) saveImage(in ImageInput) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	f, err := media.Prepare(media.Inline, in.ID, data, s.now())
+	f, err := media.Prepare(media.Inline, data, s.now())
 	if err != nil {
 		return nil, err
 	}
 	// 缩放完再拿写锁核对目标：期间换库、删了这篇或文件被换都不能写。
 	s.saveMu.Lock()
 	defer s.saveMu.Unlock()
-	root, rel, err := s.resolveNoteTarget(tok, in.Gen, in.ID, in.Path)
+	root, rel, err := s.resolveNoteTarget(tok, in.Gen, in.Path)
 	if errors.Is(err, errNoRoot) {
 		return nil, errNoteNotFound
 	}
 	if err != nil {
 		return nil, err
 	}
-	loaded, err := loadNote(root, rel, in.ID)
+	loaded, err := loadNote(root, rel)
 	if err != nil {
 		return nil, err
 	}
@@ -80,7 +79,7 @@ func (s *Service) saveImage(in ImageInput) (any, error) {
 	if err := media.Write(root, f); err != nil {
 		return nil, writeError(err)
 	}
-	logx.For(logx.Store).Debug("SavedImage", zap.String("id", in.ID), zap.String("path", f.Rel), zap.Int("size", len(f.Data)))
+	logx.For(logx.Store).Debug("SavedImage", zap.String("path", f.Rel), zap.Int("size", len(f.Data)))
 	return f.Rel, nil
 }
 
@@ -97,7 +96,10 @@ func (s *Service) precheckImageTarget(tok rootToken, in ImageInput) error {
 	if !tok.has || tok.root != *s.root || s.rootGen != tok.gen || in.Gen == 0 || in.Gen != tok.gen {
 		return errStaleRoot
 	}
-	if in.ID == "" || in.Path == "" || !slices.Contains(s.paths[in.ID], in.Path) {
+	if in.Path == "" || !filepath.IsLocal(filepath.FromSlash(in.Path)) {
+		return errNoteNotFound
+	}
+	if _, ok := s.seen[in.Path]; !ok {
 		return errNoteNotFound
 	}
 	return nil

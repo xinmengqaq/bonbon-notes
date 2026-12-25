@@ -5,7 +5,6 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"slices"
 	"sync"
 	"time"
 
@@ -39,10 +38,9 @@ type Service struct {
 	appData string
 
 	mu            sync.Mutex
-	root          *string             // nil = 还没选，或者这次用不了
-	rootGen       uint64              // 每次换根递增；等待写锁的旧请求据此判定过期
-	paths         map[string][]string // id → 相对路径，List() 重建；重复 id 按路径各留一份
-	seen          map[string]note.Note
+	root          *string              // nil = 还没选，或者这次用不了
+	rootGen       uint64               // 每次换根递增；等待写锁的旧请求据此判定过期
+	seen          map[string]note.Note // 相对路径 → 当前笔记，List() 重建
 	catalogMode   bool
 	pendingRoots  []string // 尚未完成恢复的根，来自 boot 配置
 	pendingKnown  bool     // pendingRoots 是可信列表（配置读失败时为 false）
@@ -61,7 +59,7 @@ type Service struct {
 	// 后一次会读到前一次刚写的 mtime，被外部改动检查拦下。
 	// 外部改动轮询也拿这把锁：扫描与写操作不交叉，自己的写才能按 mtime+size 可靠忽略。
 	saveMu sync.Mutex
-	now    func() time.Time // SaveBody 写进 frontmatter 的 updated；测试固定它才能断言线路 JSON
+	now    func() time.Time // media.Prepare 用它决定插图年份目录；测试固定它才能断言落盘路径
 
 	watcher       *watch.Watcher
 	watchInterval time.Duration
@@ -107,8 +105,8 @@ func (s *Service) start() {
 
 func (s *Service) setRoot(root string) uint64 {
 	s.mu.Lock()
-	// 索引跟着根一起换：换库后旧 id 不能在新库的同名路径上解析。
-	s.root, s.paths = nil, nil
+	// 索引跟着根一起换：换库后旧路径不能在新库的同名路径上解析。
+	s.root = nil
 	s.catalogMode = false
 	s.seen = map[string]note.Note{}
 	s.rootGen++
@@ -163,8 +161,8 @@ func (s *Service) currentRootForToken(tok rootToken) (string, error) {
 }
 
 // resolveNoteTarget 在持有 saveMu 时按请求证据解析目标：根代际必须仍是请求那一次，
-// path 必须在该 id 的当前索引里。缺字段、过期或路径不属于该 id 都按目标失效拒绝。
-func (s *Service) resolveNoteTarget(tok rootToken, gen uint64, id, path string) (string, string, error) {
+// path 必须合法且仍在当前索引里。缺字段、过期或路径不在索引都按目标失效拒绝。
+func (s *Service) resolveNoteTarget(tok rootToken, gen uint64, path string) (string, string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.root == nil {
@@ -173,7 +171,10 @@ func (s *Service) resolveNoteTarget(tok rootToken, gen uint64, id, path string) 
 	if !tok.has || tok.root != *s.root || s.rootGen != tok.gen || gen == 0 || gen != tok.gen {
 		return "", "", errStaleRoot
 	}
-	if id == "" || path == "" || !slices.Contains(s.paths[id], path) {
+	if path == "" || !filepath.IsLocal(filepath.FromSlash(path)) {
+		return "", "", errNoteNotFound
+	}
+	if _, ok := s.seen[path]; !ok {
 		return "", "", errNoteNotFound
 	}
 	return tok.root, path, nil

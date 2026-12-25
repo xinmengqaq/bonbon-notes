@@ -61,15 +61,11 @@ func (s *Service) createIn(in CreateInInput) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	id, err := s.freshID()
-	if err != nil {
-		return nil, err
-	}
 	at := s.now()
-	n := note.Note{Meta: note.Meta{ID: id, Tags: cleaned, Created: at, Updated: at}, Body: body}
+	n := note.Note{Meta: note.Meta{Tags: cleaned}, Body: body}
 	var cover *media.File
 	if coverSrc != nil {
-		f, err := media.Prepare(media.Cover, id, coverSrc, at)
+		f, err := media.Prepare(media.Cover, coverSrc, at)
 		if err != nil {
 			return nil, err
 		}

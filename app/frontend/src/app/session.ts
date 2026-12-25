@@ -28,7 +28,7 @@ import { createProjectStore, type WorkspaceActionResult } from "../features/proj
 import { createTagFilterStore } from "../features/tag-filter/store.ts";
 import { createWorkspaceStore } from "../features/workspace/store.ts";
 import { messageOf } from "../shared/errors.ts";
-import { noteKey, parseNoteKey, targetOfNote } from "../shared/target.ts";
+import { noteKey, targetOfNote } from "../shared/target.ts";
 import type { Outcome } from "../shared/call.ts";
 import type { Note, NoteRef } from "../shared/types.ts";
 
@@ -91,7 +91,7 @@ export async function coverDataOf(
   }
 }
 
-/** 重载磁盘：只接受请求路径的条目；同 id 别的路径不能拿来迁移当前草稿/页签。 */
+/** 重载磁盘：只接受请求路径的条目；别的路径不能被拿来迁移当前草稿/页签。 */
 export async function reloadDiskNote(
   cache: NoteCache,
   ref: NoteRef,
@@ -135,11 +135,10 @@ export function createSession(gen = 0) {
     targetValid: (target) => {
       const resolved = api.resolveTarget(target);
       return (
-        resolved.id !== "" &&
         resolved.path !== "" &&
         Number.isFinite(resolved.baseMtime) &&
         resolved.baseMtime > 0 &&
-        api.cache.confirmed({ id: resolved.id, path: resolved.path }) !== undefined
+        api.cache.confirmed({ path: resolved.path }) !== undefined
       );
     },
     previewReferenced: (previewUrl) => editor.usesImage(previewUrl),
@@ -149,34 +148,28 @@ export function createSession(gen = 0) {
     save: (target, body) => api.saveBody(target, body),
     // 落到磁盘的正文总是相对路径：上传没完成时 toDisk 给 null，自动保存就等一等。
     draftOf: (key) => {
-      const ref = parseNoteKey(key);
-      if (ref === null || (!editor.hasDraft(ref) && api.cache.confirmed(ref)?.body === undefined)) return null;
+      const ref: NoteRef = { path: key };
+      if (!editor.hasDraft(ref) && api.cache.confirmed(ref)?.body === undefined) return null;
       return image.toDisk(editor.bodyOf(ref), ref.path);
     },
     blockedReasonOf: (key) => {
-      const ref = parseNoteKey(key);
-      return ref === null ? null : image.blockedReason(editor.bodyOf(ref));
+      const ref: NoteRef = { path: key };
+      return image.blockedReason(editor.bodyOf(ref));
     },
     blockedFailureOf: (key) => {
-      const ref = parseNoteKey(key);
-      return ref === null ? null : image.blockedFailure(editor.bodyOf(ref));
+      const ref: NoteRef = { path: key };
+      return image.blockedFailure(editor.bodyOf(ref));
     },
     // 基线只认缓存里的确认副本，不拿仅供显示的乐观正文当已保存。
-    savedOf: (key) => {
-      const ref = parseNoteKey(key);
-      return ref === null ? undefined : api.cache.confirmed(ref)?.body;
-    },
+    savedOf: (key) => api.cache.confirmed({ path: key })?.body,
     titleOf: (key) => {
-      const ref = parseNoteKey(key);
-      if (ref === null) {
-        return "这篇笔记";
-      }
+      const ref: NoteRef = { path: key };
       const note = api.cache.confirmed(ref) ?? api.cache.getTarget(ref);
       return note?.title ?? "这篇笔记";
     },
     createCopy: async (key, body) => {
-      const ref = parseNoteKey(key);
-      const note = ref === null ? undefined : (api.cache.confirmed(ref) ?? api.cache.getTarget(ref));
+      const ref: NoteRef = { path: key };
+      const note = api.cache.confirmed(ref) ?? api.cache.getTarget(ref);
       if (note === undefined) {
         return { ok: false, code: 1001, message: messageOf(1001) };
       }
@@ -192,15 +185,12 @@ export function createSession(gen = 0) {
       });
     },
     reloadDisk: (key) => {
-      const ref = parseNoteKey(key);
-      if (ref === null) {
-        return Promise.resolve({ ok: false, code: 0, message: messageOf(undefined) });
-      }
+      const ref: NoteRef = { path: key };
       return reloadDiskNote(api.cache, ref);
     },
     migrateSavedAs: (previous, created) => {
-      const prevRef = { id: previous.id, path: previous.path };
-      const nextRef = { id: created.id, path: created.path };
+      const prevRef: NoteRef = { path: previous.path };
+      const nextRef: NoteRef = { path: created.path };
       // 另存后旧草稿里的图片任务归属新笔记，避免删除旧笔记取消新笔记的进行中任务。
       image.retarget(prevRef, targetOfNote(created));
       workspace.rename(prevRef, nextRef);
@@ -211,9 +201,9 @@ export function createSession(gen = 0) {
       }
     },
     applyReloaded: (previous, note) => {
-      const prevRef = { id: previous.id, path: previous.path };
-      const nextRef = { id: note.id, path: note.path };
-      if (prevRef.id !== nextRef.id || prevRef.path !== nextRef.path) {
+      const prevRef: NoteRef = { path: previous.path };
+      const nextRef: NoteRef = { path: note.path };
+      if (prevRef.path !== nextRef.path) {
         workspace.rename(prevRef, nextRef);
         editor.rename(prevRef, nextRef);
         image.forgetPath(prevRef.path);
@@ -221,26 +211,26 @@ export function createSession(gen = 0) {
       editor.setBody(nextRef, image.toDisplay(note.body, nextRef.path));
     },
     applyDiscarded: (previous, latest) => {
-      const prevRef = { id: previous.id, path: previous.path };
+      const prevRef: NoteRef = { path: previous.path };
       // 放弃/缺失清理时先取消旧目标的图片任务：迟到的回包不能再往被弃用的草稿或已删除目标写。
       image.cancelTarget(prevRef);
-      api.invalidateTargets(previous.id);
+      api.invalidateTargets([previous.path]);
       if (latest === null) {
         // 文件已不存在：清掉副本/草稿/页签，不能从旧确认副本回填旧正文。
         image.forgetPath(prevRef.path);
-        api.cache.remove(prevRef.path, prevRef.id);
+        api.cache.remove(prevRef.path);
         editor.forget(prevRef);
         workspace.close(noteKey(prevRef));
         return;
       }
-      const nextRef = { id: latest.id, path: latest.path };
-      if (nextRef.id !== prevRef.id || nextRef.path !== prevRef.path) {
+      const nextRef: NoteRef = { path: latest.path };
+      if (nextRef.path !== prevRef.path) {
         image.cancelTarget(nextRef);
         image.forgetPath(prevRef.path);
       }
       api.cache.add(latest);
-      if (nextRef.id !== prevRef.id || nextRef.path !== prevRef.path) {
-        api.cache.remove(prevRef.path, prevRef.id);
+      if (nextRef.path !== prevRef.path) {
+        api.cache.remove(prevRef.path);
         workspace.rename(prevRef, nextRef);
         editor.rename(prevRef, nextRef);
       }
@@ -248,10 +238,7 @@ export function createSession(gen = 0) {
       editor.setBody(nextRef, image.toDisplay(latest.body, nextRef.path));
     },
     locateDraft: (key) => {
-      const ref = parseNoteKey(key);
-      if (ref === null) {
-        return false;
-      }
+      const ref: NoteRef = { path: key };
       const note = api.cache.getTarget(ref) ?? api.cache.confirmed(ref);
       if (note === undefined) {
         return false;

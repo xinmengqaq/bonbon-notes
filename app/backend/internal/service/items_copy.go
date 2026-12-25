@@ -38,7 +38,7 @@ type CopyItemsData struct {
 	Notes   []note.Note    `json:"notes"`
 }
 
-// CopyItems 复制笔记与文件夹到目标目录：笔记新 id/标签/独立封面，文件夹完整暂存核对后一次发布，失败不留半成品。
+// CopyItems 复制笔记与文件夹到目标目录：笔记生成新路径、标签与独立封面副本，文件夹完整暂存核对后一次发布，失败不留半成品。
 func (s *Service) CopyItems(in CopyItemsInput) Result {
 	return wrap("CopyItems", func() (any, error) { return s.copyItems(in) })
 }
@@ -206,9 +206,8 @@ func (s *Service) copyItems(in CopyItemsInput) (any, error) {
 			n.Path = inner.newRel
 			n.Title = note.Title(inner.newRel)
 			n.MTime = inner.mtime
-			s.addPath(root, n.ID, inner.newRel)
 			s.rememberOwn(root, inner.newRel, n, len(inner.out))
-			log.Debug("Copied", zap.String("id", n.ID), zap.String("path", inner.newRel), zap.Int("size", len(inner.out)))
+			log.Debug("Copied", zap.String("path", inner.newRel), zap.Int("size", len(inner.out)))
 			notes = append(notes, n)
 		}
 	}
@@ -217,9 +216,8 @@ func (s *Service) copyItems(in CopyItemsInput) (any, error) {
 		n.Path = cn.newRel
 		n.Title = note.Title(cn.newRel)
 		n.MTime = mtimes[cn.newRel]
-		s.addPath(root, n.ID, cn.newRel)
 		s.rememberOwn(root, cn.newRel, n, len(cn.out))
-		log.Debug("Copied", zap.String("id", n.ID), zap.String("path", cn.newRel), zap.Int("size", len(cn.out)))
+		log.Debug("Copied", zap.String("path", cn.newRel), zap.Int("size", len(cn.out)))
 		notes = append(notes, n)
 	}
 	var outFolders []CopiedFolder

@@ -173,6 +173,10 @@ func TestDownloadPrefersMirrorAndReportsProgress(t *testing.T) {
 	}))
 	t.Cleanup(direct.Close)
 	redirectGitHubTo(t, direct.URL)
+	setProbeLatencies(t, map[string]time.Duration{
+		mirror.URL + "/" + directURL: time.Millisecond,
+		directURL:                    time.Second,
+	})
 
 	dir := t.TempDir()
 	var progress []Progress
@@ -227,6 +231,10 @@ func TestDownloadFallsBackToDirectWhenMirrorFails(t *testing.T) {
 			t.Cleanup(mirror.Close)
 			direct := writePayload(t, payload)
 			redirectGitHubTo(t, direct.URL)
+			setProbeLatencies(t, map[string]time.Duration{
+				mirror.URL + "/" + directURL: time.Millisecond,
+				directURL:                    time.Second,
+			})
 
 			var progress []Progress
 			result, err := Download(context.Background(), DownloadRequest{
@@ -763,6 +771,10 @@ func TestDownloadFallsBackWhenMirrorDigestMismatches(t *testing.T) {
 	}))
 	t.Cleanup(direct.Close)
 	redirectGitHubTo(t, direct.URL)
+	setProbeLatencies(t, map[string]time.Duration{
+		mirror.URL + "/" + directURL: time.Millisecond,
+		directURL:                    time.Second,
+	})
 
 	var progress []Progress
 	result, err := Download(context.Background(), DownloadRequest{
@@ -855,6 +867,10 @@ func TestDownloadFallsBackToDirectWhenMirrorTimesOut(t *testing.T) {
 	t.Cleanup(mirror.Close)
 	direct := writePayload(t, payload)
 	redirectGitHubTo(t, direct.URL)
+	setProbeLatencies(t, map[string]time.Duration{
+		mirror.URL + "/" + directURL: time.Millisecond,
+		directURL:                    time.Second,
+	})
 
 	oldTimeout := mirrorAttemptTimeout
 	mirrorAttemptTimeout = 50 * time.Millisecond

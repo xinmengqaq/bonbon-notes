@@ -4,8 +4,8 @@ import { noteKey } from "../../shared/target.ts";
 import type { NoteRef } from "../../shared/types.ts";
 import { createWorkspaceStore } from "./store.ts";
 
-function ref(id: string, path = `${id}.md`): NoteRef {
-  return { id, path };
+function ref(name: string, path = `${name}.md`): NoteRef {
+  return { path };
 }
 
 test("打开按目标身份加页签并成为当前页；再打开同一篇只切过去", () => {
@@ -28,7 +28,7 @@ test("打开按目标身份加页签并成为当前页；再打开同一篇只�
   assert.equal(notified, 0);
 });
 
-test("同 id 不同路径是两个可区分的页签", () => {
+test("不同路径是两个可区分的页签", () => {
   const workspace = createWorkspaceStore();
   const a = ref("same", "a.md");
   const b = ref("same", "b.md");
@@ -102,7 +102,7 @@ test("关掉再打开：重新排在最后", () => {
   assert.deepEqual(workspace.get(), { tabs: [b, a], active: a });
 });
 
-test("显式改名保留原页签位置与当前选中态，同 id 其他路径不参与配对", () => {
+test("显式改名保留原页签位置与当前选中态，其他路径不参与配对", () => {
   const workspace = createWorkspaceStore();
   const first = ref("same", "a.md");
   const second = ref("same", "b.md");
@@ -120,7 +120,7 @@ test("显式改名保留原页签位置与当前选中态，同 id 其他路径�
     active: renamed,
   });
 
-  // 关掉改名后的页签不会碰到同 id 的 first。
+  // 关掉改名后的页签不会碰到 first。
   workspace.close(noteKey(renamed));
   assert.deepEqual(workspace.get(), { tabs: [first, third], active: third });
 });

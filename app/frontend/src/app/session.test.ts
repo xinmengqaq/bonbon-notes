@@ -93,7 +93,6 @@ function harness(options: HarnessOptions = {}) {
           ? null
           : {
               key: "k",
-              id: "n1",
               path: "一.md",
               title: "一",
               message: options.failureMessage,
@@ -355,15 +354,12 @@ test("解绑成功先 dispose 旧会话再建无活动库代际的新会话，�
 });
 
 
-test("reloadDiskNote 只接受请求路径的条目：同 id 别的路径返回 null，不跨路径迁移", async () => {
+test("reloadDiskNote 只接受请求路径的条目：别的路径不会被接收，不跨路径迁移", async () => {
   const b = {
-    id: "same",
     title: "B",
     path: "b.md",
     tags: [],
     body: "b",
-    created: "2026-12-01T09:00:00Z",
-    updated: "2026-12-01T09:00:00Z",
     mtime: 111,
   };
   const cache = createCache(
@@ -372,18 +368,18 @@ test("reloadDiskNote 只接受请求路径的条目：同 id 别的路径返回 
   );
   await cache.load();
 
-  assert.deepEqual(await reloadDiskNote(cache, { id: "same", path: "a.md" }), {
+  assert.deepEqual(await reloadDiskNote(cache, { path: "a.md" }), {
     ok: true,
     data: null,
   });
-  const exact = await reloadDiskNote(cache, { id: "same", path: "b.md" });
+  const exact = await reloadDiskNote(cache, { path: "b.md" });
   assert.equal(exact.ok && exact.data?.path, "b.md");
 
   const failing = createCache(
     async () => ({ ok: false, code: 2003, message: "读不到" }),
     () => 1,
   );
-  assert.deepEqual(await reloadDiskNote(failing, { id: "same", path: "a.md" }), {
+  assert.deepEqual(await reloadDiskNote(failing, { path: "a.md" }), {
     ok: false,
     code: 2003,
     message: "读不到",
@@ -427,13 +423,10 @@ test("coverDataOf 区分无封面与读取失败：有封面读不到必须失�
 test("api.saveImage 发送前核对解析后的目标仍是本会话确认副本，并保留目标证据与代际", async () => {
   const calls: { method: string; args: unknown[] }[] = [];
   const existing: Note = {
-    id: "n1",
     title: "一",
     path: "一.md",
     tags: [],
     body: "旧正文",
-    created: "2026-12-01T09:00:00Z",
-    updated: "2026-12-01T09:00:00Z",
     mtime: 111,
   };
   const restore = installMygo((method, args) => {
@@ -449,20 +442,20 @@ test("api.saveImage 发送前核对解析后的目标仍是本会话确认副本
   try {
     const session = createSession(1);
     assert.equal((await session.api.cache.load()).ok, true);
-    const target: NoteTarget = { id: "n1", path: "一.md", baseMtime: 111 };
+    const target: NoteTarget = { path: "一.md", baseMtime: 111 };
     const saved = await session.api.saveImage(target, "QUJD");
     assert.equal(saved.ok, true);
     const sent = calls
       .filter((call) => call.method === "Service.SaveImage")
       .map((call) => call.args[0] as ImageInput);
-    assert.deepEqual(sent, [{ id: "n1", path: "一.md", baseMtime: 111, gen: 1, data: "QUJD" }]);
+    assert.deepEqual(sent, [{ path: "一.md", baseMtime: 111, gen: 1, data: "QUJD" }]);
 
-    session.api.cache.remove("一.md", "n1");
+    session.api.cache.remove("一.md");
     const stale = await session.api.saveImage(target, "QUJD");
     assert.equal(stale.ok, false);
     assert.equal(calls.filter((call) => call.method === "Service.SaveImage").length, 1);
 
-    // 同 id 其他路径存在也不能替代已删除的旧目标。
+    // 其他路径存在也不能替代已删除的旧目标。
     session.api.cache.add({ ...existing, path: "b.md", mtime: 222 });
     const wrongPath = await session.api.saveImage(target, "QUJD");
     assert.equal(wrongPath.ok, false);
@@ -475,13 +468,10 @@ test("api.saveImage 发送前核对解析后的目标仍是本会话确认副本
 test("api.saveImage 按本地成功改名解析最新路径与版本后再发送", async () => {
   const calls: { method: string; args: unknown[] }[] = [];
   const existing: Note = {
-    id: "n1",
     title: "一",
     path: "一.md",
     tags: [],
     body: "旧正文",
-    created: "2026-12-01T09:00:00Z",
-    updated: "2026-12-01T09:00:00Z",
     mtime: 111,
   };
   const renamed: Note = { ...existing, title: "改名", path: "改名.md", mtime: 333 };
@@ -503,7 +493,7 @@ test("api.saveImage 按本地成功改名解析最新路径与版本后再发送
   try {
     const session = createSession(1);
     assert.equal((await session.api.cache.load()).ok, true);
-    const target: NoteTarget = { id: "n1", path: "一.md", baseMtime: 111 };
+    const target: NoteTarget = { path: "一.md", baseMtime: 111 };
     const meta = await session.api.updateMeta(target, { title: "改名" });
     assert.equal(meta.ok, true);
 
@@ -512,7 +502,7 @@ test("api.saveImage 按本地成功改名解析最新路径与版本后再发送
     const sent = calls
       .filter((call) => call.method === "Service.SaveImage")
       .map((call) => call.args[0] as ImageInput);
-    assert.deepEqual(sent, [{ id: "n1", path: "改名.md", baseMtime: 333, gen: 1, data: "QUJD" }]);
+    assert.deepEqual(sent, [{ path: "改名.md", baseMtime: 333, gen: 1, data: "QUJD" }]);
   } finally {
     restore();
   }
@@ -521,13 +511,10 @@ test("api.saveImage 按本地成功改名解析最新路径与版本后再发送
 test("api.saveImage 本地确认副本版本与目标证据不符时返回 2004 且不发写入请求", async () => {
   const calls: { method: string; args: unknown[] }[] = [];
   const existing: Note = {
-    id: "n1",
     title: "一",
     path: "一.md",
     tags: [],
     body: "旧正文",
-    created: "2026-12-01T09:00:00Z",
-    updated: "2026-12-01T09:00:00Z",
     mtime: 111,
   };
   let notes = [{ ...existing }];
@@ -547,7 +534,7 @@ test("api.saveImage 本地确认副本版本与目标证据不符时返回 2004 
     notes = [{ ...existing, body: "外部新正文", mtime: 222 }];
     assert.equal((await session.api.cache.load()).ok, true);
 
-    const target: NoteTarget = { id: "n1", path: "一.md", baseMtime: 111 };
+    const target: NoteTarget = { path: "一.md", baseMtime: 111 };
     const outcome = await session.api.saveImage(target, "QUJD");
     assert.equal(outcome.ok, false);
     assert.equal(outcome.ok ? 0 : outcome.code, 2004);
@@ -575,13 +562,10 @@ test("放弃/缺失目标清理取消该笔记图片任务，预览等编辑器�
   hostFR.FileReader = FakeFileReader;
 
   const existing: Note = {
-    id: "n1",
     title: "一",
     path: "一.md",
     tags: [],
     body: "旧正文",
-    created: "2026-12-01T09:00:00Z",
-    updated: "2026-12-01T09:00:00Z",
     mtime: 111,
   };
   let listCalls = 0;
@@ -604,8 +588,8 @@ test("放弃/缺失目标清理取消该笔记图片任务，预览等编辑器�
   try {
     const session = createSession(1);
     assert.equal((await session.api.cache.load()).ok, true);
-    const ref = { id: "n1", path: "一.md" };
-    const target: NoteTarget = { id: "n1", path: "一.md", baseMtime: 111 };
+    const ref = { path: "一.md" };
+    const target: NoteTarget = { path: "一.md", baseMtime: 111 };
     const draft = createImageDraft(new File(["image"], "a.png", { type: "image/png" }));
     session.workspace.open(ref);
     session.editor.setBody(ref, `![图](${draft.previewUrl})`);
@@ -645,7 +629,7 @@ test("换库 dispose 取消旧会话图片任务，迟到回包不触碰新会�
     readBlob: async () => "QUJD",
   });
   const draft = createImageDraft(new File(["image"], "a.png", { type: "image/png" }));
-  const pending = image.upload({ id: "n1", path: "一.md", baseMtime: 111 }, draft);
+  const pending = image.upload({ path: "一.md", baseMtime: 111 }, draft);
   await waiting;
 
   const current: SwitchableSession = {
@@ -681,13 +665,10 @@ test("换库 dispose 取消旧会话图片任务，迟到回包不触碰新会�
 test("另存把旧草稿图片归属迁到新笔记：删旧不影响新笔记保存/取消，删新取消新任务并释放预览", async () => {
   const restoreFR = installFakeFileReader();
   const existing: Note = {
-    id: "n1",
     title: "四月",
     path: "四月.md",
     tags: [],
     body: "V1",
-    created: "2026-12-01T09:00:00Z",
-    updated: "2026-12-01T09:00:00Z",
     mtime: 111,
   };
   let disk: Note[] = [{ ...existing }];
@@ -731,7 +712,6 @@ test("另存把旧草稿图片归属迁到新笔记：删旧不影响新笔记�
       createCalls.push({ ...input });
       const next: Note = {
         ...existing,
-        id: "n2",
         title: input.title ?? "四月",
         path: "四月 (2).md",
         tags: input.tags === undefined ? [] : [...input.tags],
@@ -744,7 +724,7 @@ test("另存把旧草稿图片归属迁到新笔记：删旧不影响新笔记�
     if (method === "Service.SaveBody") {
       const input = args[0] as SaveInput;
       saveBodies.push({ ...input });
-      const current = disk.find((item) => item.path === input.path && item.id === input.id);
+      const current = disk.find((item) => item.path === input.path);
       if (current === undefined) {
         return { ok: false, code: 1001, message: "不在了" };
       }
@@ -752,15 +732,13 @@ test("另存把旧草稿图片归属迁到新笔记：删旧不影响新笔记�
         return { ok: false, code: 2004, message: "改过" };
       }
       const next: Note = { ...current, body: input.body, mtime: current.mtime + 11 };
-      disk = disk.map((item) =>
-        item.path === next.path && item.id === next.id ? next : item,
-      );
+      disk = disk.map((item) => (item.path === next.path ? next : item));
       return { ok: true, data: { ...next } };
     }
     if (method === "Service.Delete") {
       const input = args[0] as NoteRefInput;
       deleteCalls.push({ ...input });
-      disk = disk.filter((item) => !(item.path === input.path && item.id === input.id));
+      disk = disk.filter((item) => item.path !== input.path);
       return { ok: true, data: null };
     }
     return { ok: false, code: 0, message: "unexpected" };
@@ -768,8 +746,8 @@ test("另存把旧草稿图片归属迁到新笔记：删旧不影响新笔记�
   try {
     const session = createSession(1);
     assert.equal((await session.api.cache.load()).ok, true);
-    const oldRef = { id: "n1", path: "四月.md" };
-    const oldTarget: NoteTarget = { id: "n1", path: "四月.md", baseMtime: 111 };
+    const oldRef = { path: "四月.md" };
+    const oldTarget: NoteTarget = { path: "四月.md", baseMtime: 111 };
     const first = createImageDraft(new File(["image"], "a.png", { type: "image/png" }));
     const display = `![图](${first.previewUrl}) 草稿`;
     session.workspace.open(oldRef);
@@ -784,7 +762,7 @@ test("另存把旧草稿图片归属迁到新笔记：删旧不影响新笔记�
     assert.equal(await session.autosave.saveAs(), true);
     assert.equal(createCalls.length, 1);
     assert.equal(createCalls[0]?.body, "![图](media/2026/a.png) 草稿");
-    const newRef = { id: "n2", path: "四月 (2).md" };
+    const newRef = { path: "四月 (2).md" };
     const createdNote = session.api.cache.confirmed(newRef);
     assert.notEqual(createdNote, undefined);
     assert.equal(createdNote?.mtime, 500);
@@ -834,7 +812,6 @@ test("另存把旧草稿图片归属迁到新笔记：删旧不影响新笔记�
     assert.equal(saved.ok, true);
     assert.equal(saveBodies.length, 1);
     assert.deepEqual(saveBodies[0], {
-      id: "n2",
       path: "四月 (2).md",
       body: "![图](media/2026/a.png) 草稿\n再改",
       baseMtime: 500,
@@ -871,7 +848,7 @@ test("另存把旧草稿图片归属迁到新笔记：删旧不影响新笔记�
 });
 
 test("轻量目录：加载前保存不会写空正文，失败后改标签保留原文", async () => {
-  const row = {id:"a",path:"a.md",title:"a",mtime:123,tags:[],created:"",updated:"",preview:"A"};
+  const row = {path:"a.md",title:"a",mtime:123,tags:[],preview:"A"};
   const target = targetOfNote(row);
   const calls: string[] = [];
   let fail = true;

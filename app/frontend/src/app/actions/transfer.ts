@@ -77,7 +77,7 @@ export async function precheckTransfer(
 ): Promise<TransferPrecheckOutcome> {
   const title = transferTitleOf(op);
   const resolved = transferTargetsOf(selection, (item) => {
-    const note = deps.api.cache.getTarget({ id: item.id, path: item.path });
+    const note = deps.api.cache.getTarget({ path: item.path });
     return note === undefined ? null : targetOfNote(note);
   });
   if (resolved.missing !== null || resolved.targets.length === 0) {
@@ -183,14 +183,7 @@ export async function submitTransfer(
     affected.push(target);
   };
   for (const item of noteItems) {
-    if (item.id === undefined || item.id === "") {
-      return {
-        kind: "failed",
-        title: failureTitle,
-        failure: { ok: false, code: 1001, message: transferMissingMessage(plan.op) },
-      };
-    }
-    const note = deps.api.cache.getTarget({ id: item.id, path: item.path });
+    const note = deps.api.cache.getTarget({ path: item.path });
     if (note === undefined) {
       return {
         kind: "failed",
@@ -251,16 +244,9 @@ export async function submitTransfer(
       targets.push({ kind: "folder", path: item.path, fingerprint: item.fingerprint });
       continue;
     }
-    if (item.id === undefined || item.id === "") {
-      return {
-        kind: "failed",
-        title: failureTitle,
-        failure: { ok: false, code: 1001, message: transferMissingMessage(plan.op) },
-      };
-    }
-    let target = latest.get(noteKey({ id: item.id, path: item.path }));
+    let target = latest.get(noteKey({ path: item.path }));
     if (target === undefined) {
-      const note = deps.api.cache.getTarget({ id: item.id, path: item.path });
+      const note = deps.api.cache.getTarget({ path: item.path });
       if (note === undefined) {
         return {
           kind: "failed",
@@ -270,7 +256,7 @@ export async function submitTransfer(
       }
       target = targetOfNote(note);
     }
-    targets.push({ id: target.id, path: target.path, baseMtime: target.baseMtime });
+    targets.push({ path: target.path, baseMtime: target.baseMtime });
   }
 
   let outcome: Outcome<MoveItemsData | CopyItemsData>;
@@ -342,15 +328,10 @@ export function applyMoveSuccess(
   deps: TransferMigrateDeps,
 ): TransferApplySummary {
   for (const item of data.moved) {
-    if (
-      item.kind !== "note" ||
-      item.note === undefined ||
-      item.id === undefined ||
-      item.id === ""
-    ) {
+    if (item.kind !== "note" || item.note === undefined) {
       continue;
     }
-    deps.migrateNote({ id: item.id, path: item.from }, targetOfNote(item.note));
+    deps.migrateNote({ path: item.from }, targetOfNote(item.note));
   }
   const folderMoves = data.moved.filter(
     (item) => item.kind === "folder" && item.noop !== true && item.from !== item.to,
@@ -360,8 +341,8 @@ export function applyMoveSuccess(
   }
   const movedNotes = new Map<string, MovedItem>();
   for (const item of data.moved) {
-    if (item.kind === "note" && item.id !== undefined && item.id !== "") {
-      movedNotes.set(noteKey({ id: item.id, path: item.from }), item);
+    if (item.kind === "note") {
+      movedNotes.set(noteKey({ path: item.from }), item);
     }
   }
   const folderTargets = new Map<string, string>();
@@ -377,14 +358,11 @@ export function applyMoveSuccess(
       selection.push(folderSelectionItem(folderTargets.get(item.path) ?? item.target));
       continue;
     }
-    if (item.id === undefined || item.id === "") {
-      continue;
-    }
-    const moved = movedNotes.get(noteKey({ id: item.id, path: item.path }));
+    const moved = movedNotes.get(noteKey({ path: item.path }));
     if (moved?.note !== undefined) {
-      selection.push(noteSelectionItem({ id: moved.note.id, path: moved.note.path }));
+      selection.push(noteSelectionItem({ path: moved.note.path }));
     } else {
-      selection.push(noteSelectionItem({ id: item.id, path: item.target }));
+      selection.push(noteSelectionItem({ path: item.target }));
     }
   }
   const focus = selection[0] ?? null;
@@ -413,7 +391,7 @@ export function applyCopySuccess(
     }
     const copiedNote = data.notes.find((note) => note.path === item.target);
     if (copiedNote !== undefined) {
-      selection.push(noteSelectionItem({ id: copiedNote.id, path: copiedNote.path }));
+      selection.push(noteSelectionItem({ path: copiedNote.path }));
     }
   }
   const focus = selection[0] ?? null;

@@ -60,15 +60,11 @@ func (s *Service) create(in MetaInput) (any, error) {
 	if in.Gen == 0 || in.Gen != tok.gen {
 		return nil, errStaleRoot
 	}
-	id, err := s.freshID()
-	if err != nil {
-		return nil, err
-	}
 	at := s.now()
-	n := note.Note{Meta: note.Meta{ID: id, Tags: cleaned, Created: at, Updated: at}, Body: body}
+	n := note.Note{Meta: note.Meta{Tags: cleaned}, Body: body}
 	var cover *media.File
 	if coverSrc != nil {
-		f, err := media.Prepare(media.Cover, id, coverSrc, at)
+		f, err := media.Prepare(media.Cover, coverSrc, at)
 		if err != nil {
 			return nil, err
 		}
@@ -84,7 +80,7 @@ func (s *Service) duplicate(in NoteRefInput) (any, error) {
 	syncPoint("Duplicate:captured")
 	s.saveMu.Lock()
 	defer s.saveMu.Unlock()
-	root, rel, err := s.resolveNoteTarget(tok, in.Gen, in.ID, in.Path)
+	root, rel, err := s.resolveNoteTarget(tok, in.Gen, in.Path)
 	if errors.Is(err, errNoRoot) {
 		return nil, library.ErrUnavailable
 	}
@@ -94,8 +90,7 @@ func (s *Service) duplicate(in NoteRefInput) (any, error) {
 	if err := requireBaseMTime(in.BaseMTime); err != nil {
 		return nil, err
 	}
-	id := in.ID
-	loaded, err := loadNote(root, rel, id)
+	loaded, err := loadNote(root, rel)
 	if err != nil {
 		return nil, err
 	}
@@ -103,29 +98,24 @@ func (s *Service) duplicate(in NoteRefInput) (any, error) {
 		return nil, errExternallyChanged
 	}
 	src := loaded.note
-	newID, err := s.freshID()
-	if err != nil {
-		return nil, err
-	}
 	tagsCopy := slices.Clone(src.Tags)
 	if tagsCopy == nil {
 		tagsCopy = []string{}
 	}
-	at := s.now()
 	n := note.Note{
-		Meta: note.Meta{ID: newID, Tags: tagsCopy, Created: at, Updated: at},
+		Meta: note.Meta{Tags: tagsCopy},
 		Body: src.Body,
 	}
 	// 副本必须有自己的封面文件：共用会在删副本时删到源笔记的封面上。
 	var cover *media.File
 	if src.Cover != "" {
-		if f, ok := copyCover(root, newID, src.Cover); ok {
+		if f, ok := copyCover(root, src.Cover); ok {
 			cover = &f
 			n.Cover = f.Rel
 		}
 	}
 	onRetry := func() error {
-		cur, err := loadNote(root, rel, id)
+		cur, err := loadNote(root, rel)
 		if err != nil {
 			return err
 		}
@@ -137,9 +127,15 @@ func (s *Service) duplicate(in NoteRefInput) (any, error) {
 	return s.writeNew(root, path.Dir(rel), src.Title, "Duplicated", n, cover, onRetry)
 }
 
-// copyCover 把源封面原样复制给新 id；读不到、格式不认都只是副本不带封面，
+// shouldCopyCover 判断批量复制时是否复制源封面：应用自有封面与旧根 covers/ 都生成独立随机名副本，
+// 外部图片仍只是被引用，不复制成封面；旧根文件只读复制、源文件不动。
+func shouldCopyCover(rel string) bool {
+	return media.OwnsCover(rel) || media.IsLegacyCover(rel)
+}
+
+// copyCover 把源封面原样复制成独立随机名；读不到、格式不认都只是副本不带封面，
 // 不能因为封面让复制失败。
-func copyCover(root, newID, srcRel string) (media.File, bool) {
+func copyCover(root, srcRel string) (media.File, bool) {
 	rel := strings.ReplaceAll(srcRel, `\`, "/")
 	log := logx.For(logx.Store)
 	if !filepath.IsLocal(filepath.FromSlash(rel)) {
@@ -152,20 +148,7 @@ func copyCover(root, newID, srcRel string) (media.File, bool) {
 		log.Warn("CopyCover", zap.String("path", rel), logx.SysCode(err))
 		return media.File{}, false
 	}
-	return media.CoverFromBytes(newID, snap.data)
-}
-
-// freshID 在索引里重抽，避免新建或复制出来的 id 撞上现有笔记。
-func (s *Service) freshID() (string, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for range 5 {
-		id := note.NewID()
-		if len(s.paths[id]) == 0 {
-			return id, nil
-		}
-	}
-	return "", errIDExhausted
+	return media.CoverFromBytes(snap.data)
 }
 
 // writeNew 在 root 的 dir 里按重名规则给 stem 挑名字，写一份新 md 并加进索引；dir 为 "." 表示库根。
@@ -185,7 +168,7 @@ func (s *Service) writeNew(root, dir, stem, op string, n note.Note, cover *media
 			}
 		}
 		if attempt > 0 && cov != nil {
-			fresh := media.Reroll(media.Cover, n.ID, *cov)
+			fresh := media.Reroll(media.Cover, *cov)
 			cov = &fresh
 		}
 		// 每轮重读目录项：别人在这期间占掉的候选名字要能看见。
@@ -234,9 +217,8 @@ func (s *Service) writeNew(root, dir, stem, op string, n note.Note, cover *media
 			mtime = mtimes[rel]
 		}
 		n.Title, n.Path, n.MTime = note.Title(rel), rel, mtime
-		s.addPath(root, n.ID, rel)
 		s.rememberOwn(root, rel, n, len(out))
-		logx.For(logx.Store).Debug(op, zap.String("id", n.ID), zap.String("path", rel), zap.Int("size", len(out)))
+		logx.For(logx.Store).Debug(op, zap.String("path", rel), zap.Int("size", len(out)))
 		return n, nil
 	}
 	if lastErr != nil {

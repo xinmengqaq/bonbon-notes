@@ -11,7 +11,8 @@ import (
 const fence = "---"
 
 // ours 是 Parse 认得的 frontmatter 键，Render 写回时自己重写这些，剩下的原样带上。
-var ours = []string{"id", "cover", "created", "updated", "tags"}
+// id / created / updated 不再属于应用字段：旧文件里已有的按未知键原样保留。
+var ours = []string{"cover", "tags"}
 
 func Parse(rel string, data []byte, mod time.Time) Note {
 	rel = strings.ReplaceAll(rel, `\`, "/")
@@ -19,24 +20,16 @@ func Parse(rel string, data []byte, mod time.Time) Note {
 	if !mod.IsZero() {
 		n.MTime = mod.UnixMilli()
 	}
-	if meta, body, ok := splitFrontmatter(n.Body); ok {
+	if meta, body, prefix, ok := splitFrontmatter(n.Body); ok {
 		var m Meta
 		if err := yaml.Unmarshal([]byte(meta), &m); err == nil {
 			// 读不出别的键就当整段 frontmatter 坏了：写回时不能把它们静默丢掉。
 			if extra, ok := otherKeys(meta); ok {
-				n.Meta, n.Body = m, body
+				// prefix 是原文件字符串的子串；克隆后只保留 frontmatter 字节，不拖住整篇正文。
+				n.Meta, n.Body, n.prefix = m, body, strings.Clone(prefix)
 				n.extra = extra
 			}
 		}
-	}
-	if n.ID == "" {
-		n.ID = DerivedID(rel)
-	}
-	if n.Created.IsZero() {
-		n.Created = mod
-	}
-	if n.Updated.IsZero() {
-		n.Updated = n.Created
 	}
 	if n.Cover != "" {
 		n.Cover = strings.ReplaceAll(n.Cover, `\`, "/")
@@ -47,21 +40,33 @@ func Parse(rel string, data []byte, mod time.Time) Note {
 	return n
 }
 
-// Render 把 Note 写成磁盘上的 md：frontmatter + 正文。
+// RenderBody 只替换正文：保留原 frontmatter 的原始字节，不重排键、不丢注释；
+// 没有有效 frontmatter（含坏 frontmatter）时只写正文，不补围栏。
+func (n Note) RenderBody() []byte {
+	if n.prefix == "" {
+		return []byte(n.Body)
+	}
+	if n.Body != "" && !strings.HasSuffix(n.prefix, "\n") {
+		return []byte(n.prefix + "\n" + n.Body)
+	}
+	return []byte(n.prefix + n.Body)
+}
+
+// Render 把 Note 写成磁盘上的 md：frontmatter + 正文；没有要写的键时只输出正文。
 // 别的工具写的键值会带上，但 YAML 重新输出，注释和原来的行序不保留。
 func Render(n Note) ([]byte, error) {
-	m := make(map[string]any, len(n.extra)+5)
+	m := make(map[string]any, len(n.extra)+2)
 	for k, v := range n.extra {
 		m[k] = v
 	}
-	m["id"] = n.ID
 	if n.Cover != "" {
 		m["cover"] = n.Cover
 	}
-	m["created"] = stamp(n.Created)
-	m["updated"] = stamp(n.Updated)
 	if len(n.Tags) > 0 {
 		m["tags"] = n.Tags
+	}
+	if len(m) == 0 {
+		return []byte(n.Body), nil
 	}
 	var front bytes.Buffer
 	enc := yaml.NewEncoder(&front)
@@ -81,13 +86,6 @@ func Render(n Note) ([]byte, error) {
 	return b.Bytes(), nil
 }
 
-// stamp 是 frontmatter 里 created / updated 的写法：本地时区带偏移量，精确到秒。
-// 读这篇 md 的人和别的软件不换算 UTC，所以偏移量必须写出来；不足一秒的部分来自文件系统时钟，
-// Parse 读回后不参与任何判断，写出来只是噪声。
-func stamp(t time.Time) time.Time {
-	return t.Local().Truncate(time.Second)
-}
-
 func otherKeys(meta string) (map[string]any, bool) {
 	var all map[string]any
 	if err := yaml.Unmarshal([]byte(meta), &all); err != nil {
@@ -104,22 +102,33 @@ func isFence(line string) bool {
 	return strings.TrimRight(line, " \t\r") == fence
 }
 
-func splitFrontmatter(s string) (meta, body string, ok bool) {
-	s = strings.TrimPrefix(s, "\ufeff")
-	line, rest, found := strings.Cut(s, "\n")
-	if !found || !isFence(line) {
-		return "", s, false
+// splitFrontmatter 拆出 frontmatter 原文、正文与原始前缀（含 BOM、围栏及围栏后的换行）。
+func splitFrontmatter(raw string) (meta, body, prefix string, ok bool) {
+	start := 0
+	if strings.HasPrefix(raw, "\ufeff") {
+		start = len("\ufeff")
 	}
-	var metaLines []string
+	line, rest, found := strings.Cut(raw[start:], "\n")
+	if !found || !isFence(line) {
+		return "", raw, "", false
+	}
+	metaStart := start + len(line) + 1
+	pos := metaStart
 	for {
 		line, after, found := strings.Cut(rest, "\n")
+		lineStart := pos
+		lineEnd := pos + len(line)
 		if isFence(line) {
-			return strings.Join(metaLines, "\n"), after, true
+			bodyStart := lineEnd
+			if found {
+				bodyStart++
+			}
+			return raw[metaStart:lineStart], raw[bodyStart:], raw[:bodyStart], true
 		}
 		if !found {
-			return "", s, false
+			return "", raw, "", false
 		}
-		metaLines = append(metaLines, line)
+		pos = lineEnd + 1
 		rest = after
 	}
 }

@@ -115,7 +115,7 @@ func TestPickRootCancelKeepsCurrentLibraryUnchanged(t *testing.T) {
 	writeNote(t, rootA, "notes/甲.md", "---\nid: a\n---\n甲\n")
 	s := startServiceAt(t, appData, rootA)
 	listed(t, s)
-	beforePaths := pathsSnapshot(s)
+	beforeSeen := snapshotServiceIndex(s)
 	oldPick := pickDirectory
 	t.Cleanup(func() { pickDirectory = oldPick })
 	pickDirectory = func(mygo.OpenDialogOptions) ([]string, error) { return nil, nil }
@@ -128,8 +128,8 @@ func TestPickRootCancelKeepsCurrentLibraryUnchanged(t *testing.T) {
 	if state.Root == nil || *state.Root != rootA || state.Recovered {
 		t.Errorf("BootState after cancel = %+v", state)
 	}
-	if paths := pathsSnapshot(s); !slices.Equal(paths["a"], beforePaths["a"]) {
-		t.Errorf("paths changed on cancel: %v", paths)
+	if seen := snapshotServiceIndex(s); seen["notes/甲.md"].Path != beforeSeen["notes/甲.md"].Path {
+		t.Errorf("index changed on cancel: %v", seen)
 	}
 }
 
@@ -146,7 +146,7 @@ func TestPickRootFailureKeepsCurrentIndexAndRecordsPending(t *testing.T) {
 	writeNote(t, rootA, "notes/甲.md", "---\nid: a\n---\n甲\n")
 	s := startServiceAt(t, appData, rootA)
 	listed(t, s)
-	beforePaths := pathsSnapshot(s)
+	beforeSeen := snapshotServiceIndex(s)
 	bad := uncertainFailureRoot(t)
 
 	oldPick := pickDirectory
@@ -164,8 +164,8 @@ func TestPickRootFailureKeepsCurrentIndexAndRecordsPending(t *testing.T) {
 	if !slices.Contains(state.Pending, bad) {
 		t.Errorf("pending = %v, want [%s]", state.Pending, bad)
 	}
-	if paths := pathsSnapshot(s); !slices.Equal(paths["a"], beforePaths["a"]) {
-		t.Errorf("current library index changed after failed pick: %v", paths)
+	if seen := snapshotServiceIndex(s); seen["notes/甲.md"].Path != beforeSeen["notes/甲.md"].Path {
+		t.Errorf("current library index changed after failed pick: %v", seen)
 	}
 	if notes := listed(t, s); len(notes) != 1 || notes[0].Path != "notes/甲.md" {
 		t.Errorf("current library List changed: %v", notes)
@@ -193,7 +193,7 @@ func TestPickRootMissingOrProbeFailureKeepsCurrentRoot(t *testing.T) {
 	writeNote(t, rootA, "notes/甲.md", "---\nid: a\n---\n甲\n")
 	s := startServiceAt(t, appData, rootA)
 	listed(t, s)
-	beforePaths := pathsSnapshot(s)
+	beforeSeen := snapshotServiceIndex(s)
 	oldPick := pickDirectory
 	t.Cleanup(func() { pickDirectory = oldPick })
 	missing := filepath.Join(t.TempDir(), "不存在")
@@ -207,8 +207,8 @@ func TestPickRootMissingOrProbeFailureKeepsCurrentRoot(t *testing.T) {
 	if state.Root == nil || *state.Root != rootA || len(state.Pending) != 0 {
 		t.Errorf("state after missing root pick = %+v", state)
 	}
-	if paths := pathsSnapshot(s); !slices.Equal(paths["a"], beforePaths["a"]) {
-		t.Errorf("paths changed on missing root pick: %v", paths)
+	if seen := snapshotServiceIndex(s); seen["notes/甲.md"].Path != beforeSeen["notes/甲.md"].Path {
+		t.Errorf("index changed on missing root pick: %v", seen)
 	}
 	if _, err := os.Stat(missing); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("the missing root was recreated: %v", err)

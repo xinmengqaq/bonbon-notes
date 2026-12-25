@@ -4,8 +4,6 @@ package media
 import (
 	"bytes"
 	"crypto/rand"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"image"
 	imagedraw "image/draw"
@@ -16,7 +14,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -64,11 +61,11 @@ type limits struct {
 var defaultLimits = limits{CoverMaxEdge, InlineMaxEdge}
 
 // Prepare 把浏览器给的原始字节变成一张能直接落盘的图片：按文件头认格式、按 kind 缩放、重新命名。
-func Prepare(kind Kind, id string, src []byte, at time.Time) (File, error) {
-	return prepare(kind, id, src, at, defaultLimits)
+func Prepare(kind Kind, src []byte, at time.Time) (File, error) {
+	return prepare(kind, src, at, defaultLimits)
 }
 
-func prepare(kind Kind, id string, src []byte, at time.Time, lim limits) (File, error) {
+func prepare(kind Kind, src []byte, at time.Time, lim limits) (File, error) {
 	ext, ok := Format(src)
 	if !ok {
 		return File{}, ErrUnsupported
@@ -80,7 +77,7 @@ func prepare(kind Kind, id string, src []byte, at time.Time, lim limits) (File, 
 	}
 	// GIF 原样落盘：解码再编码会丢掉动画。
 	if ext == ".gif" {
-		return File{Rel: relFor(kind, id, ext, at), Data: slices.Clone(src)}, nil
+		return File{Rel: relFor(kind, ext, at), Data: slices.Clone(src)}, nil
 	}
 	img, _, err := image.Decode(bytes.NewReader(src))
 	if err != nil {
@@ -96,13 +93,13 @@ func prepare(kind Kind, id string, src []byte, at time.Time, lim limits) (File, 
 		if err := png.Encode(&buf, out); err != nil {
 			return File{}, err
 		}
-		return File{Rel: relFor(kind, id, ".png", at), Data: buf.Bytes()}, nil
+		return File{Rel: relFor(kind, ".png", at), Data: buf.Bytes()}, nil
 	}
 	var buf bytes.Buffer
 	if err := jpeg.Encode(&buf, out, &jpeg.Options{Quality: jpegQuality}); err != nil {
 		return File{}, err
 	}
-	return File{Rel: relFor(kind, id, ".jpg", at), Data: buf.Bytes()}, nil
+	return File{Rel: relFor(kind, ".jpg", at), Data: buf.Bytes()}, nil
 }
 
 // Format 只按文件头认格式，不信扩展名；认不出就是 ok=false。
@@ -120,58 +117,41 @@ func Format(src []byte) (ext string, ok bool) {
 	return "", false
 }
 
-var safeCoverName = regexp.MustCompile(`^[A-Za-z0-9_-]{1,40}$`)
-
-// CoverName 把笔记 id 变成封面文件名：不安全的 id 换成哈希，否则 id 里的分隔符会跑出封面目录。
-func CoverName(id string) string {
-	if safeCoverName.MatchString(id) {
-		return id
-	}
-	sum := sha256.Sum256([]byte(id))
-	return "h" + hex.EncodeToString(sum[:])[:15]
+// randomStem 每次写图都换随机名：页面里的图片地址跟着变，同扩展名换图也不会被浏览器旧缓存顶掉；
+// 也带来身份无关的独立封面名。
+func randomStem() string {
+	return strings.ToLower(rand.Text()[:12])
 }
 
-// coverStem 每次写封面都换随机段：页面里的图片地址跟着变，同扩展名换图也不会被浏览器旧缓存顶掉。
-func coverStem(id string) string {
-	return CoverName(id) + "-" + strings.ToLower(rand.Text()[:8])
-}
-
-var coverSuffix = regexp.MustCompile(`^[A-Za-z0-9]{8}$`)
-
-// OwnsCover 判断 rel 是不是这个 id 自己写在封面目录下的封面。
-// 认两种 stem：导入笔记常见的 <CoverName>，和现在每次写都换随机段的 <CoverName>-<8 位>。
-// 旧库的 covers/ 与新布局的 .bonbon-notes/covers/ 都算；别的路径是用户自己的图，不能动。
-func OwnsCover(id, rel string) bool {
+// OwnsCover 判断 rel 是否位于应用封面目录 .bonbon-notes/covers/ 下。
+// 旧根 covers/ 只读不回收：无法确认归属的文件不自动删除。
+func OwnsCover(rel string) bool {
 	rel = strings.ReplaceAll(rel, `\`, "/")
-	dir := path.Dir(rel)
-	if dir != library.CoversDir && dir != library.LegacyCoversDir {
-		return false
-	}
-	base := path.Base(rel)
-	stem := strings.TrimSuffix(base, path.Ext(base))
-	name := CoverName(id)
-	if stem == name {
-		return true
-	}
-	suffix, ok := strings.CutPrefix(stem, name+"-")
-	return ok && coverSuffix.MatchString(suffix)
+	return path.Dir(rel) == library.CoversDir
 }
 
-// CoverFromBytes 给复制笔记用：只认格式，原样复制字节，不缩放。
-func CoverFromBytes(id string, src []byte) (File, bool) {
+// IsLegacyCover 判断 rel 是否位于旧布局 covers/ 下。
+// 旧根封面只读、显示或复制成新随机名；无法确认归属，不参与自动回收。
+func IsLegacyCover(rel string) bool {
+	rel = strings.ReplaceAll(rel, `\`, "/")
+	return path.Dir(rel) == library.LegacyCoversDir
+}
+
+// CoverFromBytes 给复制笔记用：只认格式，原样复制字节，不缩放，生成独立随机名。
+func CoverFromBytes(src []byte) (File, bool) {
 	ext, ok := Format(src)
 	if !ok {
 		return File{}, false
 	}
-	return File{Rel: library.CoversDir + "/" + coverStem(id) + ext, Data: slices.Clone(src)}, true
+	return File{Rel: library.CoversDir + "/" + randomStem() + ext, Data: slices.Clone(src)}, true
 }
 
 // Reroll 给同一张已准备好的封面换一个新的落盘名；只在新建/改名撞上外部同名文件重试时用。
-func Reroll(kind Kind, id string, f File) File {
+func Reroll(kind Kind, f File) File {
 	if kind != Cover {
 		return File{Rel: f.Rel, Data: slices.Clone(f.Data)}
 	}
-	return File{Rel: library.CoversDir + "/" + coverStem(id) + path.Ext(f.Rel), Data: slices.Clone(f.Data)}
+	return File{Rel: library.CoversDir + "/" + randomStem() + path.Ext(f.Rel), Data: slices.Clone(f.Data)}
 }
 
 // Write 建好目录再原子落盘；插图不经过事务，所以这里自己建年份目录。
@@ -183,11 +163,11 @@ func Write(root string, f File) error {
 	return atomic.Write(full, f.Data)
 }
 
-func relFor(kind Kind, id, ext string, at time.Time) string {
+func relFor(kind Kind, ext string, at time.Time) string {
 	if kind == Cover {
-		return library.CoversDir + "/" + coverStem(id) + ext
+		return library.CoversDir + "/" + randomStem() + ext
 	}
-	return library.MediaDir + "/" + strconv.Itoa(at.Year()) + "/" + strings.ToLower(rand.Text()[:12]) + ext
+	return library.MediaDir + "/" + strconv.Itoa(at.Year()) + "/" + randomStem() + ext
 }
 
 // flatten 统一转成 NRGBA：透明检查和 JPEG 编码都要它，顺便把长边缩到 maxEdge。

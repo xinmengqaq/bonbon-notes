@@ -1,6 +1,6 @@
 import type { Outcome } from "../shared/call.ts";
 import { messageOf } from "../shared/errors.ts";
-import { noteKey, parseNoteKey } from "../shared/target.ts";
+import { noteKey } from "../shared/target.ts";
 import type { NoteTarget } from "../shared/types.ts";
 import type { NoteCache } from "./cache.ts";
 
@@ -10,8 +10,6 @@ export function failure<T>(): Outcome<T> {
 
 export function validTarget(target: NoteTarget): boolean {
   return (
-    typeof target.id === "string" &&
-    target.id !== "" &&
     typeof target.path === "string" &&
     target.path !== "" &&
     typeof target.baseMtime === "number" &&
@@ -47,31 +45,20 @@ export function createMutationQueue(cache: NoteCache, currentGen: () => number) 
 
   function syncMappedPaths(paths: readonly string[]): void {
     for (const [key, mapped] of localTargets) {
-      const ref = parseNoteKey(key);
-      if (ref === null || paths.includes(ref.path) || paths.includes(mapped.path)) {
+      if (paths.includes(key) || paths.includes(mapped.path)) {
         localTargets.delete(key);
       }
     }
   }
 
-  /** 外部事件/重载/放弃后调用；只让指定身份或路径的旧映射失效。 */
-  function invalidateTargets(id?: string, paths: readonly string[] = []): void {
+  /** 外部事件/重载/放弃后调用；让指定路径的旧映射失效，不传时清空全部。 */
+  function invalidateTargets(paths: readonly string[] = []): void {
     syncGen();
-    if (id === undefined && paths.length === 0) {
+    if (paths.length === 0) {
       localTargets.clear();
       return;
     }
-    if (id !== undefined) {
-      for (const [key, mapped] of localTargets) {
-        const ref = parseNoteKey(key);
-        if (mapped.id === id || (ref !== null && ref.id === id)) {
-          localTargets.delete(key);
-        }
-      }
-    }
-    if (paths.length > 0) {
-      syncMappedPaths(paths);
-    }
+    syncMappedPaths(paths);
   }
 
   cache.subscribe((change) => {
@@ -105,18 +92,17 @@ export function createMutationQueue(cache: NoteCache, currentGen: () => number) 
       return target;
     }
     const mapped = localTargets.get(noteKey(target));
-    if (mapped === undefined || mapped.id !== target.id || mapped.baseMtime < target.baseMtime) {
+    if (mapped === undefined || mapped.baseMtime < target.baseMtime) {
       return target;
     }
     // 映射路径仍是该目标当前确认副本且版本相符，才允许沿用旧的本地成功结果。
-    const mappedNote = cache.confirmed({ id: mapped.id, path: mapped.path });
+    const mappedNote = cache.confirmed({ path: mapped.path });
     if (mappedNote === undefined || mappedNote.mtime !== mapped.baseMtime) {
       return target;
     }
     if (mapped.path !== target.path) {
-      // 旧路径重新成为该 id 的确认副本后，旧快照不能再跨路径解析到改名后的文件。
-      const oldPath = cache.confirmed({ id: target.id, path: target.path });
-      if (oldPath !== undefined) {
+      // 旧路径重新成为确认副本后，旧快照不能再跨路径解析到改名后的文件。
+      if (cache.confirmed({ path: target.path }) !== undefined) {
         return target;
       }
     }
@@ -129,11 +115,11 @@ export function createMutationQueue(cache: NoteCache, currentGen: () => number) 
     }
     syncGen();
     for (const [key, mapped] of localTargets) {
-      if (mapped.id === saved.id && mapped.path === previous.path) {
+      if (mapped.path === previous.path) {
         localTargets.set(key, { ...saved });
       }
     }
-    localTargets.set(noteKey({ id: saved.id, path: previous.path }), { ...saved });
+    localTargets.set(noteKey(previous), { ...saved });
     localTargets.set(noteKey(saved), { ...saved });
   }
 
@@ -142,9 +128,9 @@ export function createMutationQueue(cache: NoteCache, currentGen: () => number) 
       return;
     }
     syncGen();
-    localTargets.delete(noteKey({ id: target.id, path: target.path }));
+    localTargets.delete(noteKey(target));
     for (const [key, mapped] of localTargets) {
-      if (mapped.id === target.id && mapped.path === target.path) {
+      if (mapped.path === target.path) {
         localTargets.delete(key);
       }
     }

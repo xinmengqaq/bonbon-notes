@@ -23,7 +23,7 @@ func TestCatalogLazyReadAndSearch(t *testing.T) {
 	if strings.Contains(string(wire), "Needle") || strings.Contains(string(wire), `"body"`) || s.seen[r.Path].Body != "" {
 		t.Fatal("body retained")
 	}
-	in := ReadNoteInput{Gen: data.Gen, Path: r.Path, ID: r.ID, BaseMTime: r.MTime}
+	in := ReadNoteInput{Gen: data.Gen, Path: r.Path, BaseMTime: r.MTime}
 	n, err := s.readCatalogNote(in)
 	if err != nil || !strings.Contains(n.Body, "Needle") {
 		t.Fatal(err)
@@ -56,7 +56,7 @@ func TestCatalogSaveAndRetry(t *testing.T) {
 	s := startWith(t, root)
 	data := s.Catalog().Data.(catalogData)
 	r := data.Notes[0]
-	in := ReadNoteInput{Gen: data.Gen, Path: r.Path, ID: r.ID, BaseMTime: r.MTime}
+	in := ReadNoteInput{Gen: data.Gen, Path: r.Path, BaseMTime: r.MTime}
 	fail := true
 	withReadHook(t, func(path string, next func(string) ([]byte, error)) ([]byte, error) {
 		if fail {
@@ -72,7 +72,7 @@ func TestCatalogSaveAndRetry(t *testing.T) {
 	if err != nil || n.Body != "original" {
 		t.Fatal(err)
 	}
-	result := s.SaveBody(SaveInput{Gen: data.Gen, ID: r.ID, Path: r.Path, BaseMTime: r.MTime, Body: "updated"})
+	result := s.SaveBody(SaveInput{Gen: data.Gen, Path: r.Path, BaseMTime: r.MTime, Body: "updated"})
 	if !result.OK {
 		t.Fatal(result)
 	}

@@ -219,41 +219,100 @@
   pointer-events: none;
 }
 
-/* 纸面右缘宽度握柄：居中伸缩，避开左侧块柄槽位和头部工具条。 */
+/* 纸面宽度握柄固定在视口右侧中部，随滚动停留在显眼位置；与纸面右缘对齐。 */
+.paper__width-rail {
+  position: sticky;
+  top: calc(50vh - 42px);
+  z-index: 2;
+  align-self: center;
+  width: 100%;
+  max-width: var(--paper-width, 856px);
+  height: 0;
+  pointer-events: none;
+}
+
 .paper__width-handle {
   position: absolute;
-  top: 34px;
-  right: -6px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 12px;
-  height: 48px;
+  top: 0;
+  right: -14px;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 88px;
   border-radius: var(--radius-full);
+  color: var(--text-muted);
   cursor: col-resize;
+  pointer-events: auto;
   touch-action: none;
   user-select: none;
+  transform: translateY(-50%);
 }
 
 .paper__width-handle::before {
-  width: 4px;
-  height: 26px;
+  grid-area: 1 / 1;
+  width: 12px;
+  height: 64px;
+  border: 1px solid var(--border-strong);
   border-radius: var(--radius-full);
-  background: var(--border-strong);
+  background: var(--brand-soft);
   content: "";
   transition: var(--motion-transition-control);
+}
+
+.paper__width-handle::after {
+  grid-area: 1 / 1;
+  width: 4px;
+  height: 26px;
+  background: radial-gradient(circle, currentColor 1.4px, transparent 1.7px) center / 4px 7px repeat-y;
+  content: "";
+  pointer-events: none;
+  transition: var(--motion-transition-control);
+}
+
+.paper__width-handle:hover,
+.paper__width-handle:focus-visible,
+.paper__width-handle[data-dragging="true"] {
+  color: var(--brand-solid);
 }
 
 .paper__width-handle:hover::before,
 .paper__width-handle:focus-visible::before,
 .paper__width-handle[data-dragging="true"]::before {
-  height: 34px;
-  background: var(--brand);
+  border-color: var(--brand);
+  background: var(--surface);
 }
 
 .paper__width-handle:focus-visible {
   outline: 2px solid var(--brand);
   outline-offset: 2px;
+}
+
+/* 覆盖全局隐藏滚动条：宽表格保留自身横向滚动条，避免内容被裁切后无法查看。 */
+.paper .block-editor__table-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: var(--text-faint) transparent;
+}
+
+.paper .block-editor__table-scroll::-webkit-scrollbar {
+  display: block;
+  width: 8px;
+  height: 8px;
+}
+
+.paper .block-editor__table-scroll::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: var(--radius-full);
+  background: var(--text-faint);
+  background-clip: padding-box;
+}
+
+.paper .block-editor__table-scroll::-webkit-scrollbar-thumb:hover {
+  background: var(--brand);
+  background-clip: padding-box;
+}
+
+.paper .block-editor__table-scroll::-webkit-scrollbar-track {
+  background: transparent;
 }
 
 .editor[data-resizing="true"] {

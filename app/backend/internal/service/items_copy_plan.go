@@ -6,7 +6,6 @@ import (
 	"path"
 	"slices"
 	"strings"
-	"time"
 
 	"tangzhi/internal/library"
 	"tangzhi/internal/media"
@@ -17,7 +16,6 @@ type copyInnerNote struct {
 	oldRel     string
 	newRel     string
 	loaded     loadedNote
-	newID      string
 	cover      *media.File
 	out        []byte
 	content    note.Note
@@ -35,7 +33,6 @@ type copyFolderPlan struct {
 type copyNotePlan struct {
 	source     *noteSource
 	newRel     string
-	newID      string
 	cover      *media.File
 	out        []byte
 	content    note.Note
@@ -48,7 +45,6 @@ type copyPlan struct {
 	folders    []*copyFolderPlan
 	notes      []*copyNotePlan
 	unresolved []string
-	at         time.Time
 }
 
 func cloneTags(src []string) []string {
@@ -65,7 +61,7 @@ func (s *Service) planCopy(inputs *transferInputs, preview bool) (*copyPlan, err
 	if err != nil {
 		return nil, readError(err)
 	}
-	plan := &copyPlan{inputs: inputs, preview: preview, at: s.now()}
+	plan := &copyPlan{inputs: inputs, preview: preview}
 	planned := map[string]bool{}
 	nextFolderRel := func(base string) string {
 		for i := 1; ; i++ {
@@ -122,16 +118,11 @@ func (s *Service) planCopy(inputs *transferInputs, preview bool) (*copyPlan, err
 		return "", false
 	}
 
-	indexed := s.indexedIDs(root)
-	usedIDs := map[string]bool{}
 	for _, f := range plan.folders {
 		for _, oldInner := range f.source.scan.noteRels {
 			loaded, err := loadNoteAt(root, oldInner)
 			if err != nil {
 				return nil, err
-			}
-			if id, ok := indexed[oldInner]; ok && id != loaded.note.ID {
-				return nil, errExternallyChanged
 			}
 			newInner := path.Join(f.newRel, relRest(oldInner, f.source.rel))
 			inner := &copyInnerNote{oldRel: oldInner, newRel: newInner, loaded: loaded}
@@ -147,18 +138,12 @@ func (s *Service) planCopy(inputs *transferInputs, preview bool) (*copyPlan, err
 				body = rewritten
 			}
 			if !preview {
-				newID, err := s.freshUntakenID(usedIDs)
-				if err != nil {
-					return nil, err
-				}
-				usedIDs[newID] = true
-				inner.newID = newID
-				if loaded.note.Cover != "" && media.OwnsCover(loaded.note.ID, loaded.note.Cover) {
-					if f, ok := copyCover(root, newID, loaded.note.Cover); ok {
+				if loaded.note.Cover != "" && shouldCopyCover(loaded.note.Cover) {
+					if f, ok := copyCover(root, loaded.note.Cover); ok {
 						inner.cover = &f
 					}
 				}
-				content := note.Note{Meta: note.Meta{ID: newID, Tags: cloneTags(loaded.note.Tags), Created: plan.at, Updated: plan.at}, Body: body}
+				content := note.Note{Meta: note.Meta{Tags: cloneTags(loaded.note.Tags)}, Body: body}
 				if inner.cover != nil {
 					content.Cover = inner.cover.Rel
 				}
@@ -186,18 +171,12 @@ func (s *Service) planCopy(inputs *transferInputs, preview bool) (*copyPlan, err
 			body = rewritten
 		}
 		if !preview {
-			newID, err := s.freshUntakenID(usedIDs)
-			if err != nil {
-				return nil, err
-			}
-			usedIDs[newID] = true
-			n.newID = newID
-			if src.loaded.note.Cover != "" && media.OwnsCover(src.loaded.note.ID, src.loaded.note.Cover) {
-				if f, ok := copyCover(root, newID, src.loaded.note.Cover); ok {
+			if src.loaded.note.Cover != "" && shouldCopyCover(src.loaded.note.Cover) {
+				if f, ok := copyCover(root, src.loaded.note.Cover); ok {
 					n.cover = &f
 				}
 			}
-			content := note.Note{Meta: note.Meta{ID: newID, Tags: cloneTags(src.loaded.note.Tags), Created: plan.at, Updated: plan.at}, Body: body}
+			content := note.Note{Meta: note.Meta{Tags: cloneTags(src.loaded.note.Tags)}, Body: body}
 			if n.cover != nil {
 				content.Cover = n.cover.Rel
 			}
@@ -225,7 +204,7 @@ func (p *copyPlan) precheck() PrecheckItemsData {
 		data.Items = append(data.Items, item)
 	}
 	for _, n := range p.notes {
-		item := PrecheckItem{Kind: "note", ID: n.source.id, Path: n.source.rel, Target: n.newRel, Notes: 1}
+		item := PrecheckItem{Kind: "note", Path: n.source.rel, Target: n.newRel, Notes: 1}
 		if n.unresolved {
 			item.Unresolved = []string{n.source.rel}
 		}

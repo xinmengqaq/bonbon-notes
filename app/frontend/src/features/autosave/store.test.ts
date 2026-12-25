@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Outcome } from "../../shared/call.ts";
-import { noteKey, parseNoteKey } from "../../shared/target.ts";
+import { noteKey } from "../../shared/target.ts";
 import type { Note, NoteTarget } from "../../shared/types.ts";
 import { createAutosaveStore } from "./store.ts";
 import type { AutosaveDeps, SaveFailure, Timers } from "./store.ts";
 
 function targetOf(id: string): NoteTarget {
-  return { id, path: `${id}.md`, baseMtime: 1 };
+  return { path: `${id}.md`, baseMtime: 1 };
 }
 
 function keyOf(id: string): string {
@@ -15,7 +15,7 @@ function keyOf(id: string): string {
 }
 
 function idOf(key: string): string {
-  return parseNoteKey(key)?.id ?? key;
+  return key.endsWith(".md") ? key.slice(0, -3) : key;
 }
 
 function failureOf(
@@ -25,7 +25,6 @@ function failureOf(
 ): SaveFailure {
   return {
     key: keyOf(id),
-    id,
     path: `${id}.md`,
     title: id,
     message,
@@ -78,15 +77,12 @@ function settle(): Promise<void> {
   });
 }
 
-function note(id: string, body: string): Note {
+function note(id: string, body: string, path = `${id}.md`): Note {
   return {
-    id,
     title: id,
-    path: `${id}.md`,
+    path,
     tags: [],
     body,
-    created: "2026-12-01T09:00:00Z",
-    updated: "2026-12-01T09:00:00Z",
     mtime: 1,
   };
 }
@@ -114,13 +110,13 @@ function harness(initial: Record<string, string> = { n1: "旧" }): Harness {
     body,
   ) => ({
     ok: true,
-    data: { ...note(target.id, body), path: target.path },
+    data: note(idOf(target.path), body, target.path),
   });
 
   const deps: AutosaveDeps = {
     save: async (target, body) => {
       targets.push(target);
-      calls.push({ id: target.id, body });
+      calls.push({ id: idOf(target.path), body });
       return responder(target, body);
     },
     draftOf: (key) => {
@@ -409,7 +405,7 @@ test("flush 遇到正在保存的一篇：等它完成，再把期间新输入�
     save: async (target, body) => {
       calls.push(body);
       count += 1;
-      return count === 1 ? first : { ok: true, data: note(target.id, body) };
+      return count === 1 ? first : { ok: true, data: note(idOf(target.path), body, target.path) };
     },
     draftOf: (key) => drafts.get(idOf(key)) ?? "",
     savedOf: (key) => saved.get(idOf(key)),
@@ -570,13 +566,12 @@ test("acceptExternal：外部正文成为新基线，取消待保存定时器，
   assert.equal(h.calls.length, 0);
 });
 
-test("同 id 多路径草稿各用捕获目标保存，改名迁移与 retarget 都不丢草稿归属", async () => {
+test("多路径草稿各用捕获目标保存，改名迁移与 retarget 都不丢草稿归属", async () => {
   const timers = new FakeTimers();
   const drafts = new Map<string, string>();
   const saved = new Map<string, string>();
   const saves: { target: NoteTarget; body: string }[] = [];
   const target = (path: string, baseMtime = 111): NoteTarget => ({
-    id: "same",
     path,
     baseMtime,
   });
@@ -594,13 +589,10 @@ test("同 id 多路径草稿各用捕获目标保存，改名迁移与 retarget 
       return {
         ok: true,
         data: {
-          id: given.id,
           title: "同名",
           path: given.path,
           tags: [],
           body,
-          created: "2026-12-01T09:00:00Z",
-          updated: "2026-12-01T09:00:00Z",
           mtime: given.baseMtime + 1,
         },
       };
@@ -655,13 +647,14 @@ test("同 id 多路径草稿各用捕获目标保存，改名迁移与 retarget 
 
 test("防抖待触发时改名保留剩余间隔与原目标节奏，到点只向新路径保存一次", async () => {
   const h = harness();
-  const oldTarget: NoteTarget = { id: "n1", path: "n1.md", baseMtime: 111 };
-  const nextTarget: NoteTarget = { id: "n1", path: "改名.md", baseMtime: 222 };
+  const oldTarget: NoteTarget = { path: "n1.md", baseMtime: 111 };
+  const nextTarget: NoteTarget = { path: "改名.md", baseMtime: 222 };
   h.drafts.set("n1", "新正文");
   h.store.touch(oldTarget);
   await h.timers.advance(500);
 
   h.store.rename(oldTarget, nextTarget);
+  h.drafts.set("改名", "新正文");
   await h.timers.advance(999);
   assert.equal(h.calls.length, 0);
 
@@ -674,8 +667,8 @@ test("防抖待触发时改名保留剩余间隔与原目标节奏，到点只�
 test("重试等待中改名迁移重试计数与剩余间隔，失败后按下一档继续重试新路径", async () => {
   const h = harness();
   h.respond({ ok: false, code: 2002, message: "写不进去" });
-  const oldTarget: NoteTarget = { id: "n1", path: "n1.md", baseMtime: 111 };
-  const nextTarget: NoteTarget = { id: "n1", path: "改名.md", baseMtime: 222 };
+  const oldTarget: NoteTarget = { path: "n1.md", baseMtime: 111 };
+  const nextTarget: NoteTarget = { path: "改名.md", baseMtime: 222 };
   h.drafts.set("n1", "新正文");
   h.store.touch(oldTarget);
   await h.timers.advance(1500);
@@ -683,6 +676,7 @@ test("重试等待中改名迁移重试计数与剩余间隔，失败后按下�
   await h.timers.advance(500);
 
   h.store.rename(oldTarget, nextTarget);
+  h.drafts.set("改名", "新正文");
   await h.timers.advance(999);
   assert.equal(h.calls.length, 1);
   await h.timers.advance(1);
@@ -697,14 +691,14 @@ test("重试等待中改名迁移重试计数与剩余间隔，失败后按下�
   assert.deepEqual(h.targets.at(-1), nextTarget);
 });
 
-test("同路径换 ID 时 forget 让在途保存成功后不复活旧键基线与目标，也不再通知", async () => {
+test("同路径 forget 让在途保存成功后不复活旧键基线与目标，也不再通知", async () => {
   const h = harness();
   let release!: (outcome: Outcome<Note>) => void;
   const gate = new Promise<Outcome<Note>>((resolve) => {
     release = resolve;
   });
   h.respond(gate);
-  const oldTarget: NoteTarget = { id: "n1", path: "n1.md", baseMtime: 111 };
+  const oldTarget: NoteTarget = { path: "n1.md", baseMtime: 111 };
   h.drafts.set("n1", "保留的旧草稿");
   h.store.saveNow(keyOf("n1"), oldTarget);
   await settle();
@@ -726,14 +720,14 @@ test("同路径换 ID 时 forget 让在途保存成功后不复活旧键基线�
   assert.equal(h.calls.length, 1);
 });
 
-test("同路径换 ID 时 forget 让在途保存失败后不记幽灵失败、不排重试也不再通知", async () => {
+test("同路径 forget 让在途保存失败后不记幽灵失败、不排重试也不再通知", async () => {
   const h = harness();
   let release!: (outcome: Outcome<Note>) => void;
   const gate = new Promise<Outcome<Note>>((resolve) => {
     release = resolve;
   });
   h.respond(gate);
-  const oldTarget: NoteTarget = { id: "n1", path: "n1.md", baseMtime: 111 };
+  const oldTarget: NoteTarget = { path: "n1.md", baseMtime: 111 };
   h.drafts.set("n1", "保留的旧草稿");
   h.store.saveNow(keyOf("n1"), oldTarget);
   await settle();
@@ -762,14 +756,15 @@ test("改名立即使旧键在途保存失效，迟到成功不写回旧键，�
     release = resolve;
   });
   h.respond(gate);
-  const oldTarget: NoteTarget = { id: "n1", path: "n1.md", baseMtime: 111 };
-  const nextTarget: NoteTarget = { id: "n1", path: "改名.md", baseMtime: 222 };
+  const oldTarget: NoteTarget = { path: "n1.md", baseMtime: 111 };
+  const nextTarget: NoteTarget = { path: "改名.md", baseMtime: 222 };
   h.drafts.set("n1", "新正文");
   h.store.saveNow(noteKey(oldTarget), oldTarget);
   await settle();
   assert.equal(h.calls.length, 1);
 
   h.store.rename(oldTarget, nextTarget);
+  h.drafts.set("改名", "新正文");
   release({ ok: true, data: note("n1", "新正文") });
   await settle();
   assert.equal(h.store.phaseOf(noteKey(oldTarget)), "dirty");

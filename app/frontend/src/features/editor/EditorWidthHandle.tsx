@@ -56,14 +56,14 @@ export function EditorWidthHandle({
   const [dragging, setDragging] = useState(false);
 
   const preview = useCallback((next: number) => {
-    paperRef.current?.style.setProperty("--paper-width", `${next}px`);
+    containerRef.current?.style.setProperty("--paper-width", `${next}px`);
     handleRef.current?.setAttribute("aria-valuenow", String(next));
-  }, [paperRef]);
+  }, [containerRef]);
 
   const previewConfirmed = useCallback(() => {
-    paperRef.current?.style.setProperty("--paper-width", `${widthRef.current}px`);
+    containerRef.current?.style.setProperty("--paper-width", `${widthRef.current}px`);
     handleRef.current?.setAttribute("aria-valuenow", String(widthRef.current));
-  }, [paperRef]);
+  }, [containerRef]);
 
   const endDrag = useCallback((commit: boolean) => {
     const drag = dragRef.current;

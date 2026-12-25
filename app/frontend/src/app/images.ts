@@ -41,11 +41,11 @@ export async function uploadImageDraft(
     return "ignored";
   }
   const resolved = deps.resolveTarget(target);
-  const current = deps.cache.confirmed({ id: resolved.id, path: resolved.path });
+  const current = deps.cache.confirmed({ path: resolved.path });
   if (current === undefined) {
     return "ignored";
   }
-  const saveTarget: NoteTarget = { id: current.id, path: current.path, baseMtime: current.mtime };
+  const saveTarget: NoteTarget = { path: current.path, baseMtime: current.mtime };
   deps.autosave.touch(saveTarget);
   const reason = deps.image.blockedReason(deps.editor.bodyOf(saveTarget));
   if (reason !== null) {

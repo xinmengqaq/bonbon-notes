@@ -1,0 +1,38 @@
+/* 右上角短提示：落在 40px 顶栏下方，避开窗口按钮；层级低于对话框遮罩。 */
+.corner-notice {
+  position: fixed;
+  z-index: 30;
+  top: 52px;
+  right: 16px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: max-content;
+  max-width: min(340px, calc(100vw - 32px));
+  padding: 8px 8px 8px 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  box-shadow: var(--shadow-lift);
+  color: var(--text);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+.corner-notice__message {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.corner-notice__action.btn {
+  flex: none;
+  padding: 4px 10px;
+  border-radius: var(--radius-sm);
+  color: var(--brand-solid);
+}
+
+.corner-notice__close.icon-btn {
+  flex: none;
+  width: 24px;
+  height: 24px;
+}

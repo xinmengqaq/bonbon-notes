@@ -60,7 +60,7 @@ interface DeleteCapture {
 }
 
 function captureDelete(pre: { key: string; target: NoteTarget }, deps: DeleteSharedDeps): DeleteCapture {
-  const ref: NoteRef = { id: pre.target.id, path: pre.target.path };
+  const ref: NoteRef = { path: pre.target.path };
   const saved = deps.api.cache?.confirmed?.(ref) ?? deps.api.cache?.getTarget(ref);
   return {
     key: pre.key,
@@ -76,7 +76,7 @@ function captureDelete(pre: { key: string; target: NoteTarget }, deps: DeleteSha
  * 保留确认副本与草稿并转入缺失冲突，不提前忘掉页签/自动保存；否则清掉被删目标路径的状态并切到相邻页。
  */
 function finishDeleted(pre: DeleteCapture, deps: DeleteSharedDeps): void {
-  const ref: NoteRef = { id: pre.target.id, path: pre.target.path };
+  const ref: NoteRef = { path: pre.target.path };
   // 目标已回收：该笔记的读图中/保存中/已完成图片任务都作废，迟到回包不能再写或结算。
   deps.image?.cancelTarget?.(ref);
   const hasDraftAfter = deps.editor.hasDraft?.(ref) ?? false;
@@ -92,7 +92,7 @@ function finishDeleted(pre: DeleteCapture, deps: DeleteSharedDeps): void {
     const conflictTarget: NoteTarget =
       pre.preserved === undefined
         ? pre.target
-        : { id: pre.preserved.id, path: pre.preserved.path, baseMtime: pre.preserved.mtime };
+        : { path: pre.preserved.path, baseMtime: pre.preserved.mtime };
     // 保留新草稿并登记为文件消失冲突，让用户另存或明确放弃；不提前清页签/草稿。
     deps.autosave.reportConflict?.(conflictTarget, 1001, null);
     return;
@@ -237,7 +237,6 @@ export async function removeTargets(
       continue;
     }
     items.push({
-      id: requestItem.target.id,
       path: requestItem.target.path,
       baseMtime: requestItem.target.baseMtime,
     });
@@ -273,7 +272,7 @@ export async function removeTargets(
       }
       continue;
     }
-    const key = noteKey({ id: deleted.id, path: deleted.path });
+    const key = noteKey({ path: deleted.path });
     if (cleaned.has(key)) {
       continue;
     }

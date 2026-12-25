@@ -11,13 +11,13 @@ export interface PaletteCommand {
 }
 
 export interface PaletteNote {
-  id: string;
+  path: string;
   title: string;
 }
 
 export interface PaletteRow {
   kind: "command" | "note";
-  /** 列表渲染的稳定 key（同 id 的命令与笔记不冲突）。 */
+  /** 列表渲染的稳定 key（命令与笔记前缀不同，互不冲突）。 */
   key: string;
   id: string;
   label: string;
@@ -146,8 +146,8 @@ export function paletteRows(
     const label = note.title.trim() === "" ? "没有标题" : note.title.trim();
     rows.push({
       kind: "note",
-      key: `note:${note.id}`,
-      id: note.id,
+      key: `note:${note.path}`,
+      id: note.path,
       label,
       category: "打开笔记",
     });

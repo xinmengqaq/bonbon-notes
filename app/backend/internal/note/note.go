@@ -1,14 +1,10 @@
 package note
 
 import (
-	"crypto/rand"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"path"
 	"strconv"
 	"strings"
-	"time"
 	"unicode"
 	"unicode/utf8"
 )
@@ -22,17 +18,15 @@ type Note struct {
 	// MTime 是文件的修改时间（Unix 毫秒）；SaveBody 拿它认出外部改动。
 	MTime int64 `json:"mtime"`
 
-	index *bodyIndex
-	extra map[string]any // frontmatter 里别的工具写的键，Render 写回时带上
+	index  *bodyIndex
+	extra  map[string]any // frontmatter 里别的工具写的键，Render 写回时带上
+	prefix string         // 原始 frontmatter 字节（含围栏与 BOM）；无有效 frontmatter 时为空
 }
 
 // Meta 是 frontmatter 里页面要用的字段；写回时保留别的工具写的键。
 type Meta struct {
-	ID      string    `json:"id" yaml:"id"`
-	Cover   string    `json:"cover,omitempty" yaml:"cover"`
-	Tags    []string  `json:"tags" yaml:"tags"`
-	Created time.Time `json:"created" yaml:"created"`
-	Updated time.Time `json:"updated" yaml:"updated"`
+	Cover string   `json:"cover,omitempty" yaml:"cover"`
+	Tags  []string `json:"tags" yaml:"tags"`
 }
 
 func Title(rel string) string {
@@ -100,15 +94,4 @@ func FileRel(rel, stem string, taken func(string) bool) string {
 		candidate = path.Join(dir, stem+" ("+strconv.Itoa(i)+").md")
 	}
 	return candidate
-}
-
-// DerivedID 由相对路径派生，同一路径每次一样。
-func DerivedID(rel string) string {
-	sum := sha256.Sum256([]byte(strings.ReplaceAll(rel, `\`, "/")))
-	return "d" + hex.EncodeToString(sum[:8])
-}
-
-// NewID 给新建和复制用：12 位随机 base32。不查重，撞了由调用方重抽。
-func NewID() string {
-	return rand.Text()[:12]
 }

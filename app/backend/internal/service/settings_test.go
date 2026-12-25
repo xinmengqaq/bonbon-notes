@@ -51,13 +51,13 @@ func TestUnbindRootClearsStateKeepsPendingAndFiles(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(bad, "notes", "a.md", "blocker")); err != nil {
 		t.Errorf("pending workspace recovery material was touched: %v", err)
 	}
-	if paths := pathsSnapshot(s); len(paths) != 0 {
-		t.Errorf("index survived unbind: %v", paths)
+	if seen := snapshotServiceIndex(s); len(seen) != 0 {
+		t.Errorf("index survived unbind: %v", seen)
 	}
 	if notes := listed(t, s); len(notes) != 0 {
 		t.Errorf("List after unbind = %v, want empty", notes)
 	}
-	save := s.SaveBody(SaveInput{ID: "a", Path: "notes/甲.md", Body: "\n改\n", BaseMTime: 1, Gen: genOf(s)})
+	save := s.SaveBody(SaveInput{Path: "notes/甲.md", Body: "\n改\n", BaseMTime: 1, Gen: genOf(s)})
 	if save.OK || save.Code != 1001 {
 		t.Errorf("SaveBody after unbind = %+v, want 1001 no root", save)
 	}

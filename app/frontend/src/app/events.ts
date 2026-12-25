@@ -27,10 +27,10 @@ export interface ExternalChangeDeps {
 
 /**
  * 把 api/events.ts 已经更新进副本的外部改动带到编辑器、页签与自动保存。
- * 路径按目标身份（path + id）区分：removed 只关闭被删路径，不误伤同 id 的幸存副本；
- * updated 带 previousPath 时只迁移该旧路径的页签与草稿；同路径换身份不猜配对，关掉旧页签但保留草稿。
+ * 路径即身份：removed 只关闭被删路径，added/updated 按路径更新；
+ * 外部改名由后端拆成旧路径 removed + 新路径 added，不自动迁移页签或草稿。
  * 有未保存草稿的笔记（phase 不是 saved）不会让外部正文盖掉编辑器；
- * 外部只改了路径/元数据（draftKept）时也不碰草稿与自动保存基线。
+ * 外部只改了元数据（draftKept）时也不碰草稿与自动保存基线。
  */
 export function startExternalChanges(deps: ExternalChangeDeps): () => void {
   return deps.events.start({
@@ -51,11 +51,14 @@ function closeTarget(ref: NoteRef, deps: ExternalChangeDeps): void {
   const key = noteKey(ref);
   const activeKey = deps.workspace.get().active;
   const wasActive = activeKey !== null && noteKey(activeKey) === key;
+  // 先让正文失焦再切页签：md-blockkit 只在失焦后应用外部 value，顺序反了会保留被删笔记的旧正文。
+  if (wasActive) {
+    deps.leaveEditor();
+  }
   deps.workspace.close(key);
   if (!wasActive) {
     return;
   }
-  deps.leaveEditor();
   const next = deps.workspace.get().active;
   if (next !== null) {
     deps.prepareBody(next);
@@ -67,7 +70,7 @@ function hasOpenTab(ref: NoteRef, deps: ExternalChangeDeps): boolean {
   return deps.workspace.get().tabs.some((tab) => noteKey(tab) === key);
 }
 
-/** 根层本地改名/外部改名的共同迁移：页签、草稿与自动保存目标一起换到新路径键。 */
+/** 根层本地显式路径迁移（改名/移动/表单提交等）：页签、草稿与自动保存目标一起换到新路径键；外部改名由 removed + added 到达，不在这里配对。 */
 export interface TargetMigrationDeps {
   workspace: Pick<WorkspaceStore, "rename">;
   editor: Pick<EditorStore, "rename">;
@@ -116,7 +119,7 @@ export function remapOpenDraftImages(
 
 function applyChange(change: AppliedChange, deps: ExternalChangeDeps): void {
   if (change.kind === "removed") {
-    const ref: NoteRef = { id: change.id, path: change.path };
+    const ref: NoteRef = { path: change.path };
     deps.autosave.forget(noteKey(ref));
     deps.image.cancelTarget?.(ref);
     deps.image.forgetPath?.(ref.path);
@@ -126,29 +129,9 @@ function applyChange(change: AppliedChange, deps: ExternalChangeDeps): void {
   }
   const note = change.note;
   const target = targetOfNote(note);
-  const ref: NoteRef = { id: note.id, path: note.path };
+  const ref: NoteRef = { path: note.path };
 
   if (change.kind === "added") {
-    if (change.previousId !== undefined) {
-      // 同路径换了身份：旧页签失效关闭，旧草稿保留在旧身份键下，不迁给新文件。
-      const oldRef: NoteRef = { id: change.previousId, path: note.path };
-      deps.autosave.forget(noteKey(oldRef));
-      deps.image.cancelTarget?.(oldRef);
-      closeTarget(oldRef, deps);
-    }
-    return;
-  }
-
-  if (change.previousId !== undefined) {
-    const oldRef: NoteRef = { id: change.previousId, path: note.path };
-    deps.autosave.forget(noteKey(oldRef));
-    deps.image.cancelTarget?.(oldRef);
-    closeTarget(oldRef, deps);
-    return;
-  }
-
-  if (change.previousPath !== undefined) {
-    applyRenameWithBody(change.previousPath, target, note.body, change.draftKept, deps);
     return;
   }
 
@@ -161,23 +144,4 @@ function applyChange(change: AppliedChange, deps: ExternalChangeDeps): void {
     deps.editor.setBody(ref, deps.image.toDisplay(note.body, note.path));
   }
   deps.autosave.acceptExternal(target, note.body);
-}
-
-function applyRenameWithBody(
-  previousPath: string,
-  target: NoteTarget,
-  body: string,
-  draftKept: boolean,
-  deps: ExternalChangeDeps,
-): void {
-  const previous: NoteRef = { id: target.id, path: previousPath };
-  const next: NoteRef = { id: target.id, path: target.path };
-  migrateTargetPath(previous, target, deps);
-  if (draftKept) {
-    return;
-  }
-  if (hasOpenTab(next, deps) || deps.editor.hasDraft(next)) {
-    deps.editor.setBody(next, deps.image.toDisplay(body, target.path));
-  }
-  deps.autosave.acceptExternal(target, body);
 }

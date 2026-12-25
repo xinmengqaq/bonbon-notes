@@ -21,15 +21,12 @@ import type {
 import { createDirectory } from "./directory.ts";
 import type { DirectoryDeps, DirectoryRequests } from "./directory.ts";
 
-function fakeNote(id: string, path: string, mtime = 111): Note {
+function fakeNote(name: string, path: string, mtime = 111): Note {
   return {
-    id,
-    title: id,
+    title: name,
     path,
     tags: [],
     body: "正文",
-    created: "2026-12-01T09:00:00Z",
-    updated: "2026-12-01T09:00:00Z",
     mtime,
   };
 }
@@ -123,8 +120,8 @@ function requestsOf(overrides: Partial<DirectoryRequests> = {}): {
         data: {
           deleted: input.items.map((item) =>
             item.kind === "folder"
-              ? { id: "", path: item.path, kind: "folder" }
-              : { id: item.id, path: item.path },
+              ? { path: item.path, kind: "folder" }
+              : { path: item.path },
           ),
         },
       };
@@ -137,8 +134,8 @@ function requestsOf(overrides: Partial<DirectoryRequests> = {}): {
       return {
         ok: true,
         data: {
-          notes: input.items.map((item, index) =>
-            fakeNote(`copy-${index}-${item.id}`, `副本/${item.path}`, 222),
+          notes: input.items.map((_item, index) =>
+            fakeNote(`copy-${index}`, `副本/${_item.path}`, 222),
           ),
         },
       };
@@ -155,7 +152,7 @@ function requestsOf(overrides: Partial<DirectoryRequests> = {}): {
         data: {
           items: input.items.map((item) => ({
             kind: item.kind === "folder" ? "folder" : "note",
-            ...(item.kind === "folder" ? { fingerprint: `fp-${item.path}` } : { id: item.id }),
+            ...(item.kind === "folder" ? { fingerprint: `fp-${item.path}` } : {}),
             path: item.path,
             target: `${input.dest === "" ? "" : `${input.dest}/`}${item.path.split("/").pop()}`,
             notes: 1,
@@ -180,10 +177,9 @@ function requestsOf(overrides: Partial<DirectoryRequests> = {}): {
             }
             return {
               kind: "note",
-              id: item.id,
               from: item.path,
               to,
-              note: fakeNote(item.id!, to, 444),
+              note: fakeNote(item.path, to, 444),
             };
           }),
         },
@@ -250,19 +246,19 @@ function requestsOf(overrides: Partial<DirectoryRequests> = {}): {
 
 function depsOf(allNotes: Note[] = []): {
   deps: DirectoryDeps;
-  removed: { id: string; path: string }[];
+  removed: { path: string }[];
   added: Note[];
   renamed: { previousPath: string; note: Note }[];
   invalidated: string[][];
 } {
-  const removed: { id: string; path: string }[] = [];
+  const removed: { path: string }[] = [];
   const added: Note[] = [];
   const renamed: { previousPath: string; note: Note }[] = [];
   const invalidated: string[][] = [];
   const deps: DirectoryDeps = {
     cache: {
-      remove: (path, id) => {
-        removed.push({ path, id });
+      remove: (path) => {
+        removed.push({ path });
         return true;
       },
       add: (note) => {
@@ -374,8 +370,8 @@ test("deleteItems 带发起时代际与目标证据调用一次桥，成功后�
   const store = depsOf();
   const directory = createDirectory(requests, store.deps, h.get);
   const targets: DeleteItemTarget[] = [
-    { id: "n1", path: "工作/一.md", baseMtime: 111 },
-    { id: "n1", path: "工作/二.md", baseMtime: 222 },
+    { path: "工作/一.md", baseMtime: 111 },
+    { path: "工作/二.md", baseMtime: 222 },
   ];
 
   const outcome = await directory.deleteItems(targets);
@@ -384,15 +380,15 @@ test("deleteItems 带发起时代际与目标证据调用一次桥，成功后�
     ok: true,
     data: {
       deleted: [
-        { id: "n1", path: "工作/一.md" },
-        { id: "n1", path: "工作/二.md" },
+        { path: "工作/一.md" },
+        { path: "工作/二.md" },
       ],
     },
   });
   assert.deepEqual(deletedInputs, [{ gen: 5, items: targets }]);
   assert.deepEqual(store.removed, [
-    { path: "工作/一.md", id: "n1" },
-    { path: "工作/二.md", id: "n1" },
+    { path: "工作/一.md" },
+    { path: "工作/二.md" },
   ]);
   assert.deepEqual(store.invalidated, [["工作/一.md", "工作/二.md"]]);
 });
@@ -402,10 +398,9 @@ test("deleteItems 输入为空、缺字段、版本非正或代际为 0 时不�
   const { requests, deletedInputs } = requestsOf();
   const store = depsOf();
   const directory = createDirectory(requests, store.deps, h.get);
-  const valid: DeleteItemTarget = { id: "n1", path: "一.md", baseMtime: 111 };
+  const valid: DeleteItemTarget = { path: "一.md", baseMtime: 111 };
   const invalidInputs: DeleteItemTarget[][] = [
     [],
-    [{ ...valid, id: "" }],
     [{ ...valid, path: "" }],
     [{ ...valid, baseMtime: 0 }],
     [{ ...valid, baseMtime: -1 }],
@@ -432,11 +427,11 @@ test("deleteItems 在途时换库或解绑：迟到成功回包丢弃且不碰�
   const { requests } = requestsOf({ deleteItems: () => gate.promise });
   const store = depsOf();
   const directory = createDirectory(requests, store.deps, h.get);
-  const targets: DeleteItemTarget[] = [{ id: "n1", path: "一.md", baseMtime: 111 }];
+  const targets: DeleteItemTarget[] = [{ path: "一.md", baseMtime: 111 }];
 
   const pending = directory.deleteItems(targets);
   h.set(3);
-  gate.resolve({ ok: true, data: { deleted: [{ id: "n1", path: "一.md" }] } });
+  gate.resolve({ ok: true, data: { deleted: [{ path: "一.md" }] } });
 
   assert.deepEqual(await pending, GENERIC_FAILURE);
   assert.deepEqual(store.removed, []);
@@ -445,21 +440,20 @@ test("deleteItems 在途时换库或解绑：迟到成功回包丢弃且不碰�
 
 test("deleteItems 成功响应畸形或夹带未请求对象时按失败处理，不碰副本", async () => {
   const h = genHolder(1);
-  const targets: DeleteItemTarget[] = [{ id: "n1", path: "一.md", baseMtime: 111 }];
+  const targets: DeleteItemTarget[] = [{ path: "一.md", baseMtime: 111 }];
   const malformed: unknown[] = [
     null,
     {},
     { deleted: "x" },
     { deleted: [null] },
-    { deleted: [{ id: 1, path: "一.md" }] },
-    { deleted: [{ id: "n1", path: 1 }] },
-    { deleted: [{ id: "", path: "一.md" }] },
-    { deleted: [{ id: "n1", path: "" }] },
-    { deleted: [{ id: "other", path: "一.md" }] },
+    { deleted: [{ path: 1 }] },
+    { deleted: [{ path: "" }] },
+    { deleted: [{ path: "二.md" }] },
+    { deleted: [{ path: "一.md", kind: "unknown" }] },
     {
       deleted: [
-        { id: "n1", path: "一.md" },
-        { id: "n2", path: "二.md" },
+        { path: "一.md" },
+        { path: "二.md" },
       ],
     },
   ];
@@ -478,7 +472,7 @@ test("deleteItems 成功响应畸形或夹带未请求对象时按失败处理�
 
 test("deleteItems 失败原样交回（含目录文案与 detail），不碰副本；桥抛错按失败处理", async () => {
   const h = genHolder(1);
-  const targets: DeleteItemTarget[] = [{ id: "n1", path: "一.md", baseMtime: 111 }];
+  const targets: DeleteItemTarget[] = [{ path: "一.md", baseMtime: 111 }];
   const blocked: Outcome<DeleteItemsInput> = {
     ok: false,
     code: 2008,
@@ -508,19 +502,16 @@ test("duplicateItems 按去重目标发起请求，成功后按响应顺序加�
   const { requests, duplicatedInputs } = requestsOf();
   const store = depsOf();
   const directory = createDirectory(requests, store.deps, h.get);
-  const t1 = { id: "n1", path: "工作/一.md", baseMtime: 111 };
-  const t2 = { id: "n2", path: "二.md", baseMtime: 222 };
+  const t1 = { path: "工作/一.md", baseMtime: 111 };
+  const t2 = { path: "二.md", baseMtime: 222 };
 
   const outcome = await directory.duplicateItems([t1, t2, t1]);
 
   assert.equal(outcome.ok, true);
   assert.deepEqual(duplicatedInputs, [{ gen: 5, items: [t1, t2] }]);
   assert.deepEqual(
-    store.added.map((note) => [note.id, note.path]),
-    [
-      ["copy-0-n1", "副本/工作/一.md"],
-      ["copy-1-n2", "副本/二.md"],
-    ],
+    store.added.map((note) => note.path),
+    ["副本/工作/一.md", "副本/二.md"],
   );
   assert.deepEqual(store.invalidated, [["副本/工作/一.md", "副本/二.md"]]);
   assert.deepEqual(store.removed, []);
@@ -531,11 +522,10 @@ test("duplicateItems 非法输入不调桥也不碰副本", async () => {
   const { requests, duplicatedInputs } = requestsOf();
   const store = depsOf();
   const directory = createDirectory(requests, store.deps, h.get);
-  const valid = { id: "n1", path: "一.md", baseMtime: 111 };
+  const valid = { path: "一.md", baseMtime: 111 };
 
   const badTargets: unknown[] = [
     [],
-    [{ ...valid, id: "" }],
     [{ ...valid, path: "" }],
     [{ ...valid, baseMtime: 0 }],
     [{ ...valid, baseMtime: -1 }],
@@ -559,7 +549,7 @@ test("duplicateItems 非法输入不调桥也不碰副本", async () => {
 });
 
 test("duplicateItems 在途换库或解绑：迟到成功回包丢弃且不碰副本", async () => {
-  const valid = { id: "n1", path: "一.md", baseMtime: 111 };
+  const valid = { path: "一.md", baseMtime: 111 };
   const h = genHolder(2);
   const gate = deferred<Outcome<unknown>>();
   const store = depsOf();
@@ -578,11 +568,11 @@ test("duplicateItems 在途换库或解绑：迟到成功回包丢弃且不碰�
 
 test("duplicateItems 成功响应畸形、数量不符、占用源对象或彼此重复时失败且不碰副本", async () => {
   const h = genHolder(1);
-  const t1 = { id: "n1", path: "工作/一.md", baseMtime: 111 };
-  const t2 = { id: "n2", path: "工作/二.md", baseMtime: 222 };
+  const t1 = { path: "工作/一.md", baseMtime: 111 };
+  const t2 = { path: "工作/二.md", baseMtime: 222 };
   const copy1 = fakeNote("copy-1", "工作/一副本.md");
   const copy2 = fakeNote("copy-2", "工作/二副本.md");
-  const invalidNote = { id: "copy-3", title: "坏" };
+  const invalidNote = { title: "坏" };
   const malformed: unknown[] = [
     null,
     {},
@@ -591,11 +581,8 @@ test("duplicateItems 成功响应畸形、数量不符、占用源对象或彼�
     { notes: [invalidNote, copy2] },
     { notes: [copy1] },
     { notes: [copy1, copy2, fakeNote("copy-3", "工作/三副本.md")] },
-    { notes: [{ ...copy1, id: "n1" }, copy2] },
     { notes: [{ ...copy1, path: "工作/一.md" }, copy2] },
-    { notes: [{ ...copy1, id: "" }, copy2] },
     { notes: [{ ...copy1, path: "" }, copy2] },
-    { notes: [{ ...copy1, id: "copy-x" }, { ...copy2, id: "copy-x" }] },
     { notes: [{ ...copy1, path: "同.md" }, { ...copy2, path: "同.md" }] },
   ];
 
@@ -614,7 +601,7 @@ test("duplicateItems 成功响应畸形、数量不符、占用源对象或彼�
 
 test("duplicateItems 失败结果原样交回且不碰副本；桥抛错按失败处理", async () => {
   const h = genHolder(1);
-  const valid = { id: "n1", path: "一.md", baseMtime: 111 };
+  const valid = { path: "一.md", baseMtime: 111 };
 
   const duplicateFailed: Outcome<unknown> = {
     ok: false,
@@ -795,8 +782,8 @@ test("createIn 带目标目录、字段与代际调用，成功后把响应笔�
     },
   ]);
   assert.deepEqual(
-    store.added.map((note) => [note.id, note.path]),
-    [["new-note", "工作/会议记录/新的一页.md"]],
+    store.added.map((note) => note.path),
+    ["工作/会议记录/新的一页.md"],
   );
   assert.deepEqual(store.invalidated, [["工作/会议记录/新的一页.md"]]);
 });
@@ -847,7 +834,7 @@ test("createIn 非法输入、代际为 0 或响应笔记畸形时不调用/不�
   assert.deepEqual(store.added, []);
   assert.deepEqual(store.invalidated, []);
 
-  for (const data of [null, {}, { id: "n1" }, { ...fakeNote("new", "x.md"), id: "" }, { ...fakeNote("new", "x.md"), path: "" }, { ...fakeNote("new", "x.md"), path: "/abs.md" }]) {
+  for (const data of [null, {}, { path: "x.md" }, { ...fakeNote("new", "x.md"), title: 1 }, { ...fakeNote("new", "x.md"), path: "" }, { ...fakeNote("new", "x.md"), path: "/abs.md" }]) {
     const badStore = depsOf();
     const bad = createDirectory(
       requestsOf({ createIn: async () => ({ ok: true, data }) }).requests,
@@ -966,7 +953,7 @@ test("deleteItems 接受文件夹项与指纹，成功后清理夹内副本、�
   const directory = createDirectory(requests, store.deps, h.get);
   const targets: DeleteItemTarget[] = [
     { kind: "folder", path: "工作", fingerprint: "fp-folder" },
-    { id: "n4", path: "外部.md", baseMtime: 444 },
+    { path: "外部.md", baseMtime: 444 },
   ];
 
   const outcome = await directory.deleteItems(targets);
@@ -975,8 +962,8 @@ test("deleteItems 接受文件夹项与指纹，成功后清理夹内副本、�
     ok: true,
     data: {
       deleted: [
-        { id: "", path: "工作", kind: "folder" },
-        { id: "n4", path: "外部.md" },
+        { path: "工作", kind: "folder" },
+        { path: "外部.md" },
       ],
     },
   });
@@ -985,14 +972,14 @@ test("deleteItems 接受文件夹项与指纹，成功后清理夹内副本、�
       gen: 6,
       items: [
         { kind: "folder", path: "工作", fingerprint: "fp-folder" },
-        { id: "n4", path: "外部.md", baseMtime: 444 },
+        { path: "外部.md", baseMtime: 444 },
       ],
     },
   ]);
   assert.deepEqual(store.removed, [
-    { path: "工作/一.md", id: "n1" },
-    { path: "工作/会议/二.md", id: "n2" },
-    { path: "外部.md", id: "n4" },
+    { path: "工作/一.md" },
+    { path: "工作/会议/二.md" },
+    { path: "外部.md" },
   ]);
   assert.deepEqual(store.invalidated, [["工作/一.md", "工作/会议/二.md", "外部.md"]]);
 });
@@ -1004,9 +991,8 @@ test("deleteItems 文件夹校验失败路径：缺指纹、越权字段、畸�
     [{ kind: "folder", path: "工作" }],
     [{ kind: "folder", path: "", fingerprint: "fp" }],
     [{ kind: "folder", path: "工作", fingerprint: "" }],
-    [{ kind: "folder", path: "工作", fingerprint: "fp", id: "x" }],
     [{ kind: "folder", path: "工作", fingerprint: "fp", baseMtime: 9 }],
-    [{ id: "n1", path: "一.md", baseMtime: 111, fingerprint: "fp" }],
+    [{ path: "一.md", baseMtime: 111, fingerprint: "fp" }],
   ];
   for (const targets of badInputs) {
     const { requests, deletedInputs } = requestsOf();
@@ -1020,11 +1006,10 @@ test("deleteItems 文件夹校验失败路径：缺指纹、越权字段、畸�
 
   const folderTarget: DeleteItemTarget = { kind: "folder", path: "工作", fingerprint: "fp" };
   const malformed: unknown[] = [
-    { deleted: [{ path: "工作", kind: "folder" }] },
-    { deleted: [{ id: "x", path: "工作", kind: "folder" }] },
-    { deleted: [{ id: "", path: "其它", kind: "folder" }] },
-    { deleted: [{ id: "n1", path: "工作/一.md" }] },
-    { deleted: [{ id: "", path: "工作", kind: "unknown" }] },
+    { deleted: [{ path: "其它", kind: "folder" }] },
+    { deleted: [{ path: "工作/一.md", kind: "folder" }] },
+    { deleted: [{ path: "工作/一.md" }] },
+    { deleted: [{ path: "工作", kind: "unknown" }] },
   ];
   for (const data of malformed) {
     const store = depsOf([fakeNote("n1", "工作/一.md")]);
@@ -1047,7 +1032,7 @@ test("precheckItems 捕获代际并校验响应，不碰副本", async () => {
 
   const outcome = await directory.precheckItems("move", "归档", [
     { kind: "folder", path: "工作/项目" },
-    { id: "n1", path: "工作/一.md", baseMtime: 111 },
+    { path: "工作/一.md", baseMtime: 111 },
   ]);
 
   assert.deepEqual(outcome, {
@@ -1055,7 +1040,7 @@ test("precheckItems 捕获代际并校验响应，不碰副本", async () => {
     data: {
       items: [
         { kind: "folder", path: "工作/项目", target: "归档/项目", notes: 1, fingerprint: "fp-工作/项目" },
-        { kind: "note", id: "n1", path: "工作/一.md", target: "归档/一.md", notes: 1 },
+        { kind: "note", path: "工作/一.md", target: "归档/一.md", notes: 1 },
       ],
     },
   });
@@ -1066,7 +1051,7 @@ test("precheckItems 捕获代际并校验响应，不碰副本", async () => {
       dest: "归档",
       items: [
         { kind: "folder", path: "工作/项目" },
-        { id: "n1", path: "工作/一.md", baseMtime: 111 },
+        { path: "工作/一.md", baseMtime: 111 },
       ],
     },
   ]);
@@ -1078,9 +1063,9 @@ test("precheckItems 非法输入、代际变化与畸形响应按失败处理", 
   const h = genHolder(2);
   for (const [op, dest, targets] of [
     ["move", "工作", []],
-    ["delete", "工作", [{ id: "n1", path: "a.md", baseMtime: 1 }]],
-    ["move", "工作", [{ id: "n1", path: "a.md" }]],
-    ["move", "工作", [{ id: "n1", path: "a.md", baseMtime: 1, fingerprint: "fp" }]],
+    ["delete", "工作", [{ path: "a.md", baseMtime: 1 }]],
+    ["move", "工作", [{ path: "a.md" }]],
+    ["move", "工作", [{ path: "a.md", baseMtime: 1, fingerprint: "fp" }]],
     ["move", "工作", [{ kind: "folder", path: "a", baseMtime: 1 }]],
     ["move", "工作", [{ kind: "folder", path: "a", fingerprint: "" }]],
     ["move", "../x", [{ kind: "folder", path: "a" }]],
@@ -1107,7 +1092,7 @@ test("precheckItems 非法输入、代际变化与畸形响应按失败处理", 
     { items: [{ kind: "note", path: "a", target: "b", notes: 1.5 }] },
     { items: [{ kind: "folder", path: "a", target: "b", notes: 0, conflict: "yes" }] },
     { items: [{ kind: "folder", path: "a", target: "b", notes: 0 }] },
-    { items: [{ kind: "note", path: "a", target: "b", notes: 1, id: "n1", fingerprint: "fp" }] },
+    { items: [{ kind: "note", path: "a", target: "b", notes: 1, fingerprint: "fp" }] },
     { items: [], conflicts: [""] },
   ]) {
     const bad = createDirectory(
@@ -1130,7 +1115,7 @@ test("moveItems 成功后按旧路径→新路径迁移笔记副本并失效映�
 
   const outcome = await directory.moveItems("归档", [
     { kind: "folder", path: "工作/项目", fingerprint: "fp-工作/项目" },
-    { id: "n1", path: "工作/一.md", baseMtime: 111 },
+    { path: "工作/一.md", baseMtime: 111 },
   ]);
 
   assert.equal(outcome.ok, true);
@@ -1143,7 +1128,7 @@ test("moveItems 成功后按旧路径→新路径迁移笔记副本并失效映�
       dest: "归档",
       items: [
         { kind: "folder", path: "工作/项目", fingerprint: "fp-工作/项目" },
-        { id: "n1", path: "工作/一.md", baseMtime: 111 },
+        { path: "工作/一.md", baseMtime: 111 },
       ],
     },
   ]);
@@ -1155,14 +1140,14 @@ test("moveItems 成功后按旧路径→新路径迁移笔记副本并失效映�
 
 test("moveItems 响应畸形、缺失或迟到时失败且不碰副本", async () => {
   const h = genHolder(5);
-  const targets = [{ id: "n1", path: "工作/一.md", baseMtime: 111 }] as const;
+  const targets = [{ path: "工作/一.md", baseMtime: 111 }] as const;
   for (const data of [
     { moved: [] },
-    { moved: [{ kind: "note", id: "n1", from: "工作/一.md", to: "归档/一.md" }] },
-    { moved: [{ kind: "note", id: "n1", from: "工作/一.md", to: "归档/一.md", note: fakeNote("n2", "归档/一.md") }] },
-    { moved: [{ kind: "folder", from: "工作/一.md", to: "归档/一.md", id: "x" }] },
+    { moved: [{ kind: "note", from: "工作/一.md", to: "归档/一.md" }] },
+    { moved: [{ kind: "note", from: "工作/一.md", to: "归档/一.md", note: fakeNote("n2", "不同.md") }] },
+    { moved: [{ kind: "folder", from: "工作/一.md", to: "归档/一.md", note: fakeNote("x", "归档/一.md") }] },
     { moved: [{ kind: "folder", from: "工作/一.md", to: "归档/一.md", noop: true }] },
-    { moved: [{ kind: "note", id: "n1", from: "../x", to: "归档/一.md", note: fakeNote("n1", "归档/一.md") }] },
+    { moved: [{ kind: "note", from: "../x", to: "归档/一.md", note: fakeNote("n1", "归档/一.md") }] },
   ]) {
     const store = depsOf();
     const directory = createDirectory(
@@ -1185,7 +1170,7 @@ test("moveItems 响应畸形、缺失或迟到时失败且不碰副本", async (
   gate.resolve({
     ok: true,
     data: {
-      moved: [{ kind: "note", id: "n1", from: "工作/一.md", to: "归档/一.md", note: fakeNote("n1", "归档/一.md") }],
+      moved: [{ kind: "note", from: "工作/一.md", to: "归档/一.md", note: fakeNote("n1", "归档/一.md") }],
     },
   });
   assert.deepEqual(await pending, GENERIC_FAILURE);
@@ -1209,7 +1194,7 @@ test("copyItems 成功后新增副本并失效新路径；只含文件夹副本�
 
   const outcome = await directory.copyItems("归档", [
     { kind: "folder", path: "工作/项目" },
-    { id: "n1", path: "工作/一.md", baseMtime: 111 },
+    { path: "工作/一.md", baseMtime: 111 },
   ]);
   assert.equal(outcome.ok, true);
   if (!outcome.ok) return;
@@ -1223,7 +1208,7 @@ test("copyItems 成功后新增副本并失效新路径；只含文件夹副本�
       dest: "归档",
       items: [
         { kind: "folder", path: "工作/项目" },
-        { id: "n1", path: "工作/一.md", baseMtime: 111 },
+        { path: "工作/一.md", baseMtime: 111 },
       ],
     },
   ]);
@@ -1241,7 +1226,7 @@ test("copyItems 成功后新增副本并失效新路径；只含文件夹副本�
   for (const data of [
     { notes: [] },
     { folders: [{ from: "", to: "x" }], notes: [] },
-    { notes: [{ ...fakeNote("x", "归档/x.md"), id: "" }] },
+    { notes: [{ ...fakeNote("x", "归档/x.md"), title: 1 }] },
     { folders: "bad", notes: [] },
   ]) {
     const bad = createDirectory(
@@ -1267,7 +1252,6 @@ test("renameFolder 成功后迁移夹内笔记并校验返回形状", async () =
     },
     {
       kind: "note",
-      id: "n1",
       from: "工作/项目/一.md",
       to: "工作/项目2/一.md",
       note: fakeNote("n1", "工作/项目2/一.md", 777),
@@ -1291,8 +1275,8 @@ test("renameFolder 成功后迁移夹内笔记并校验返回形状", async () =
 
   for (const data of [
     { moved: [] },
-    { moved: [{ kind: "note", id: "n1", from: "a", to: "b", note: fakeNote("n1", "b") }] },
-    { moved: [{ kind: "folder", from: "a", to: "b" }, { kind: "note", id: "n1", from: "a/x.md", to: "b/x.md" }] },
+    { moved: [{ kind: "note", from: "a", to: "b", note: fakeNote("n1", "b") }] },
+    { moved: [{ kind: "folder", from: "a", to: "b" }, { kind: "note", from: "a/x.md", to: "b/x.md" }] },
   ]) {
     const bad = createDirectory(
       requestsOf({ renameFolder: async () => ({ ok: true, data }) }).requests,

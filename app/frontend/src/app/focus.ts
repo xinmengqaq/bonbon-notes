@@ -7,7 +7,6 @@ import type { NoteRef } from "../shared/types.ts";
 
 export interface DialogFocusTarget {
   mode: "create" | "edit";
-  noteId: string;
   notePath: string;
   trigger: HTMLElement | null;
 }
@@ -18,7 +17,7 @@ export function restoreDialogFocus(closed: DialogFocusTarget): void {
     trigger.focus({ preventScroll: true });
     return;
   }
-  if (closed.mode === "edit" && closed.noteId !== "") {
+  if (closed.mode === "edit" && closed.notePath !== "") {
     const row =
       closed.notePath !== ""
         ? document.querySelector<HTMLElement>(
@@ -41,7 +40,7 @@ export function restoreDialogFocus(closed: DialogFocusTarget): void {
 }
 
 export type LibraryFocusRow =
-  | { kind: "note"; id: string; path: string }
+  | { kind: "note"; path: string }
   | { kind: "folder"; path: string };
 
 /** 打开删除确认框时捕获的焦点归位计划；关闭后只按这份快照找仍存在的行。 */
@@ -67,11 +66,11 @@ export interface DeleteFocusPlanInput {
 }
 
 function focusRowKey(row: LibraryFocusRow): string {
-  return row.kind === "note" ? `note|${row.path}|${row.id}` : `folder|${row.path}`;
+  return row.kind === "note" ? `note|${row.path}` : `folder|${row.path}`;
 }
 
 function noteFocusRow(ref: NoteRef): LibraryFocusRow {
-  return { kind: "note", id: ref.id, path: ref.path };
+  return { kind: "note", path: ref.path };
 }
 
 function uniqueFocusRows(rows: readonly LibraryFocusRow[]): LibraryFocusRow[] {

@@ -22,7 +22,6 @@ type MoveItemsInput struct {
 // 文件夹不带 Note；NoOp 表示已在目标目录、没有写盘。
 type MovedItem struct {
 	Kind string     `json:"kind"`
-	ID   string     `json:"id,omitempty"`
 	From string     `json:"from"`
 	To   string     `json:"to"`
 	NoOp bool       `json:"noop,omitempty"`
@@ -165,7 +164,6 @@ func (s *Service) planMove(inputs *transferInputs) (*movePlan, error) {
 		return "", false
 	}
 
-	indexed := s.indexedIDs(root)
 	for _, f := range plan.folders {
 		if f.noop {
 			continue
@@ -174,9 +172,6 @@ func (s *Service) planMove(inputs *transferInputs) (*movePlan, error) {
 			loaded, err := loadNoteAt(root, oldInner)
 			if err != nil {
 				return nil, err
-			}
-			if id, ok := indexed[oldInner]; ok && id != loaded.note.ID {
-				return nil, errExternallyChanged
 			}
 			newInner := path.Join(f.newRel, relRest(oldInner, f.source.rel))
 			body := loaded.note.Body
@@ -193,7 +188,7 @@ func (s *Service) planMove(inputs *transferInputs) (*movePlan, error) {
 			}
 			inner.content = loaded.note
 			inner.content.Body = body
-			if body != loaded.note.Body || loaded.note.ID == note.DerivedID(oldInner) {
+			if body != loaded.note.Body {
 				out, err := note.Render(inner.content)
 				if err != nil {
 					return nil, err
@@ -278,7 +273,7 @@ func (p *movePlan) precheck() PrecheckItemsData {
 		if n.noop {
 			target = n.source.rel
 		}
-		item := PrecheckItem{Kind: "note", ID: n.source.id, Path: n.source.rel, Target: target, NoOp: n.noop, Conflict: n.conflict, Notes: 1}
+		item := PrecheckItem{Kind: "note", Path: n.source.rel, Target: target, NoOp: n.noop, Conflict: n.conflict, Notes: 1}
 		if n.unresolved {
 			item.Unresolved = []string{n.source.rel}
 		}

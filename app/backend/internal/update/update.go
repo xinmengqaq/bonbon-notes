@@ -127,7 +127,7 @@ func removeIfSame(path string, identity os.FileInfo, size int64, digest string) 
 	return nil
 }
 
-// MirrorPrefixes 是 GitHub 发布包加速镜像前缀：按顺序尝试，都失败后回退直链。
+// MirrorPrefixes 是 GitHub 发布包加速镜像前缀：与直链一起探测延迟后按快慢尝试。
 // 镜像只加速下载，不改变安装包来源；地址格式为「前缀 + GitHub 原始地址」。
 // 只有可信发布元数据提供合法 SHA-256 摘要时才启用镜像。
 var MirrorPrefixes = []string{"https://gh-proxy.com/"}
@@ -180,7 +180,7 @@ type DownloadRequest struct {
 	VerifyFile func(path, expectedSHA256 string) error
 }
 
-// Download 先核对官方发布元数据，再按可信候选顺序下载；每个候选都下载到同目录临时文件，
+// Download 先核对官方发布元数据，再探测候选延迟并按快慢依次完整下载；每个候选都下载到同目录临时文件，
 // 核对大小与可信摘要后用 PlaceNew 无覆盖落位。失败或取消时只清理本次临时文件。
 func Download(ctx context.Context, req DownloadRequest) (Result, error) {
 	target, err := validateRequest(req)
@@ -205,8 +205,12 @@ func Download(ctx context.Context, req DownloadRequest) (Result, error) {
 		return Result{}, fmt.Errorf("%w: %w", ErrDownloadFailed, err)
 	}
 
+	candidates, err := rankCandidates(ctx, buildCandidates(req, trusted))
+	if err != nil {
+		return Result{}, err
+	}
 	var lastErr error
-	for _, c := range buildCandidates(req, trusted) {
+	for _, c := range candidates {
 		if err := ctx.Err(); err != nil {
 			return Result{}, err
 		}

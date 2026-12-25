@@ -7,20 +7,19 @@ import type { EditorDocumentBlock } from "md-blockkit";
 import { countBlocks, createEditorStore, formatStamp, wordCountDirection } from "./store.ts";
 
 function note(overrides: Partial<Note> & { id: string }): Note {
+  const { id, ...rest } = overrides;
   return {
-    title: overrides.id,
-    path: `${overrides.id}.md`,
+    title: id,
+    path: rest.path ?? `${id}.md`,
     tags: [],
     body: "",
-    created: "2026-12-01T09:00:00Z",
-    updated: "2026-12-01T09:00:00Z",
     mtime: 111,
-    ...overrides,
+    ...rest,
   };
 }
 
 function ref(id: string, path = `${id}.md`): NoteRef {
-  return { id, path };
+  return { path };
 }
 
 async function editorWith(notes: Note[]) {
@@ -44,7 +43,7 @@ test("没改过时取指定路径副本正文；改过之后每个目标各存�
   assert.equal(editor.bodyOf(ref("没有这篇")), "");
 });
 
-test("同 id 不同路径的草稿互不覆盖；删一份不影响另一份", async () => {
+test("不同路径的草稿互不覆盖；删一份不影响另一份", async () => {
   const editor = await editorWith([
     note({ id: "same", path: "a.md", body: "a旧" }),
     note({ id: "same", path: "b.md", body: "b旧" }),
@@ -135,11 +134,11 @@ test("hasDraft：只有 setBody 真的改了正文才算有草稿", async () => 
   assert.equal(editor.hasDraft(ref("a")), false);
 });
 
-test("bodyOf 不走 id 回退：路径换了身份且没有草稿时返回空", async () => {
-  const editor = await editorWith([note({ id: "old", path: "一.md", body: "旧身份" })]);
+test("bodyOf 按路径取：同路径不再按身份区分，其他路径无草稿时返回空", async () => {
+  const editor = await editorWith([note({ id: "old", path: "一.md", body: "旧正文" })]);
 
-  assert.equal(editor.bodyOf(ref("old", "一.md")), "旧身份");
-  assert.equal(editor.bodyOf(ref("new", "一.md")), "");
+  assert.equal(editor.bodyOf({ path: "一.md" }), "旧正文");
+  assert.equal(editor.bodyOf({ path: "别的.md" }), "");
 });
 
 test("usesImage：任一页签草稿还引用预览地址时保持 true，forget 后才 false", async () => {
@@ -220,15 +219,16 @@ test("字数样本：同篇同值不通知，切篇或字数变化才通知", as
 
 test("纸面日期：今年不带年份，往年带；时间本地两位", () => {
   const now = new Date(2026, 11, 13, 12, 0, 0);
-  assert.deepEqual(formatStamp(new Date(2026, 11, 3, 9, 5, 0).toISOString(), now), {
+  assert.deepEqual(formatStamp(new Date(2026, 11, 3, 9, 5, 0).getTime(), now), {
     day: "12.03",
     time: "09:05",
   });
-  assert.deepEqual(formatStamp(new Date(2025, 2, 5, 18, 40, 0).toISOString(), now), {
+  assert.deepEqual(formatStamp(new Date(2025, 2, 5, 18, 40, 0).getTime(), now), {
     day: "2025.03.05",
     time: "18:40",
   });
-  assert.deepEqual(formatStamp("坏时间", now), { day: "", time: "" });
+  assert.deepEqual(formatStamp(0, now), { day: "", time: "" });
+  assert.deepEqual(formatStamp(Number.NaN, now), { day: "", time: "" });
 });
 
 test("字数动效方向：首次与切篇不动，同篇增加向上、减少向下、不变不动", () => {

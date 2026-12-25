@@ -2,7 +2,6 @@ package service
 
 import (
 	"errors"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,8 +10,6 @@ import (
 	"testing"
 
 	"tangzhi/internal/library"
-	"tangzhi/internal/note"
-	"tangzhi/internal/txn"
 )
 
 func renameOf(s *Service, path, name string) RenameFolderInput {
@@ -23,16 +20,16 @@ func renameOf(s *Service, path, name string) RenameFolderInput {
 	return RenameFolderInput{Path: path, Name: name, Fingerprint: fingerprint, Gen: genOf(s)}
 }
 
-func TestRenameFolderPinsIDsUpdatesIndexAndKeepsRefs(t *testing.T) {
+func TestRenameFolderUpdatesIndexAndKeepsRefs(t *testing.T) {
 	root := t.TempDir()
-	writeNote(t, root, "work/proj/req.md", "![in](pics/p.png)\n![out](../shared/s.png)\n")
+	reqSource := "![in](pics/p.png)\n![out](../shared/s.png)\n"
+	writeNote(t, root, "work/proj/req.md", reqSource)
 	writeNote(t, root, "work/proj/explicit.md", "---\nid: e1\n---\n显式\n")
 	writeBytes(filepath.Join(root, "work", "proj", "pics", "p.png"), []byte("png"), 0o666)
 	writeBytes(filepath.Join(root, "work", "shared", "s.png"), []byte("shared"), 0o666)
 	s := startWith(t, root)
 	list := listed(t, s)
 	req := findNote(t, list, "work/proj/req.md")
-	derived := note.DerivedID("work/proj/req.md")
 	explicitBefore := readFile(t, filepath.Join(root, "work", "proj", "explicit.md"))
 	events := captureWatch(s)
 
@@ -53,15 +50,15 @@ func TestRenameFolderPinsIDsUpdatesIndexAndKeepsRefs(t *testing.T) {
 		moved[item.From] = item
 	}
 	reqMoved := moved["work/proj/req.md"]
-	if reqMoved.Kind != "note" || reqMoved.ID != derived || reqMoved.To != "work/proj2/req.md" || reqMoved.Note == nil {
-		t.Fatalf("req moved = %+v, want id %s at work/proj2/req.md", reqMoved, derived)
+	if reqMoved.Kind != "note" || reqMoved.To != "work/proj2/req.md" || reqMoved.Note == nil {
+		t.Fatalf("req moved = %+v, want work/proj2/req.md", reqMoved)
 	}
-	if reqMoved.Note.Body != req.Body || !reqMoved.Note.Updated.Equal(req.Updated) {
-		t.Errorf("req body/updated = %q/%v, want %q/%v", reqMoved.Note.Body, reqMoved.Note.Updated, req.Body, req.Updated)
+	if reqMoved.Note.Body != req.Body || !slices.Equal(reqMoved.Note.Tags, req.Tags) {
+		t.Errorf("req body/tags = %q/%v, want %q/%v", reqMoved.Note.Body, reqMoved.Note.Tags, req.Body, req.Tags)
 	}
 	reqDisk := readFile(t, filepath.Join(root, "work", "proj2", "req.md"))
-	if !strings.Contains(reqDisk, "id: "+derived) || !strings.Contains(reqDisk, "![in](pics/p.png)\n![out](../shared/s.png)") {
-		t.Errorf("req disk not pinned or refs changed:\n%s", reqDisk)
+	if reqDisk != reqSource {
+		t.Errorf("req disk changed during rename:\n%s", reqDisk)
 	}
 	if got := readFile(t, filepath.Join(root, "work", "proj2", "explicit.md")); got != explicitBefore {
 		t.Errorf("explicit note rewritten during rename: %q", got)
@@ -75,15 +72,15 @@ func TestRenameFolderPinsIDsUpdatesIndexAndKeepsRefs(t *testing.T) {
 		t.Errorf("req mtime = %d, want %d", reqMoved.Note.MTime, info.ModTime().UnixMilli())
 	}
 
-	paths, seen := snapshotServiceIndex(s)
-	if !slices.Equal(paths[derived], []string{"work/proj2/req.md"}) || !slices.Equal(paths["e1"], []string{"work/proj2/explicit.md"}) {
-		t.Errorf("index paths after rename = %v", paths)
-	}
+	seen := snapshotServiceIndex(s)
 	if _, ok := seen["work/proj/req.md"]; ok {
 		t.Error("old inner path remained in seen")
 	}
 	if _, ok := seen["work/proj2/req.md"]; !ok {
 		t.Error("new inner path missing from seen")
+	}
+	if _, ok := seen["work/proj2/explicit.md"]; !ok {
+		t.Error("new explicit path missing from seen")
 	}
 	s.pollWatch()
 	if len(*events) != 0 {
@@ -154,7 +151,7 @@ func TestRenameFolderRejectsConflictsBadNamesUnsafeAndExternalRefs(t *testing.T)
 
 	writeNote(t, root, "outside.md", "![p](work/proj/pic.png)\n")
 	listed(t, s)
-	pathsBefore, seenBefore := snapshotServiceIndex(s)
+	seenBefore := snapshotServiceIndex(s)
 	res = s.RenameFolder(renameOf(s, "work/proj", "proj2"))
 	if res.OK || res.Code != 1007 || res.Detail != "outside.md" {
 		t.Fatalf("RenameFolder(external ref) = %+v, want 1007 detail outside.md", res)
@@ -162,7 +159,7 @@ func TestRenameFolderRejectsConflictsBadNamesUnsafeAndExternalRefs(t *testing.T)
 	if _, err := os.Stat(filepath.Join(root, "work", "proj")); err != nil {
 		t.Errorf("blocked rename changed folder: %v", err)
 	}
-	assertServiceIndexUnchanged(t, s, pathsBefore, seenBefore)
+	assertServiceIndexUnchanged(t, s, seenBefore)
 
 	// 夹内目录联接按 1006 阻止。
 	writeNote(t, root, "work/linkhost/a.md", "---\nid: l1\n---\n正文\n")
@@ -202,7 +199,7 @@ func TestRenameFolderRejectsReplacedFolderAndRescansBeforeRename(t *testing.T) {
 		}
 	})
 
-	t.Run("external file added before commit blocks rename", func(t *testing.T) {
+	t.Run("external file added before rename blocks rename", func(t *testing.T) {
 		root := t.TempDir()
 		writeNote(t, root, "work/proj/req.md", "原始正文\n")
 		s := startWith(t, root)
@@ -212,7 +209,7 @@ func TestRenameFolderRejectsReplacedFolderAndRescansBeforeRename(t *testing.T) {
 		t.Cleanup(func() { testSync = oldSync })
 		fired := false
 		testSync = func(step string) {
-			if step != "RenameFolder:before-commit" || fired {
+			if step != "RenameFolder:before-rename" || fired {
 				return
 			}
 			fired = true
@@ -220,7 +217,7 @@ func TestRenameFolderRejectsReplacedFolderAndRescansBeforeRename(t *testing.T) {
 		}
 		res := s.RenameFolder(renameOf(s, "work/proj", "proj2"))
 		if !fired {
-			t.Fatal("sync point RenameFolder:before-commit was not hit")
+			t.Fatal("sync point RenameFolder:before-rename was not hit")
 		}
 		if res.OK || res.Code != 2004 || res.Detail != "work/proj" {
 			t.Fatalf("RenameFolder(rescan) = %+v, want 2004 detail work/proj", res)
@@ -235,7 +232,7 @@ func TestRenameFolderRejectsReplacedFolderAndRescansBeforeRename(t *testing.T) {
 			t.Errorf("folder renamed after rescan block: %v", err)
 		}
 		if got := readFile(t, filepath.Join(root, "work", "proj", "req.md")); got != "原始正文\n" {
-			t.Errorf("id pinned before rescan block: %q", got)
+			t.Errorf("note changed during blocked rename: %q", got)
 		}
 		assertDirsEmpty(t, root, library.StagedDir, library.JournalDir)
 		s.pollWatch()
@@ -244,44 +241,6 @@ func TestRenameFolderRejectsReplacedFolderAndRescansBeforeRename(t *testing.T) {
 		}
 	})
 
-	t.Run("external file added after id pin before rename blocks rename", func(t *testing.T) {
-		root := t.TempDir()
-		writeNote(t, root, "work/r/req.md", "原始正文\n")
-		s := startWith(t, root)
-		listed(t, s)
-		events := captureWatch(s)
-		oldSync := testSync
-		t.Cleanup(func() { testSync = oldSync })
-		fired := false
-		testSync = func(step string) {
-			if step != "RenameFolder:before-rename" || fired {
-				return
-			}
-			fired = true
-			writeBytes(filepath.Join(root, "work", "r", "extra.txt"), []byte("external"), 0o666)
-		}
-		res := s.RenameFolder(renameOf(s, "work/r", "r2"))
-		if !fired {
-			t.Fatal("sync point RenameFolder:before-rename was not hit")
-		}
-		if res.OK || res.Code != 2004 || res.Detail != "work/r" {
-			t.Fatalf("RenameFolder(pre-rename rescan) = %+v, want 2004 detail work/r", res)
-		}
-		if _, err := os.Stat(filepath.Join(root, "work", "r", "req.md")); err != nil {
-			t.Errorf("folder changed after pre-rename block: %v", err)
-		}
-		if _, err := os.Stat(filepath.Join(root, "work", "r2")); !errors.Is(err, os.ErrNotExist) {
-			t.Errorf("folder renamed after pre-rename block: %v", err)
-		}
-		if got := readFile(t, filepath.Join(root, "work", "r", "extra.txt")); got != "external" {
-			t.Errorf("external file lost: %q", got)
-		}
-		// 提交固定 id 后的写入已推进自写基线，轮询不能误报外部改动。
-		s.pollWatch()
-		if len(*events) != 0 {
-			t.Errorf("pre-rename rescan block emitted events: %+v", *events)
-		}
-	})
 }
 
 func TestRenameFolderRegistersUnindexedExternalNote(t *testing.T) {
@@ -291,7 +250,6 @@ func TestRenameFolderRegistersUnindexedExternalNote(t *testing.T) {
 	listed(t, s)
 	events := captureWatch(s)
 	writeNote(t, root, "work/proj/new.md", "新笔记\n")
-	derived := note.DerivedID("work/proj/new.md")
 
 	res := s.RenameFolder(renameOf(s, "work/proj", "proj2"))
 	if !res.OK {
@@ -305,16 +263,16 @@ func TestRenameFolderRegistersUnindexedExternalNote(t *testing.T) {
 			break
 		}
 	}
-	if moved == nil || moved.ID != derived || moved.To != "work/proj2/new.md" || moved.Note == nil {
-		t.Fatalf("unindexed moved = %+v, want id %s at work/proj2/new.md", moved, derived)
+	if moved == nil || moved.To != "work/proj2/new.md" || moved.Note == nil {
+		t.Fatalf("unindexed moved = %+v, want work/proj2/new.md", moved)
 	}
 	saved := s.SaveBody(saveOf(s, *moved.Note, "保存后\n"))
 	if !saved.OK {
 		t.Fatalf("SaveBody(unindexed moved) = %+v", saved)
 	}
-	paths, _ := snapshotServiceIndex(s)
-	if !slices.Contains(paths[derived], "work/proj2/new.md") {
-		t.Errorf("index after rename = %v, want %s at work/proj2/new.md", paths, derived)
+	seen := snapshotServiceIndex(s)
+	if _, ok := seen["work/proj2/new.md"]; !ok {
+		t.Errorf("index after rename = %v, want work/proj2/new.md", seen)
 	}
 	s.pollWatch()
 	if len(*events) != 0 {
@@ -322,42 +280,11 @@ func TestRenameFolderRegistersUnindexedExternalNote(t *testing.T) {
 	}
 }
 
-func TestRenameFolderTxnRollbackReturns2007AndKeepsFolder(t *testing.T) {
+func TestRenameFolderMoveFailureKeepsFolderAndWatcherInSync(t *testing.T) {
 	root := t.TempDir()
 	writeNote(t, root, "work/r/req.md", "原始正文\n")
 	s := startWith(t, root)
 	listed(t, s)
-	events := captureWatch(s)
-	pathsBefore, seenBefore := snapshotServiceIndex(s)
-	oldCommit := renameTxnCommit
-	t.Cleanup(func() { renameTxnCommit = oldCommit })
-	renameTxnCommit = func(tx *txn.Tx) ([]string, map[string]int64, error) {
-		return nil, nil, fmt.Errorf("%w: injected", txn.ErrRolledBack)
-	}
-	res := s.RenameFolder(renameOf(s, "work/r", "r2"))
-	if res.OK || res.Code != 2007 || res.Op != "RenameFolder" || res.Data != nil {
-		t.Fatalf("RenameFolder(txn rollback) = %+v, want 2007", res)
-	}
-	if got := readFile(t, filepath.Join(root, "work", "r", "req.md")); got != "原始正文\n" {
-		t.Errorf("folder content changed on txn rollback: %q", got)
-	}
-	if _, err := os.Stat(filepath.Join(root, "work", "r2")); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("folder renamed after txn rollback: %v", err)
-	}
-	assertServiceIndexUnchanged(t, s, pathsBefore, seenBefore)
-	assertDirsEmpty(t, root, library.StagedDir, library.JournalDir)
-	s.pollWatch()
-	if len(*events) != 0 {
-		t.Errorf("txn rollback emitted events: %+v", *events)
-	}
-}
-
-func TestRenameFolderPinsBeforeRenameAndKeepsWatcherInSyncOnMoveFailure(t *testing.T) {
-	root := t.TempDir()
-	writeNote(t, root, "work/r/req.md", "原始正文\n")
-	s := startWith(t, root)
-	listed(t, s)
-	derived := note.DerivedID("work/r/req.md")
 	events := captureWatch(s)
 
 	oldMove := moveDir
@@ -372,19 +299,15 @@ func TestRenameFolderPinsBeforeRenameAndKeepsWatcherInSyncOnMoveFailure(t *testi
 	if _, err := os.Stat(filepath.Join(root, "work", "r", "req.md")); err != nil {
 		t.Errorf("folder moved despite failure: %v", err)
 	}
-	if got := readFile(t, filepath.Join(root, "work", "r", "req.md")); !strings.Contains(got, "id: "+derived) {
-		t.Errorf("id was not pinned before directory rename:\n%s", got)
+	if got := readFile(t, filepath.Join(root, "work", "r", "req.md")); got != "原始正文\n" {
+		t.Errorf("note changed on failed rename: %q", got)
 	}
-	// 已固定 id 的写入要推进自写基线，下一轮轮询不能报成外部改动。
 	s.pollWatch()
 	if len(*events) != 0 {
-		t.Errorf("id pin after failed rename emitted events: %+v", *events)
-	}
-	if got := listed(t, s); findNote(t, got, "work/r/req.md").ID != derived {
-		t.Error("reloaded note id changed after failed rename")
+		t.Errorf("failed rename emitted events: %+v", *events)
 	}
 
-	// 事务提交失败不改目录名，保留外部改动。
+	// 重扫前外部改动目录内容：整夹不动，保留外部改动。
 	root2 := t.TempDir()
 	writeNote(t, root2, "work/q/req.md", "原始正文\n")
 	s2 := startWith(t, root2)
@@ -393,7 +316,7 @@ func TestRenameFolderPinsBeforeRenameAndKeepsWatcherInSyncOnMoveFailure(t *testi
 	t.Cleanup(func() { testSync = oldSync })
 	fired := false
 	testSync = func(step string) {
-		if step != "RenameFolder:before-commit" || fired {
+		if step != "RenameFolder:before-rename" || fired {
 			return
 		}
 		fired = true
@@ -401,13 +324,13 @@ func TestRenameFolderPinsBeforeRenameAndKeepsWatcherInSyncOnMoveFailure(t *testi
 	}
 	res2 := s2.RenameFolder(renameOf(s2, "work/q", "q2"))
 	if !fired {
-		t.Fatal("sync point RenameFolder:before-commit was not hit")
+		t.Fatal("sync point RenameFolder:before-rename was not hit")
 	}
 	if res2.OK || res2.Code != 2004 {
-		t.Fatalf("RenameFolder(txn failure) = %+v, want 2004", res2)
+		t.Fatalf("RenameFolder(pre-rename check) = %+v, want 2004", res2)
 	}
 	if _, err := os.Stat(filepath.Join(root2, "work", "q", "req.md")); err != nil {
-		t.Errorf("folder renamed after txn failure: %v", err)
+		t.Errorf("folder renamed after failed check: %v", err)
 	}
 	if got := readFile(t, filepath.Join(root2, "work", "q", "req.md")); !strings.Contains(got, "被外部改了") {
 		t.Errorf("external content lost: %q", got)

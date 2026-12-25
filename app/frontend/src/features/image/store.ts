@@ -99,7 +99,7 @@ export interface ImageStore {
 const UNKNOWN_DRAFT = "这张图片还没存好，删掉它再试";
 
 function sameTarget(a: NoteTarget, b: NoteTarget): boolean {
-  return a.id === b.id && a.path === b.path && a.baseMtime === b.baseMtime;
+  return a.path === b.path && a.baseMtime === b.baseMtime;
 }
 
 /**
@@ -129,7 +129,7 @@ export function createImageStore(deps: ImageStoreDeps): ImageStore {
   }
 
   function sameRef(a: NoteRef, b: NoteRef): boolean {
-    return a.id === b.id && a.path === b.path;
+    return a.path === b.path;
   }
 
   function resolveTarget(target: NoteTarget): NoteTarget {

@@ -13,7 +13,7 @@ import (
 )
 
 func noteItem(n note.Note) ItemTarget {
-	return ItemTarget{ID: n.ID, Path: n.Path, BaseMTime: n.MTime}
+	return ItemTarget{Path: n.Path, BaseMTime: n.MTime}
 }
 
 func folderItem(path string) ItemTarget {
@@ -75,11 +75,11 @@ func TestPrecheckItemsMoveAndCopyReadOnly(t *testing.T) {
 	s := startWith(t, root)
 	list := listed(t, s)
 	plan := findNote(t, list, "work/plan.md")
-	pathsBefore, seenBefore := snapshotServiceIndex(s)
+	seenBefore := snapshotServiceIndex(s)
 	filesBefore := notePaths(t, root)
 	dirsBefore := readDirs(t, root)
 
-	data := precheckData(t, s, precheckOf(s, "move", "archive", folderItem("work/proj"), noteItem(plan), ItemTarget{ID: findNote(t, list, "rootnote.md").ID, Path: "rootnote.md", BaseMTime: findNote(t, list, "rootnote.md").MTime}))
+	data := precheckData(t, s, precheckOf(s, "move", "archive", folderItem("work/proj"), noteItem(plan), noteItem(findNote(t, list, "rootnote.md"))))
 	if len(data.Items) != 3 {
 		t.Fatalf("precheck items = %+v, want 3", data.Items)
 	}
@@ -139,20 +139,18 @@ func TestPrecheckItemsMoveAndCopyReadOnly(t *testing.T) {
 	if got := readDirs(t, root); !slices.Equal(got, dirsBefore) {
 		t.Errorf("precheck changed dirs: %v -> %v", dirsBefore, got)
 	}
-	assertServiceIndexUnchanged(t, s, pathsBefore, seenBefore)
+	assertServiceIndexUnchanged(t, s, seenBefore)
 
 	// 非法输入与代际按既有语义拒绝。
 	for name, in := range map[string]PrecheckItemsInput{
-		"bad op":         {Gen: genOf(s), Op: "delete", Dest: "archive", Items: []ItemTarget{noteItem(plan)}},
-		"missing dest":   {Gen: genOf(s), Op: "move", Dest: "nope", Items: []ItemTarget{noteItem(plan)}},
-		"app dest":       {Gen: genOf(s), Op: "move", Dest: ".bonbon-notes", Items: []ItemTarget{noteItem(plan)}},
-		"stale gen":      {Gen: genOf(s) + 1, Op: "move", Dest: "archive", Items: []ItemTarget{noteItem(plan)}},
-		"wrong id":       {Gen: genOf(s), Op: "move", Dest: "archive", Items: []ItemTarget{{ID: "nope", Path: "work/plan.md", BaseMTime: plan.MTime}}},
-		"folder with id": {Gen: genOf(s), Op: "move", Dest: "archive", Items: []ItemTarget{{Kind: "folder", ID: "x", Path: "work/proj"}}},
-		"folder base":    {Gen: genOf(s), Op: "move", Dest: "archive", Items: []ItemTarget{{Kind: "folder", Path: "work/proj", BaseMTime: 1}}},
-		"inconsistent":   {Gen: genOf(s), Op: "move", Dest: "archive", Items: []ItemTarget{noteItem(plan), {ID: plan.ID, Path: plan.Path, BaseMTime: plan.MTime + 1}}},
-		"missing field":  {Gen: genOf(s), Op: "move", Dest: "archive", Items: []ItemTarget{{ID: plan.ID, Path: "work/plan.md"}}},
-		"empty folder":   {Gen: genOf(s), Op: "move", Dest: "archive", Items: []ItemTarget{{Kind: "folder"}}},
+		"bad op":        {Gen: genOf(s), Op: "delete", Dest: "archive", Items: []ItemTarget{noteItem(plan)}},
+		"missing dest":  {Gen: genOf(s), Op: "move", Dest: "nope", Items: []ItemTarget{noteItem(plan)}},
+		"app dest":      {Gen: genOf(s), Op: "move", Dest: ".bonbon-notes", Items: []ItemTarget{noteItem(plan)}},
+		"stale gen":     {Gen: genOf(s) + 1, Op: "move", Dest: "archive", Items: []ItemTarget{noteItem(plan)}},
+		"folder base":   {Gen: genOf(s), Op: "move", Dest: "archive", Items: []ItemTarget{{Kind: "folder", Path: "work/proj", BaseMTime: 1}}},
+		"inconsistent":  {Gen: genOf(s), Op: "move", Dest: "archive", Items: []ItemTarget{noteItem(plan), {Path: plan.Path, BaseMTime: plan.MTime + 1}}},
+		"missing field": {Gen: genOf(s), Op: "move", Dest: "archive", Items: []ItemTarget{{Path: "work/plan.md"}}},
+		"empty folder":  {Gen: genOf(s), Op: "move", Dest: "archive", Items: []ItemTarget{{Kind: "folder"}}},
 	} {
 		res := s.PrecheckItems(in)
 		if res.OK || res.Code != 1001 {
@@ -161,7 +159,7 @@ func TestPrecheckItemsMoveAndCopyReadOnly(t *testing.T) {
 	}
 }
 
-func TestMoveItemsMovesNotesPinsDerivedIDAndUpdatesIndex(t *testing.T) {
+func TestMoveItemsMovesNotesAndUpdatesIndex(t *testing.T) {
 	root := t.TempDir()
 	writeNote(t, root, "work/req.md", "---\n"+
 		"id: n1\n"+
@@ -178,7 +176,6 @@ func TestMoveItemsMovesNotesPinsDerivedIDAndUpdatesIndex(t *testing.T) {
 	req := findNote(t, list, "work/req.md")
 	raw := findNote(t, list, "raw.md")
 	events := captureWatch(s)
-	pathsBefore, _ := snapshotServiceIndex(s)
 
 	res := s.MoveItems(moveOf(s, "archive", noteItem(req), noteItem(raw)))
 	if !res.OK || res.Op != "" {
@@ -193,38 +190,42 @@ func TestMoveItemsMovesNotesPinsDerivedIDAndUpdatesIndex(t *testing.T) {
 		byFrom[item.From] = item
 	}
 	movedReq := byFrom["work/req.md"]
-	if movedReq.Kind != "note" || movedReq.ID != "n1" || movedReq.To != "archive/req.md" || movedReq.NoOp || movedReq.Note == nil {
+	if movedReq.Kind != "note" || movedReq.To != "archive/req.md" || movedReq.NoOp || movedReq.Note == nil {
 		t.Fatalf("moved req = %+v", movedReq)
 	}
 	if movedReq.Note.Path != "archive/req.md" || movedReq.Note.Title != "req" || movedReq.Note.Body != "![a](../work/pics/a.png)\n正文\n" {
 		t.Errorf("moved req note = %+v", movedReq.Note)
 	}
-	if !movedReq.Note.Updated.Equal(req.Updated) || !slices.Equal(movedReq.Note.Tags, req.Tags) {
-		t.Errorf("moved req updated/tags = %v/%v, want %v/%v", movedReq.Note.Updated, movedReq.Note.Tags, req.Updated, req.Tags)
+	if !slices.Equal(movedReq.Note.Tags, req.Tags) {
+		t.Errorf("moved req tags = %v, want %v", movedReq.Note.Tags, req.Tags)
 	}
 	if _, err := os.Stat(filepath.Join(root, "work", "req.md")); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("old req path still exists: %v", err)
 	}
 	reqDisk := readFile(t, filepath.Join(root, "archive", "req.md"))
-	for _, want := range []string{"id: n1", "obsidian: true", "tags:", "![a](../work/pics/a.png)"} {
+	for _, want := range []string{"id: n1", "obsidian: true", "created: 2026-12-01T09:00:00+08:00", "updated: 2026-12-11T14:20:00+08:00", "tags:", "![a](../work/pics/a.png)"} {
 		if !strings.Contains(reqDisk, want) {
 			t.Errorf("moved req disk missing %q:\n%s", want, reqDisk)
 		}
 	}
 
-	derived := note.DerivedID("raw.md")
 	movedRaw := byFrom["raw.md"]
-	if movedRaw.ID != derived || movedRaw.To != "archive/raw.md" || movedRaw.Note == nil || movedRaw.Note.ID != derived {
-		t.Fatalf("moved raw = %+v, want derived id %s", movedRaw, derived)
+	if movedRaw.To != "archive/raw.md" || movedRaw.Note == nil {
+		t.Fatalf("moved raw = %+v, want archive/raw.md", movedRaw)
 	}
 	rawDisk := readFile(t, filepath.Join(root, "archive", "raw.md"))
-	if !strings.Contains(rawDisk, "id: "+derived) || !strings.HasSuffix(rawDisk, "---\n随便写\n") {
-		t.Errorf("raw disk not pinned:\n%s", rawDisk)
+	if rawDisk != "随便写\n" {
+		t.Errorf("raw disk gained frontmatter:\n%s", rawDisk)
 	}
 
-	paths, seen := snapshotServiceIndex(s)
-	if len(pathsBefore) != 2 || !slices.Equal(paths["n1"], []string{"archive/req.md"}) || !slices.Equal(paths[derived], []string{"archive/raw.md"}) {
-		t.Errorf("index paths after move = %v", paths)
+	seen := snapshotServiceIndex(s)
+	if len(seen) != 2 {
+		t.Errorf("index after move = %v, want 2 entries", seen)
+	}
+	for _, p := range []string{"archive/req.md", "archive/raw.md"} {
+		if _, ok := seen[p]; !ok {
+			t.Errorf("index missing %s: %v", p, seen)
+		}
 	}
 	if _, ok := seen["work/req.md"]; ok {
 		t.Error("old req path remains in seen")
@@ -235,8 +236,8 @@ func TestMoveItemsMovesNotesPinsDerivedIDAndUpdatesIndex(t *testing.T) {
 	reloaded := listed(t, s)
 	gotReq := findNote(t, reloaded, "archive/req.md")
 	gotRaw := findNote(t, reloaded, "archive/raw.md")
-	if gotReq.ID != "n1" || gotRaw.ID != derived {
-		t.Errorf("reload ids = %q/%q, want n1/%s", gotReq.ID, gotRaw.ID, derived)
+	if gotReq.Path != "archive/req.md" || gotRaw.Path != "archive/raw.md" {
+		t.Errorf("reload paths = %q/%q", gotReq.Path, gotRaw.Path)
 	}
 	s.pollWatch()
 	if len(*events) != 0 {
@@ -268,7 +269,7 @@ func TestMoveItemsRejectsConflictsChangesAndUnsafeReferences(t *testing.T) {
 		list := listed(t, s)
 		a := findNote(t, list, "work/a.md")
 		b := findNote(t, list, "work/b.md")
-		pathsBefore, seenBefore := snapshotServiceIndex(s)
+		seenBefore := snapshotServiceIndex(s)
 		aBefore := readFile(t, filepath.Join(root, "work", "a.md"))
 
 		res := s.MoveItems(moveOf(s, "archive", noteItem(a), noteItem(b)))
@@ -278,7 +279,7 @@ func TestMoveItemsRejectsConflictsChangesAndUnsafeReferences(t *testing.T) {
 		if readFile(t, filepath.Join(root, "work", "a.md")) != aBefore || readFile(t, filepath.Join(root, "archive", "b.md")) != "---\nid: x9\n---\n占位\n" {
 			t.Error("conflict move changed files")
 		}
-		assertServiceIndexUnchanged(t, s, pathsBefore, seenBefore)
+		assertServiceIndexUnchanged(t, s, seenBefore)
 	})
 
 	t.Run("batch internal same-name conflict", func(t *testing.T) {
@@ -329,7 +330,7 @@ func TestMoveItemsRejectsConflictsChangesAndUnsafeReferences(t *testing.T) {
 		mkdirIn(t, root, "archive")
 		s := startWith(t, root)
 		list := listed(t, s)
-		pathsBefore, seenBefore := snapshotServiceIndex(s)
+		seenBefore := snapshotServiceIndex(s)
 		oldSync := testSync
 		t.Cleanup(func() { testSync = oldSync })
 		testSync = func(step string) {
@@ -347,7 +348,7 @@ func TestMoveItemsRejectsConflictsChangesAndUnsafeReferences(t *testing.T) {
 			readFile(t, filepath.Join(root, "work", "b.md")) != "---\nid: b2\n---\n乙\n" {
 			t.Error("rolled-back move changed sources")
 		}
-		assertServiceIndexUnchanged(t, s, pathsBefore, seenBefore)
+		assertServiceIndexUnchanged(t, s, seenBefore)
 		assertDirsEmpty(t, root, library.StagedDir, library.JournalDir)
 	})
 
@@ -378,7 +379,7 @@ func TestMoveItemsRejectsConflictsChangesAndUnsafeReferences(t *testing.T) {
 			"stale":     {Gen: genOf(s) + 1, Dest: ".", Items: []ItemTarget{noteItem(n)}},
 			"nodest":    {Gen: genOf(s), Dest: "missing", Items: []ItemTarget{noteItem(n)}},
 			"appdest":   {Gen: genOf(s), Dest: ".bonbon-notes", Items: []ItemTarget{noteItem(n)}},
-			"badtarget": {Gen: genOf(s), Dest: ".", Items: []ItemTarget{{ID: n.ID, Path: n.Path}}},
+			"badtarget": {Gen: genOf(s), Dest: ".", Items: []ItemTarget{{Path: n.Path}}},
 		} {
 			res := s.MoveItems(in)
 			if res.OK || res.Code != 1001 {
@@ -400,7 +401,6 @@ func TestMoveItemsFoldersRelocatePinAndMixed(t *testing.T) {
 	list := listed(t, s)
 	top := findNote(t, list, "work/top.md")
 	explicitBefore := readFile(t, filepath.Join(root, "work", "proj", "explicit.md"))
-	derived := note.DerivedID("work/proj/req.md")
 	events := captureWatch(s)
 
 	res := s.MoveItems(moveOf(s, "archive", folderItem("work/proj"), noteItem(top)))
@@ -430,24 +430,29 @@ func TestMoveItemsFoldersRelocatePinAndMixed(t *testing.T) {
 		t.Errorf("explicit note rewritten during folder move: %q", got)
 	}
 	reqMoved := moved["work/proj/req.md"]
-	if reqMoved.Kind != "note" || reqMoved.ID != derived || reqMoved.To != "archive/proj/req.md" || reqMoved.Note == nil {
+	if reqMoved.Kind != "note" || reqMoved.To != "archive/proj/req.md" || reqMoved.Note == nil {
 		t.Fatalf("req moved = %+v", reqMoved)
 	}
 	if reqMoved.Note.Body != "![in](pics/p.png)\n![out](../../work/shared/s.png)\n" {
 		t.Errorf("req body = %q", reqMoved.Note.Body)
 	}
 	reqDisk := readFile(t, filepath.Join(root, "archive", "proj", "req.md"))
-	if !strings.Contains(reqDisk, "id: "+derived) {
-		t.Errorf("req id not pinned:\n%s", reqDisk)
+	if strings.Contains(reqDisk, "id:") {
+		t.Errorf("req gained an id field:\n%s", reqDisk)
 	}
 	topMoved := moved["work/top.md"]
 	if topMoved.To != "archive/top.md" || topMoved.Note == nil || topMoved.Note.Body != "![p](proj/pics/p.png)\n" {
 		t.Errorf("top moved = %+v", topMoved)
 	}
 
-	paths, seen := snapshotServiceIndex(s)
-	if !slices.Equal(paths[derived], []string{"archive/proj/req.md"}) || !slices.Equal(paths["e1"], []string{"archive/proj/explicit.md"}) || !slices.Equal(paths["t1"], []string{"archive/top.md"}) {
-		t.Errorf("index paths after folder move = %v", paths)
+	seen := snapshotServiceIndex(s)
+	for _, p := range []string{"archive/proj/req.md", "archive/proj/explicit.md", "archive/top.md"} {
+		if _, ok := seen[p]; !ok {
+			t.Errorf("index missing %s after folder move: %v", p, seen)
+		}
+	}
+	if len(seen) != 3 {
+		t.Errorf("index after folder move = %v, want 3 entries", seen)
 	}
 	if _, ok := seen["work/proj/req.md"]; ok {
 		t.Error("old inner path remained in seen")
@@ -587,7 +592,7 @@ func TestPrecheckAndMoveMergeParentChildAndDuplicateTargets(t *testing.T) {
 		t.Errorf("moved folder = %+v", moved[0])
 	}
 	inner := moved[1]
-	if inner.Kind != "note" || inner.ID != "a1" || inner.From != "work/proj/sub/a.md" || inner.To != "dest/proj/sub/a.md" || inner.Note == nil {
+	if inner.Kind != "note" || inner.From != "work/proj/sub/a.md" || inner.To != "dest/proj/sub/a.md" || inner.Note == nil {
 		t.Errorf("moved inner = %+v", inner)
 	}
 	if moved[2].Kind != "note" || moved[2].To != "dest/other.md" {
@@ -609,7 +614,6 @@ func TestMoveItemsFolderRegistersUnindexedExternalNote(t *testing.T) {
 	listed(t, s)
 	events := captureWatch(s)
 	writeNote(t, root, "work/proj/new.md", "新笔记\n")
-	derived := note.DerivedID("work/proj/new.md")
 	fp := folderPrint(s, "work/proj")
 
 	res := s.MoveItems(MoveItemsInput{Gen: genOf(s), Dest: "archive", Items: []ItemTarget{{Kind: "folder", Path: "work/proj", Fingerprint: fp}}})
@@ -625,16 +629,16 @@ func TestMoveItemsFolderRegistersUnindexedExternalNote(t *testing.T) {
 			break
 		}
 	}
-	if moved == nil || moved.ID != derived || moved.To != "archive/proj/new.md" || moved.Note == nil {
-		t.Fatalf("unindexed moved = %+v, want id %s at archive/proj/new.md", moved, derived)
+	if moved == nil || moved.To != "archive/proj/new.md" || moved.Note == nil {
+		t.Fatalf("unindexed moved = %+v, want archive/proj/new.md", moved)
 	}
 	saved := s.SaveBody(saveOf(s, *moved.Note, "保存后\n"))
 	if !saved.OK {
 		t.Fatalf("SaveBody(unindexed moved) = %+v", saved)
 	}
-	paths, _ := snapshotServiceIndex(s)
-	if !slices.Contains(paths[derived], "archive/proj/new.md") {
-		t.Errorf("index after move = %v, want %s at archive/proj/new.md", paths, derived)
+	seen := snapshotServiceIndex(s)
+	if _, ok := seen["archive/proj/new.md"]; !ok {
+		t.Errorf("index after move = %v, want archive/proj/new.md", seen)
 	}
 	s.pollWatch()
 	if len(*events) != 0 {
@@ -673,7 +677,7 @@ func TestMoveItemsFolderFingerprintMismatchAndRescanBlock(t *testing.T) {
 		s := startWith(t, root)
 		listed(t, s)
 		events := captureWatch(s)
-		pathsBefore, seenBefore := snapshotServiceIndex(s)
+		seenBefore := snapshotServiceIndex(s)
 		fp := folderPrint(s, "work/proj")
 		oldSync := testSync
 		t.Cleanup(func() { testSync = oldSync })
@@ -702,9 +706,9 @@ func TestMoveItemsFolderFingerprintMismatchAndRescanBlock(t *testing.T) {
 			t.Errorf("folder moved after rescan block: %v", err)
 		}
 		if got := readFile(t, filepath.Join(root, "work", "proj", "req.md")); got != "原始正文\n" {
-			t.Errorf("id pinned before rescan block: %q", got)
+			t.Errorf("note changed during blocked move: %q", got)
 		}
-		assertServiceIndexUnchanged(t, s, pathsBefore, seenBefore)
+		assertServiceIndexUnchanged(t, s, seenBefore)
 		assertDirsEmpty(t, root, library.StagedDir, library.JournalDir)
 		s.pollWatch()
 		if len(*events) != 0 {
@@ -720,7 +724,7 @@ func TestPrecheckItemsRejectsConflictingDuplicateFolderFingerprints(t *testing.T
 	s := startWith(t, root)
 	listed(t, s)
 	fp := folderPrint(s, "work/proj")
-	pathsBefore, seenBefore := snapshotServiceIndex(s)
+	seenBefore := snapshotServiceIndex(s)
 	filesBefore := notePaths(t, root)
 	dirsBefore := readDirs(t, root)
 
@@ -762,7 +766,7 @@ func TestPrecheckItemsRejectsConflictingDuplicateFolderFingerprints(t *testing.T
 	if got := readDirs(t, root); !slices.Equal(got, dirsBefore) {
 		t.Errorf("precheck changed dirs: %v -> %v", dirsBefore, got)
 	}
-	assertServiceIndexUnchanged(t, s, pathsBefore, seenBefore)
+	assertServiceIndexUnchanged(t, s, seenBefore)
 }
 
 func TestMoveItemsRejectsConflictingDuplicateFolderFingerprints(t *testing.T) {
@@ -773,7 +777,7 @@ func TestMoveItemsRejectsConflictingDuplicateFolderFingerprints(t *testing.T) {
 	listed(t, s)
 	events := captureWatch(s)
 	fp := folderPrint(s, "work/proj")
-	pathsBefore, seenBefore := snapshotServiceIndex(s)
+	seenBefore := snapshotServiceIndex(s)
 
 	res := s.MoveItems(MoveItemsInput{Gen: genOf(s), Dest: "archive", Items: []ItemTarget{
 		{Kind: "folder", Path: "work/proj", Fingerprint: fp},
@@ -788,7 +792,7 @@ func TestMoveItemsRejectsConflictingDuplicateFolderFingerprints(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(root, "archive", "proj")); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("folder moved despite conflicting duplicate evidence: %v", err)
 	}
-	assertServiceIndexUnchanged(t, s, pathsBefore, seenBefore)
+	assertServiceIndexUnchanged(t, s, seenBefore)
 	assertDirsEmpty(t, root, library.StagedDir, library.JournalDir)
 	s.pollWatch()
 	if len(*events) != 0 {
@@ -804,7 +808,7 @@ func TestMoveItemsMultipleFoldersMidwayFailureRollsBack(t *testing.T) {
 	s := startWith(t, root)
 	listed(t, s)
 	events := captureWatch(s)
-	pathsBefore, seenBefore := snapshotServiceIndex(s)
+	seenBefore := snapshotServiceIndex(s)
 	fpOne := folderPrint(s, "work/one")
 	fpTwo := folderPrint(s, "work/two")
 	oldMove := moveDir
@@ -838,7 +842,7 @@ func TestMoveItemsMultipleFoldersMidwayFailureRollsBack(t *testing.T) {
 			t.Errorf("%s exists after rollback: %v", rel, err)
 		}
 	}
-	assertServiceIndexUnchanged(t, s, pathsBefore, seenBefore)
+	assertServiceIndexUnchanged(t, s, seenBefore)
 	assertDirsEmpty(t, root, library.StagedDir, library.JournalDir)
 	s.pollWatch()
 	if len(*events) != 0 {
@@ -848,13 +852,13 @@ func TestMoveItemsMultipleFoldersMidwayFailureRollsBack(t *testing.T) {
 
 func TestMoveItemsFolderDeterministicFailureRollsBackOrReports2008(t *testing.T) {
 	root := t.TempDir()
-	writeNote(t, root, "work/proj/req.md", "![a](pics/p.png)\n")
-	writeBytes(filepath.Join(root, "work", "proj", "pics", "p.png"), []byte("png"), 0o666)
-	mkdirIn(t, root, "archive")
+	writeNote(t, root, "work/proj/req.md", "![a](../../shared/p.png)\n")
+	writeBytes(filepath.Join(root, "shared", "p.png"), []byte("png"), 0o666)
+	mkdirIn(t, root, "archive/deep")
 	writeNote(t, root, "top.md", "---\nid: t1\n---\n顶层\n")
 	s := startWith(t, root)
 	list := listed(t, s)
-	pathsBefore, seenBefore := snapshotServiceIndex(s)
+	seenBefore := snapshotServiceIndex(s)
 
 	oldSync := testSync
 	t.Cleanup(func() { testSync = oldSync })
@@ -864,10 +868,10 @@ func TestMoveItemsFolderDeterministicFailureRollsBackOrReports2008(t *testing.T)
 			return
 		}
 		fired = true
-		// 夹内笔记的新路径被外部改写：事务按目标变更拒绝，目录必须改回。
-		writeNote(t, root, "archive/proj/req.md", "![a](pics/p.png)\n被外部改了\n")
+		// 夹内改写后的新路径被外部改写：事务按目标变更拒绝，目录必须改回。
+		writeNote(t, root, "archive/deep/proj/req.md", "![a](../../../shared/p.png)\n被外部改了\n")
 	}
-	res := s.MoveItems(moveOf(s, "archive", folderItem("work/proj"), noteItem(findNote(t, list, "top.md"))))
+	res := s.MoveItems(moveOf(s, "archive/deep", folderItem("work/proj"), noteItem(findNote(t, list, "top.md"))))
 	if !fired {
 		t.Fatal("sync point MoveItems:before-commit was not hit")
 	}
@@ -880,20 +884,20 @@ func TestMoveItemsFolderDeterministicFailureRollsBackOrReports2008(t *testing.T)
 	if got := readFile(t, filepath.Join(root, "work", "proj", "req.md")); !strings.Contains(got, "被外部改了") {
 		t.Errorf("external content not preserved: %q", got)
 	}
-	if _, err := os.Stat(filepath.Join(root, "archive", "proj")); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(filepath.Join(root, "archive", "deep", "proj")); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("folder still at new path: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(root, "top.md")); err != nil {
 		t.Errorf("top note moved despite failed batch: %v", err)
 	}
-	assertServiceIndexUnchanged(t, s, pathsBefore, seenBefore)
+	assertServiceIndexUnchanged(t, s, seenBefore)
 	assertDirsEmpty(t, root, library.StagedDir, library.JournalDir)
 
 	// 改回也失败：返回 2008 并保留现场与外部阻塞物。
 	root2 := t.TempDir()
-	writeNote(t, root2, "work/proj/req.md", "![a](pics/p.png)\n")
-	writeBytes(filepath.Join(root2, "work", "proj", "pics", "p.png"), []byte("png"), 0o666)
-	mkdirIn(t, root2, "archive")
+	writeNote(t, root2, "work/proj/req.md", "![a](../../shared/p.png)\n")
+	writeBytes(filepath.Join(root2, "shared", "p.png"), []byte("png"), 0o666)
+	mkdirIn(t, root2, "archive/deep")
 	s2 := startWith(t, root2)
 	list2 := listed(t, s2)
 	fired = false
@@ -902,7 +906,7 @@ func TestMoveItemsFolderDeterministicFailureRollsBackOrReports2008(t *testing.T)
 			return
 		}
 		fired = true
-		writeNote(t, root2, "archive/proj/req.md", "![a](pics/p.png)\n被外部改了\n")
+		writeNote(t, root2, "archive/deep/proj/req.md", "![a](../../../shared/p.png)\n被外部改了\n")
 		if err := os.Mkdir(filepath.Join(root2, "work", "proj"), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -910,14 +914,14 @@ func TestMoveItemsFolderDeterministicFailureRollsBackOrReports2008(t *testing.T)
 			t.Fatal(err)
 		}
 	}
-	res2 := s2.MoveItems(moveOf(s2, "archive", folderItem("work/proj")))
-	if res2.OK || res2.Code != 2008 || res2.Detail != "archive/proj" {
-		t.Fatalf("MoveItems(rollback blocked) = %+v, want 2008 detail archive/proj", res2)
+	res2 := s2.MoveItems(moveOf(s2, "archive/deep", folderItem("work/proj")))
+	if res2.OK || res2.Code != 2008 || res2.Detail != "archive/deep/proj" {
+		t.Fatalf("MoveItems(rollback blocked) = %+v, want 2008 detail archive/deep/proj", res2)
 	}
 	if _, err := os.Stat(filepath.Join(root2, "work", "proj", "blocker.txt")); err != nil {
 		t.Errorf("external blocker was removed: %v", err)
 	}
-	if _, err := os.Stat(filepath.Join(root2, "archive", "proj", "req.md")); err != nil {
+	if _, err := os.Stat(filepath.Join(root2, "archive", "deep", "proj", "req.md")); err != nil {
 		t.Errorf("moved folder not kept for recovery: %v", err)
 	}
 	_ = list2

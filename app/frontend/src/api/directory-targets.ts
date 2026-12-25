@@ -7,8 +7,6 @@ function validNoteTarget(target: unknown): target is NoteTarget {
   }
   const item = target as Partial<NoteTarget>;
   return (
-    typeof item.id === "string" &&
-    item.id !== "" &&
     typeof item.path === "string" &&
     item.path !== "" &&
     typeof item.baseMtime === "number" &&
@@ -25,7 +23,6 @@ function validItemTarget(target: unknown): target is ItemTarget {
   if (item.kind === "folder") {
     return (
       validRelPath(item.path) &&
-      (item.id === undefined || item.id === "") &&
       (item.baseMtime === undefined || item.baseMtime === 0) &&
       (item.fingerprint === undefined ||
         (typeof item.fingerprint === "string" && item.fingerprint !== ""))
@@ -60,7 +57,7 @@ export function itemTargetsOf(
       );
       continue;
     }
-    out.push({ id: target.id!, path: target.path, baseMtime: target.baseMtime! });
+    out.push({ path: target.path, baseMtime: target.baseMtime! });
   }
   return out;
 }
@@ -85,7 +82,6 @@ export function validDeleteTarget(target: unknown): target is DeleteItemTarget {
       validRelPath(item.path) &&
       typeof item.fingerprint === "string" &&
       item.fingerprint !== "" &&
-      (item.id === undefined || item.id === "") &&
       (item.baseMtime === undefined || item.baseMtime === 0)
     );
   }
@@ -93,10 +89,6 @@ export function validDeleteTarget(target: unknown): target is DeleteItemTarget {
     return false;
   }
   return validNoteTarget(target) && item.fingerprint === undefined;
-}
-
-export function targetKey(id: string, path: string): string {
-  return `${path}\u0000${id}`;
 }
 
 export function validGen(gen: number): boolean {
@@ -159,7 +151,7 @@ export function validCreateInput(value: unknown): value is CreateInput {
 }
 
 /**
- * 校验并去重请求目标：同一 (id, path) 只保留第一条，证据不一致按非法输入拒绝；
+ * 校验并去重请求目标：同一 path 只保留第一条，证据不一致按非法输入拒绝；
  * 返回新对象数组，调用方后续不会改到调用方持有的目标快照。
  */
 export function uniqueTargets(targets: readonly NoteTarget[]): NoteTarget[] | null {
@@ -172,7 +164,7 @@ export function uniqueTargets(targets: readonly NoteTarget[]): NoteTarget[] | nu
     if (!validNoteTarget(target)) {
       return null;
     }
-    const key = targetKey(target.id, target.path);
+    const key = target.path;
     const existing = seen.get(key);
     if (existing !== undefined) {
       if (existing.baseMtime !== target.baseMtime) {
@@ -181,7 +173,6 @@ export function uniqueTargets(targets: readonly NoteTarget[]): NoteTarget[] | nu
       continue;
     }
     const item: NoteTarget = {
-      id: target.id,
       path: target.path,
       baseMtime: target.baseMtime,
     };

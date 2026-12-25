@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"time"
 
 	"go.uber.org/zap"
 
@@ -20,10 +19,9 @@ import (
 	"tangzhi/internal/txn"
 )
 
-// DuplicateItemTarget 是一篇要复制的源笔记：id、路径与发起时的版本证据。
-// 同一 id 不同 path 是两篇笔记；同一 id+path 的重复项证据一致时只复制一次。
+// DuplicateItemTarget 是一篇要复制的源笔记：路径与发起时的版本证据。
+// 同一 path 的重复项证据一致时只复制一次。
 type DuplicateItemTarget struct {
-	ID        string `json:"id"`
 	Path      string `json:"path"`
 	BaseMTime int64  `json:"baseMtime"`
 }
@@ -39,17 +37,15 @@ type DuplicateItemsData struct {
 	Notes []note.Note `json:"notes"`
 }
 
-// DuplicateItems 批量复制笔记：锁内先核验全部源目标，再逐篇生成新 id、标签与独立封面副本，
+// DuplicateItems 批量复制笔记：锁内先核验全部源目标，再逐篇生成标签与独立封面副本，
 // 落在各自源笔记所在目录，全部新 md 与封面副本在同一个事务里提交；成功后才更新索引与监听基线。
 func (s *Service) DuplicateItems(in DuplicateItemsInput) Result {
 	return wrap("DuplicateItems", func() (any, error) { return s.duplicateItems(in) })
 }
 
 type duplicateCopy struct {
-	srcID  string
 	srcRel string
 	loaded loadedNote
-	newID  string
 	cover  *media.File
 }
 
@@ -74,49 +70,41 @@ func (s *Service) duplicateItems(in DuplicateItemsInput) (any, error) {
 	if len(in.Items) == 0 {
 		return nil, errNoteNotFound
 	}
-	// 同一 id+path 重复提交只复制一次；证据不一致说明调用方手里的目标已不成立，按目标失效拒绝。
+	// 同一 path 重复提交只复制一次；证据不一致说明调用方手里的目标已不成立，按目标失效拒绝。
 	seenTargets := make(map[string]int64, len(in.Items))
-	usedIDs := make(map[string]bool, len(in.Items))
 	copies := make([]duplicateCopy, 0, len(in.Items))
 	for _, it := range in.Items {
-		key := it.ID + "\x00" + it.Path
-		if base, ok := seenTargets[key]; ok {
+		if base, ok := seenTargets[it.Path]; ok {
 			if base != it.BaseMTime {
 				return nil, errNoteNotFound
 			}
 			continue
 		}
-		seenTargets[key] = it.BaseMTime
-		_, rel, err := s.resolveNoteTarget(tok, in.Gen, it.ID, it.Path)
+		seenTargets[it.Path] = it.BaseMTime
+		_, rel, err := s.resolveNoteTarget(tok, in.Gen, it.Path)
 		if err != nil {
 			return nil, err
 		}
 		if err := requireBaseMTime(it.BaseMTime); err != nil {
 			return nil, err
 		}
-		loaded, err := loadNote(root, rel, it.ID)
+		loaded, err := loadNote(root, rel)
 		if err != nil {
 			return nil, err
 		}
 		if loaded.info.ModTime().UnixMilli() != it.BaseMTime {
 			return nil, errExternallyChanged
 		}
-		newID, err := s.freshUntakenID(usedIDs)
-		if err != nil {
-			return nil, err
-		}
-		usedIDs[newID] = true
-		copied := duplicateCopy{srcID: it.ID, srcRel: rel, loaded: loaded, newID: newID}
-		// 只把应用自己的库内封面复制成新 id 的独立副本；用户外部图片仍只是被引用，不复制成封面。
-		if loaded.note.Cover != "" && media.OwnsCover(it.ID, loaded.note.Cover) {
-			if f, ok := copyCover(root, newID, loaded.note.Cover); ok {
+		copied := duplicateCopy{srcRel: rel, loaded: loaded}
+		// 应用自有封面（含旧根 covers/）复制成独立随机名副本；外部图片仍只是被引用，不复制成封面。
+		if loaded.note.Cover != "" && shouldCopyCover(loaded.note.Cover) {
+			if f, ok := copyCover(root, loaded.note.Cover); ok {
 				copied.cover = &f
 			}
 		}
 		copies = append(copies, copied)
 	}
 
-	at := s.now()
 	var lastErr error
 	for attempt := 0; attempt < 5; attempt++ {
 		if attempt > 0 {
@@ -125,12 +113,12 @@ func (s *Service) duplicateItems(in DuplicateItemsInput) (any, error) {
 			}
 			for i := range copies {
 				if copies[i].cover != nil {
-					fresh := media.Reroll(media.Cover, copies[i].newID, *copies[i].cover)
+					fresh := media.Reroll(media.Cover, *copies[i].cover)
 					copies[i].cover = &fresh
 				}
 			}
 		}
-		plans, err := planDuplicateCopies(root, copies, at)
+		plans, err := planDuplicateCopies(root, copies)
 		if err != nil {
 			return nil, err
 		}
@@ -158,12 +146,10 @@ func (s *Service) duplicateItems(in DuplicateItemsInput) (any, error) {
 		notes := make([]note.Note, 0, len(plans))
 		for i := range plans {
 			p := &plans[i]
-			c := &copies[i]
 			n := p.note
 			n.Title, n.Path, n.MTime = note.Title(p.rel), p.rel, mtimes[p.rel]
-			s.addPath(root, c.newID, p.rel)
 			s.rememberOwn(root, p.rel, n, len(p.out))
-			logx.For(logx.Store).Debug("Duplicated", zap.String("id", n.ID), zap.String("path", p.rel), zap.Int("size", len(p.out)))
+			logx.For(logx.Store).Debug("Duplicated", zap.String("path", p.rel), zap.Int("size", len(p.out)))
 			notes = append(notes, n)
 		}
 		return DuplicateItemsData{Notes: notes}, nil
@@ -175,25 +161,11 @@ func (s *Service) duplicateItems(in DuplicateItemsInput) (any, error) {
 	return nil, errNameTaken
 }
 
-// freshUntakenID 在索引之外再避开同批已占用的新 id，防止同一批副本共用身份与封面归属。
-func (s *Service) freshUntakenID(used map[string]bool) (string, error) {
-	for range 5 {
-		id, err := s.freshID()
-		if err != nil {
-			return "", err
-		}
-		if !used[id] {
-			return id, nil
-		}
-	}
-	return "", errIDExhausted
-}
-
 // verifyDuplicateSources 在事务冲突重试前重读全部源文件，任一不再是读取时的身份、版本或内容就整体拒绝。
 func verifyDuplicateSources(root string, copies []duplicateCopy) error {
 	for i := range copies {
 		c := &copies[i]
-		cur, err := loadNote(root, c.srcRel, c.srcID)
+		cur, err := loadNote(root, c.srcRel)
 		if err != nil {
 			return err
 		}
@@ -206,7 +178,7 @@ func verifyDuplicateSources(root string, copies []duplicateCopy) error {
 }
 
 // planDuplicateCopies 按源目录当前目录项与批内已计划路径重名规则选名并渲染副本；只读，不写盘。
-func planDuplicateCopies(root string, copies []duplicateCopy, at time.Time) ([]duplicatePlan, error) {
+func planDuplicateCopies(root string, copies []duplicateCopy) ([]duplicatePlan, error) {
 	plans := make([]duplicatePlan, len(copies))
 	planned := make(map[string]bool, len(copies))
 	takenDirs := make(map[string]func(string) bool)
@@ -229,7 +201,7 @@ func planDuplicateCopies(root string, copies []duplicateCopy, at time.Time) ([]d
 		rel := note.FileRel(path.Join(dir, stem+".md"), stem, occupied)
 		planned[strings.ToLower(rel)] = true
 		n := note.Note{
-			Meta: note.Meta{ID: c.newID, Tags: slices.Clone(c.loaded.note.Tags), Created: at, Updated: at},
+			Meta: note.Meta{Tags: slices.Clone(c.loaded.note.Tags)},
 			Body: c.loaded.note.Body,
 		}
 		if n.Tags == nil {

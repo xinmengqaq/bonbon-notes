@@ -9,13 +9,10 @@ import type { EventSource } from "./events.ts";
 
 function note(path: string, title = path, overrides: Partial<Note> = {}): Note {
   return {
-    id: `id-${path}`,
     title,
     path,
     tags: [],
     body: "",
-    created: "2026-12-01T09:00:00Z",
-    updated: "2026-12-01T09:00:00Z",
     mtime: 111,
     ...overrides,
   };
@@ -195,7 +192,7 @@ test("形状不对或缺少 gen 的 List 响应按失败处理，不覆盖已有
     null,
     [],
     { gen: 1, notes: null },
-    { gen: 1, notes: [{ id: "n1", path: "一.md" }] },
+    { gen: 1, notes: [{ path: "一.md" }] },
   ]) {
     const local = createCache(async () => ({
       ok: true,
@@ -208,28 +205,28 @@ test("形状不对或缺少 gen 的 List 响应按失败处理，不覆盖已有
 
   const outcome = await cache.load();
   assert.equal(outcome.ok, false);
-  assert.equal(cache.get("一.md")?.id, "id-一.md");
+  assert.equal(cache.get("一.md")?.path, "一.md");
 });
 
 test("乐观正文只进显示层：confirmed 保持已确认正文，只按令牌撤本次乐观副本", async () => {
-  const first = note("一.md", "一", { id: "n1", body: "V1", mtime: 111 });
+  const first = note("一.md", "一", { body: "V1", mtime: 111 });
   const cache = createCache(async () => listOf([first]), () => 1);
   await cache.load();
 
-  const token1 = cache.setOptimistic("一.md", "n1", "D1");
+  const token1 = cache.setOptimistic("一.md", "D1");
   assert.notEqual(token1, null);
   assert.equal(cache.get("一.md")?.body, "D1");
   assert.equal(cache.all()[0]?.body, "D1");
-  assert.equal(cache.confirmed({ id: "n1", path: "一.md" })?.body, "V1");
-  assert.equal(cache.confirmed({ id: "n1", path: "一.md" })?.mtime, 111);
+  assert.equal(cache.confirmed({ path: "一.md" })?.body, "V1");
+  assert.equal(cache.confirmed({ path: "一.md" })?.mtime, 111);
 
   // 已确认元数据更新保留显示层的乐观正文。
   cache.replace({ ...first, title: "改名", mtime: 222 });
   assert.equal(cache.get("一.md")?.title, "改名");
   assert.equal(cache.get("一.md")?.body, "D1");
-  assert.equal(cache.confirmed({ id: "n1", path: "一.md" })?.body, "V1");
+  assert.equal(cache.confirmed({ path: "一.md" })?.body, "V1");
 
-  const token2 = cache.setOptimistic("一.md", "n1", "D2");
+  const token2 = cache.setOptimistic("一.md", "D2");
   assert.notEqual(token2, null);
   cache.clearOptimistic(token1!);
   assert.equal(cache.get("一.md")?.body, "D2", "旧令牌不能撤掉后来的乐观副本");
@@ -251,21 +248,20 @@ test("退订后不再收到通知", async () => {
   assert.equal(notified, 0);
 });
 
-test("getTarget 按路径和 id 精确取：同 id 多份各取各的，不按 id 回退", async () => {
-  const first = note("一.md", "一", { id: "same", body: "甲" });
-  const second = note("二.md", "二", { id: "same", body: "乙" });
+test("getTarget 按路径精确取：不存在的路径返回 undefined", async () => {
+  const first = note("一.md", "一", { body: "甲" });
+  const second = note("二.md", "二", { body: "乙" });
   const cache = createCache(async () => listOf([first, second]), () => 1);
   await cache.load();
 
-  assert.equal(cache.getTarget({ id: "same", path: "一.md" })?.body, "甲");
-  assert.equal(cache.getTarget({ id: "same", path: "二.md" })?.body, "乙");
-  assert.equal(cache.getTarget({ id: "same", path: "三.md" }), undefined);
-  assert.equal(cache.getTarget({ id: "other", path: "一.md" }), undefined);
+  assert.equal(cache.getTarget({ path: "一.md" })?.body, "甲");
+  assert.equal(cache.getTarget({ path: "二.md" })?.body, "乙");
+  assert.equal(cache.getTarget({ path: "三.md" }), undefined);
 });
 
-test("replace 只更新同路径副本；不按 id 找旧路径，也不动同 id 其他路径", async () => {
-  const first = note("一.md", "一", { id: "same" });
-  const second = note("二.md", "二", { id: "same" });
+test("replace 只更新同路径副本，不按路径找旧路径，也不动其他路径", async () => {
+  const first = note("一.md", "一");
+  const second = note("二.md", "二");
   const cache = createCache(async () => listOf([first, second]), () => 1);
   await cache.load();
 
@@ -283,9 +279,9 @@ test("replace 只更新同路径副本；不按 id 找旧路径，也不动同 i
   assert.equal(notified, 1);
 });
 
-test("rename 必须显式旧路径→新路径：只移除旧路径，同 id 另一份保留", async () => {
-  const first = note("旧标题.md", "一", { id: "same" });
-  const second = note("另一份.md", "二", { id: "same" });
+test("rename 必须显式旧路径→新路径：只移除旧路径，其他路径保留", async () => {
+  const first = note("旧标题.md", "一");
+  const second = note("另一份.md", "二");
   const cache = createCache(async () => listOf([first, second]), () => 1);
   await cache.load();
   const changes: { kind: string; previousPath?: string; path?: string }[] = [];
@@ -295,25 +291,25 @@ test("rename 必须显式旧路径→新路径：只移除旧路径，同 id 另
 
   assert.equal(cache.get("旧标题.md"), undefined);
   assert.equal(cache.get("新标题.md")?.title, "新标题");
-  assert.equal(cache.get("另一份.md")?.id, "same");
+  assert.equal(cache.get("另一份.md")?.title, "二");
   assert.equal(cache.all().length, 2);
   assert.deepEqual(changes, [{ kind: "move", previousPath: "旧标题.md", path: "新标题.md" }]);
 });
 
-test("rename 不删除旧路径上已经换成其他 id 的副本", async () => {
-  const cache = createCache(async () => listOf([note("一.md", "一", { id: "old" })]), () => 1);
+test("rename 按显式旧路径迁移：移除旧路径副本并登记新路径", async () => {
+  const cache = createCache(async () => listOf([note("一.md", "一", { body: "旧" })]), () => 1);
   await cache.load();
 
-  cache.rename("一.md", note("新.md", "新", { id: "new" }));
+  cache.rename("一.md", note("新.md", "新", { body: "新正文" }));
 
-  assert.equal(cache.get("一.md")?.id, "old");
-  assert.equal(cache.get("新.md")?.id, "new");
-  assert.equal(cache.all().length, 2);
+  assert.equal(cache.get("一.md"), undefined);
+  assert.equal(cache.get("新.md")?.body, "新正文");
+  assert.equal(cache.all().length, 1);
 });
 
-test("remove 只在指定路径与 id 都对上时移除，同 id 另一份保留", async () => {
-  const first = note("一.md", "一", { id: "same" });
-  const second = note("二.md", "二", { id: "same" });
+test("remove 按指定路径移除，其他路径保留", async () => {
+  const first = note("一.md", "一");
+  const second = note("二.md", "二");
   const cache = createCache(async () => listOf([first, second]), () => 1);
   await cache.load();
   let notified = 0;
@@ -321,10 +317,10 @@ test("remove 只在指定路径与 id 都对上时移除，同 id 另一份保�
     notified += 1;
   });
 
-  assert.equal(cache.remove("一.md", "other"), false);
-  assert.equal(cache.remove("一.md", "same"), true);
+  assert.equal(cache.remove("一.md"), true);
+  assert.equal(cache.remove("一.md"), false);
   assert.equal(cache.get("一.md"), undefined);
-  assert.equal(cache.getTarget({ id: "same", path: "二.md" })?.id, "same");
+  assert.equal(cache.getTarget({ path: "二.md" })?.path, "二.md");
   assert.equal(cache.all().length, 1);
   assert.equal(notified, 1);
 });
@@ -351,7 +347,7 @@ test("全库标签候选按篇去重计数、trim 跳过空白，并随路径副
   ]);
 
   cache.add(note("四.md", "四", { tags: ["新标签", "新标签"] }));
-  cache.remove("二.md", second.id);
+  cache.remove("二.md");
   assert.deepEqual(cache.tagCandidates(), [
     { tag: "新标签", count: 2 },
     { tag: "家", count: 1 },
@@ -360,9 +356,9 @@ test("全库标签候选按篇去重计数、trim 跳过空白，并随路径副
 });
 
 test("List 加载期间已应用的 add/replace/rename/remove 在旧快照落地后重放，快照后只通知一次", async () => {
-  const first = note("一.md", "一", { id: "n1" });
-  const second = note("二.md", "二", { id: "n2" });
-  const third = note("三.md", "三", { id: "n3" });
+  const first = note("一.md", "一");
+  const second = note("二.md", "二");
+  const third = note("三.md", "三");
   const gate = deferred<Outcome<ListData>>();
   let calls = 0;
   const cache = createCache(() => {
@@ -374,10 +370,10 @@ test("List 加载期间已应用的 add/replace/rename/remove 在旧快照落地
   const changes: CacheChange[] = [];
   cache.subscribe((change) => changes.push(change));
   const loading = cache.load();
-  cache.add(note("四.md", "四", { id: "n4", body: "新增" }));
-  cache.replace(note("二.md", "二", { id: "n2", body: "二改" }));
-  cache.rename("三.md", note("五.md", "五", { id: "n3", body: "三新" }));
-  cache.remove("一.md", "n1");
+  cache.add(note("四.md", "四", { body: "新增" }));
+  cache.replace(note("二.md", "二", { body: "二改" }));
+  cache.rename("三.md", note("五.md", "五", { body: "三新" }));
+  cache.remove("一.md");
   const notifiedBeforeSnapshot = changes.length;
 
   gate.resolve(listOf([first, second, third]));
@@ -393,7 +389,7 @@ test("List 加载期间已应用的 add/replace/rename/remove 在旧快照落地
 });
 
 test("加载期间 replace 修改的路径即使旧快照缺该路径也按事件结果保留", async () => {
-  const original = note("一.md", "一", { id: "n1", body: "旧" });
+  const original = note("一.md", "一", { body: "旧" });
   const gate = deferred<Outcome<ListData>>();
   let calls = 0;
   const cache = createCache(() => {
@@ -403,7 +399,7 @@ test("加载期间 replace 修改的路径即使旧快照缺该路径也按事�
   await cache.load();
 
   const loading = cache.load();
-  cache.replace(note("一.md", "一", { id: "n1", body: "改" }));
+  cache.replace(note("一.md", "一", { body: "改" }));
   gate.resolve(listOf([]));
   await loading;
 
@@ -430,7 +426,7 @@ test("订阅建立后新库第一条真实事件在 List 加载期间也能应�
   });
   const loading = cache.load();
 
-  const fresh = note("新.md", "新", { id: "n9", body: "新库第一条" });
+  const fresh = note("新.md", "新", { body: "新库第一条" });
   listener!({ kind: "added", gen: 2, path: "新.md", note: fresh });
   assert.deepEqual(applied, ["added"]);
   assert.deepEqual(cache.get("新.md"), fresh);
@@ -439,7 +435,7 @@ test("订阅建立后新库第一条真实事件在 List 加载期间也能应�
   await loading;
   assert.deepEqual(cache.get("新.md"), fresh);
 
-  const updated = note("新.md", "新", { id: "n9", body: "后来的事件" });
+  const updated = note("新.md", "新", { body: "后来的事件" });
   listener!({ kind: "updated", gen: 2, path: "新.md", note: updated });
   assert.equal(cache.get("新.md")?.body, "后来的事件");
   off();
@@ -458,7 +454,7 @@ test("tagCandidates 重复读取返回同一缓存结果，乐观正文与未变
     { tag: "家", count: 1 },
   ]);
 
-  const token = cache.setOptimistic("一.md", first.id, "乐观正文");
+  const token = cache.setOptimistic("一.md", "乐观正文");
   assert.notEqual(token, null);
   assert.strictEqual(cache.tagCandidates(), initial);
   cache.clearOptimistic(token!);
@@ -496,7 +492,7 @@ test("标签变化或笔记集合变化后标签候选更新且不残留旧标�
   assert.equal(added.some((candidate) => candidate.tag === "新增"), true);
   assert.deepEqual(added.find((candidate) => candidate.tag === "共用"), { tag: "共用", count: 2 });
 
-  cache.rename("三.md", note("三改.md", "三改", { id: "id-三.md", tags: ["改名"] }));
+  cache.rename("三.md", note("三改.md", "三改", { tags: ["改名"] }));
   const renamed = cache.tagCandidates();
   assert.deepEqual(renamed, [
     { tag: "新独有", count: 1 },
@@ -505,7 +501,7 @@ test("标签变化或笔记集合变化后标签候选更新且不残留旧标�
   ]);
   assert.equal(renamed.some((candidate) => candidate.tag === "新增"), false);
 
-  cache.remove("三改.md", "id-三.md");
+  cache.remove("三改.md");
   const removed = cache.tagCandidates();
   assert.deepEqual(
     removed.map((candidate) => candidate.tag),

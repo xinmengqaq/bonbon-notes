@@ -150,11 +150,11 @@ func TestFormatRejectsUnknownHeaders(t *testing.T) {
 
 func TestPrepareRejectsUnsupportedAndBrokenBytes(t *testing.T) {
 	at := time.Date(2026, 12, 13, 0, 0, 0, 0, time.UTC)
-	if _, err := Prepare(Inline, "id", []byte("not an image"), at); !errors.Is(err, ErrUnsupported) {
+	if _, err := Prepare(Inline, []byte("not an image"), at); !errors.Is(err, ErrUnsupported) {
 		t.Errorf("Prepare(text) = %v, want ErrUnsupported", err)
 	}
 	broken := append([]byte("\x89PNG\r\n\x1a\n"), []byte("garbage")...)
-	if _, err := Prepare(Inline, "id", broken, at); !errors.Is(err, ErrDecode) {
+	if _, err := Prepare(Inline, broken, at); !errors.Is(err, ErrDecode) {
 		t.Errorf("Prepare(broken png) = %v, want ErrDecode", err)
 	}
 }
@@ -163,7 +163,7 @@ func TestPrepareAcceptsFilesLargerThanTheOldByteLimit(t *testing.T) {
 	at := time.Date(2026, 12, 13, 0, 0, 0, 0, time.UTC)
 	// 小图后面垫 21 MiB：单机应用不按原始字节拒绝，能解码就收。
 	src := append(pngBytes(t, 4, 4, false), make([]byte, 21<<20)...)
-	if f, err := Prepare(Inline, "id", src, at); err != nil || len(f.Data) == 0 {
+	if f, err := Prepare(Inline, src, at); err != nil || len(f.Data) == 0 {
 		t.Errorf("Prepare(21 MiB png) = %d bytes, %v", len(f.Data), err)
 	}
 }
@@ -171,14 +171,14 @@ func TestPrepareAcceptsFilesLargerThanTheOldByteLimit(t *testing.T) {
 func TestPrepareDoesNotGateOnDeclaredPixelCount(t *testing.T) {
 	at := time.Date(2026, 12, 13, 0, 0, 0, 0, time.UTC)
 	// 只声明 1 亿像素、没有图像数据：应该进解码器后报 ErrDecode，而不是按像素数提前拒绝。
-	if _, err := Prepare(Inline, "id", giantPNG(10_000, 10_000), at); !errors.Is(err, ErrDecode) {
+	if _, err := Prepare(Inline, giantPNG(10_000, 10_000), at); !errors.Is(err, ErrDecode) {
 		t.Errorf("Prepare(giant png) = %v, want ErrDecode", err)
 	}
 }
 
 func TestPrepareKeepsTransparencyAsPNGAndOpaqueAsJPEG(t *testing.T) {
 	at := time.Date(2026, 12, 13, 0, 0, 0, 0, time.UTC)
-	inline, err := Prepare(Inline, "id", pngBytes(t, 4, 4, true), at)
+	inline, err := Prepare(Inline, pngBytes(t, 4, 4, true), at)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,7 +189,7 @@ func TestPrepareKeepsTransparencyAsPNGAndOpaqueAsJPEG(t *testing.T) {
 		t.Errorf("rel = %q, want a .png name", inline.Rel)
 	}
 
-	opaque, err := Prepare(Inline, "id", pngBytes(t, 4, 4, false), at)
+	opaque, err := Prepare(Inline, pngBytes(t, 4, 4, false), at)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -205,7 +205,7 @@ func TestPrepareScalesLongestEdge(t *testing.T) {
 	at := time.Date(2026, 12, 13, 0, 0, 0, 0, time.UTC)
 	src := pngBytes(t, 2000, 1000, false)
 
-	inline, err := Prepare(Inline, "id", src, at)
+	inline, err := Prepare(Inline, src, at)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -217,7 +217,7 @@ func TestPrepareScalesLongestEdge(t *testing.T) {
 		t.Errorf("inline size = %dx%d, want 1600x800", cfg.Width, cfg.Height)
 	}
 
-	cover, err := Prepare(Cover, "id", src, at)
+	cover, err := Prepare(Cover, src, at)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -233,7 +233,7 @@ func TestPrepareScalesLongestEdge(t *testing.T) {
 func TestPrepareLeavesGIFAlone(t *testing.T) {
 	at := time.Date(2026, 12, 13, 0, 0, 0, 0, time.UTC)
 	src := gifBytes(t, 2000, 1000)
-	f, err := Prepare(Inline, "id", src, at)
+	f, err := Prepare(Inline, src, at)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -247,7 +247,7 @@ func TestPrepareLeavesGIFAlone(t *testing.T) {
 
 func TestPrepareDecodesWebP(t *testing.T) {
 	at := time.Date(2026, 12, 13, 0, 0, 0, 0, time.UTC)
-	f, err := Prepare(Cover, "id", webp1x1, at)
+	f, err := Prepare(Cover, webp1x1, at)
 	if err != nil {
 		t.Fatalf("Prepare(webp) = %v", err)
 	}
@@ -263,15 +263,22 @@ func TestPrepareNamesCoversAndInlineImages(t *testing.T) {
 	at := time.Date(2025, 3, 4, 0, 0, 0, 0, time.UTC)
 	src := pngBytes(t, 2, 2, true)
 
-	cover, err := Prepare(Cover, "7f3a2c", src, at)
+	cover, err := Prepare(Cover, src, at)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !regexp.MustCompile(`^\.bonbon-notes/covers/7f3a2c-[a-z2-7]{8}\.png$`).MatchString(cover.Rel) {
-		t.Errorf("cover rel = %q, want covers/7f3a2c-<8 base32>.png", cover.Rel)
+	if !regexp.MustCompile(`^\.bonbon-notes/covers/[a-z2-7]{12}\.png$`).MatchString(cover.Rel) {
+		t.Errorf("cover rel = %q, want covers/<12 base32>.png", cover.Rel)
+	}
+	other, err := Prepare(Cover, src, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if other.Rel == cover.Rel {
+		t.Error("two covers shared a name")
 	}
 
-	inline, err := Prepare(Inline, "7f3a2c", src, at)
+	inline, err := Prepare(Inline, src, at)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -284,76 +291,64 @@ func TestPrepareNamesCoversAndInlineImages(t *testing.T) {
 	}
 }
 
-func TestCoverNameSanitizesUnsafeIDs(t *testing.T) {
-	for _, id := range []string{"7f3a2c", "abc-DEF_09", strings.Repeat("a", 40)} {
-		if got := CoverName(id); got != id {
-			t.Errorf("CoverName(%q) = %q, want it unchanged", id, got)
-		}
+func TestRerollChangesOnlyCoverNames(t *testing.T) {
+	f := File{Rel: library.CoversDir + "/abc.png", Data: []byte("bytes")}
+	rolled := Reroll(Cover, f)
+	if rolled.Rel == f.Rel || !strings.HasPrefix(rolled.Rel, library.CoversDir+"/") || !strings.HasSuffix(rolled.Rel, ".png") {
+		t.Errorf("rolled cover rel = %q", rolled.Rel)
 	}
-	for _, id := range []string{"", "../x", `a\b`, strings.Repeat("a", 41), "中文", "a/b"} {
-		got := CoverName(id)
-		if len(got) != 16 || !strings.HasPrefix(got, "h") {
-			t.Errorf("CoverName(%q) = %q, want h + 15 hex chars", id, got)
-		}
-		rel := library.CoversDir + "/" + got + ".png"
-		if !filepath.IsLocal(filepath.FromSlash(rel)) {
-			t.Errorf("CoverName(%q) produced %q, which escapes covers/", id, rel)
-		}
-		if !OwnsCover(id, rel) {
-			t.Errorf("OwnsCover(%q, %q) = false", id, rel)
-		}
+	if !bytes.Equal(rolled.Data, f.Data) {
+		t.Error("Reroll changed the bytes")
 	}
-	// 同一 id 每次一样：换封面要能算出旧路径。
-	if CoverName("../x") != CoverName("../x") {
-		t.Error("CoverName is not stable")
+	inline := File{Rel: library.MediaDir + "/2026/abc.png", Data: []byte("bytes")}
+	if got := Reroll(Inline, inline); got.Rel != inline.Rel || !bytes.Equal(got.Data, inline.Data) {
+		t.Errorf("inline Reroll = %+v", got)
 	}
 }
 
-func TestOwnsCoverOnlyMatchesItsOwnFiles(t *testing.T) {
-	id := "7f3a2c"
+func TestOwnsCoverOnlyMatchesTheAppCoverDirectory(t *testing.T) {
 	for _, c := range []struct {
 		rel  string
 		want bool
 	}{
-		{"covers/7f3a2c.jpg", true},
-		{"covers/7f3a2c.webp", true},
-		{`covers\7f3a2c.png`, true},
-		{"covers/7f3a2c", true},
-		{"media/2026/7f3a2c.jpg", false},
-		{"covers/other.jpg", false},
-		{"covers/7f3a2c.tar.gz", false},
-		{"covers", false},
+		{library.CoversDir + "/abc.jpg", true},
+		{library.CoversDir + "/abc.webp", true},
+		{library.CoversDir + `/abc.png`, true},
+		{"covers/7f3a2c.jpg", false},
+		{`covers\7f3a2c.png`, false},
+		{"media/2026/abc.jpg", false},
 		{"notes/7f3a2c.md", false},
+		{library.CoversDir, false},
 		{"", false},
 	} {
-		if got := OwnsCover(id, c.rel); got != c.want {
-			t.Errorf("OwnsCover(%q, %q) = %v, want %v", id, c.rel, got, c.want)
+		if got := OwnsCover(c.rel); got != c.want {
+			t.Errorf("OwnsCover(%q) = %v, want %v", c.rel, got, c.want)
 		}
 	}
 }
 
 func TestCoverFromBytesCopiesWithoutReEncoding(t *testing.T) {
 	src := gifBytes(t, 3, 3)
-	f, ok := CoverFromBytes("9x", src)
+	f, ok := CoverFromBytes(src)
 	if !ok {
 		t.Fatal("CoverFromBytes(gif) = false")
 	}
-	if !regexp.MustCompile(`^\.bonbon-notes/covers/9x-[a-z2-7]{8}\.gif$`).MatchString(f.Rel) {
-		t.Errorf("rel = %q, want covers/9x-<8 base32>.gif", f.Rel)
+	if !regexp.MustCompile(`^\.bonbon-notes/covers/[a-z2-7]{12}\.gif$`).MatchString(f.Rel) {
+		t.Errorf("rel = %q, want covers/<12 base32>.gif", f.Rel)
 	}
 	if !bytes.Equal(f.Data, src) {
 		t.Error("the bytes were changed")
 	}
-	again, ok := CoverFromBytes("9x", src)
+	again, ok := CoverFromBytes(src)
 	if !ok || again.Rel == f.Rel {
 		t.Error("the random segment did not change between writes")
 	}
 
-	if _, ok := CoverFromBytes("9x", []byte("not an image")); ok {
+	if _, ok := CoverFromBytes([]byte("not an image")); ok {
 		t.Error("CoverFromBytes(text) = true")
 	}
 	big := append(pngBytes(t, 3, 3, false), make([]byte, 21<<20)...)
-	if f, ok := CoverFromBytes("9x", big); !ok || len(f.Data) != len(big) {
+	if f, ok := CoverFromBytes(big); !ok || len(f.Data) != len(big) {
 		t.Error("CoverFromBytes(large png) did not copy it")
 	}
 }

@@ -18,12 +18,11 @@ import (
 	"tangzhi/internal/txn"
 )
 
-// DeleteItemTarget 是要删除的一个对象：笔记用 id、路径与发起时的版本证据；
+// DeleteItemTarget 是要删除的一个对象：笔记用路径与发起时的版本证据；
 // 文件夹用 kind="folder"、库根相对路径与确认时的内容指纹。
-// 同一 id 不同 path 是两篇笔记；同一 id+path 的重复项由 DeleteItems 归并，证据不一致按目标失效拒绝。
+// 同一 path 的重复项由 DeleteItems 归并，证据不一致按目标失效拒绝。
 type DeleteItemTarget struct {
 	Kind        string `json:"kind,omitempty"`
-	ID          string `json:"id,omitempty"`
 	Path        string `json:"path"`
 	BaseMTime   int64  `json:"baseMtime,omitzero"`
 	Fingerprint string `json:"fingerprint,omitempty"`
@@ -36,9 +35,8 @@ type DeleteItemsInput struct {
 	Items []DeleteItemTarget `json:"items"`
 }
 
-// DeletedItem 是已移入回收站的一个对象：笔记带 id 与 path，文件夹 kind="folder" 且 id 为空、path 是目录相对路径。
+// DeletedItem 是已移入回收站的一个对象：笔记 kind 为空且带 path，文件夹 kind="folder" 且 path 是目录相对路径。
 type DeletedItem struct {
-	ID   string `json:"id"`
 	Path string `json:"path"`
 	Kind string `json:"kind,omitempty"`
 }
@@ -66,13 +64,11 @@ func (s *Service) DeleteItems(in DeleteItemsInput) Result {
 }
 
 type deleteTarget struct {
-	id     string
 	rel    string
 	loaded loadedNote
 }
 
 type trashRecord struct {
-	id    string
 	rel   string
 	full  string
 	trash string
@@ -150,36 +146,35 @@ func (s *Service) deleteItems(in DeleteItemsInput) (any, error) {
 		}
 	}
 
-	// 笔记项：同一 id+path 重复归并、证据不一致拒绝；位于已回收文件夹内的笔记随文件夹一起处理，不再单独核验或回收。
+	// 笔记项：同一 path 重复归并、证据不一致拒绝；位于已回收文件夹内的笔记随文件夹一起处理，不再单独核验或回收。
 	seenNotes := make(map[string]int64, len(noteInputs))
 	var targets []deleteTarget
 	for _, it := range noteInputs {
-		key := it.ID + "\x00" + it.Path
-		if base, ok := seenNotes[key]; ok {
+		if base, ok := seenNotes[it.Path]; ok {
 			if base != it.BaseMTime {
 				return nil, errNoteNotFound
 			}
 			continue
 		}
-		seenNotes[key] = it.BaseMTime
+		seenNotes[it.Path] = it.BaseMTime
 		if noteInsideFolders(it.Path, folders) {
 			continue
 		}
-		_, rel, err := s.resolveNoteTarget(tok, in.Gen, it.ID, it.Path)
+		_, rel, err := s.resolveNoteTarget(tok, in.Gen, it.Path)
 		if err != nil {
 			return nil, err
 		}
 		if err := requireBaseMTime(it.BaseMTime); err != nil {
 			return nil, err
 		}
-		loaded, err := loadNote(root, rel, it.ID)
+		loaded, err := loadNote(root, rel)
 		if err != nil {
 			return nil, err
 		}
 		if loaded.info.ModTime().UnixMilli() != it.BaseMTime {
 			return nil, errExternallyChanged
 		}
-		targets = append(targets, deleteTarget{id: it.ID, rel: rel, loaded: loaded})
+		targets = append(targets, deleteTarget{rel: rel, loaded: loaded})
 		deleting[rel] = true
 	}
 
@@ -197,7 +192,7 @@ func (s *Service) deleteItems(in DeleteItemsInput) (any, error) {
 			rec := trashed[i]
 			if rerr := atomic.PlaceNew(rec.trash, rec.full); rerr != nil {
 				failed = append(failed, rec.rel)
-				log.Warn("DeletePartial", zap.String("id", rec.id), zap.String("path", rec.rel), logx.SysCode(rerr))
+				log.Warn("DeletePartial", zap.String("path", rec.rel), logx.SysCode(rerr))
 				errsList = append(errsList, fmt.Errorf("%w: %s kept at recoverable location: %w", errRestoreFailed, rec.rel, rerr))
 			}
 		}
@@ -246,8 +241,8 @@ func (s *Service) deleteItems(in DeleteItemsInput) (any, error) {
 		n := t.loaded.note
 		var coverFull, coverRel, coverTrashed string
 		var coverSnap *fileSnapshot
-		// 同 id 的另一份文件仍引用这张封面时不回收；批内多篇共享的封面只在第一篇处理一次。
-		if n.Cover != "" && media.OwnsCover(t.id, n.Cover) && !s.coverReferencedOutsideBatch(root, n.Cover, deleting) {
+		// 另一篇仍引用这张封面时不回收；批内多篇共享的封面只在第一篇处理一次。
+		if n.Cover != "" && media.OwnsCover(n.Cover) && !s.coverReferencedOutsideBatch(root, n.Cover, deleting) {
 			coverRel = strings.ReplaceAll(n.Cover, `\`, "/")
 			if handledCovers[coverRel] {
 				coverRel = ""
@@ -292,7 +287,7 @@ func (s *Service) deleteItems(in DeleteItemsInput) (any, error) {
 			info, lerr := os.Lstat(coverFull)
 			switch {
 			case errors.Is(lerr, fs.ErrNotExist):
-				log.Debug("CoverMissing", zap.String("id", t.id), zap.String("path", coverRel))
+				log.Debug("CoverMissing", zap.String("path", coverRel))
 				coverSnap = nil
 			case lerr != nil:
 				return nil, rollback(readError(lerr))
@@ -302,7 +297,7 @@ func (s *Service) deleteItems(in DeleteItemsInput) (any, error) {
 				to, terr := trashItem(coverFull)
 				if terr != nil {
 					if _, statErr := os.Lstat(coverFull); errors.Is(statErr, fs.ErrNotExist) {
-						log.Debug("CoverMissing", zap.String("id", t.id), zap.String("path", coverRel))
+						log.Debug("CoverMissing", zap.String("path", coverRel))
 						coverSnap = nil
 					} else {
 						return nil, rollback(fmt.Errorf("%w: %w", errTrashFailed, terr))
@@ -310,8 +305,8 @@ func (s *Service) deleteItems(in DeleteItemsInput) (any, error) {
 					break
 				}
 				coverTrashed = to
-				trashed = append(trashed, trashRecord{id: t.id, rel: coverRel, full: coverFull, trash: coverTrashed})
-				log.Debug("TrashedCover", zap.String("id", t.id), zap.String("path", coverRel))
+				trashed = append(trashed, trashRecord{rel: coverRel, full: coverFull, trash: coverTrashed})
+				log.Debug("TrashedCover", zap.String("path", coverRel))
 				if verr := verifyPathContent(coverTrashed, coverSnap.info, coverSnap.sum); verr != nil {
 					return nil, rollback(fmt.Errorf("%w: trashed cover does not match verified target: %w", errExternallyChanged, verr))
 				}
@@ -326,7 +321,7 @@ func (s *Service) deleteItems(in DeleteItemsInput) (any, error) {
 		if terr != nil {
 			return nil, rollback(fmt.Errorf("%w: %w", errTrashFailed, terr))
 		}
-		trashed = append(trashed, trashRecord{id: t.id, rel: t.rel, full: full, trash: noteTrashed})
+		trashed = append(trashed, trashRecord{rel: t.rel, full: full, trash: noteTrashed})
 		if verr := verifyPathContent(noteTrashed, t.loaded.info, txn.Sum(t.loaded.data)); verr != nil {
 			return nil, rollback(fmt.Errorf("%w: trashed note does not match verified target: %w", errExternallyChanged, verr))
 		}
@@ -341,10 +336,9 @@ func (s *Service) deleteItems(in DeleteItemsInput) (any, error) {
 	}
 	for i := range targets {
 		t := &targets[i]
-		s.dropPath(root, t.id, t.rel)
 		s.forgetOwn(root, t.rel)
-		log.Debug("Deleted", zap.String("id", t.id), zap.String("path", t.rel), zap.Int("size", len(t.loaded.data)))
-		deleted = append(deleted, DeletedItem{ID: t.id, Path: t.rel})
+		log.Debug("Deleted", zap.String("path", t.rel), zap.Int("size", len(t.loaded.data)))
+		deleted = append(deleted, DeletedItem{Path: t.rel})
 	}
 	return DeleteItemsData{Deleted: deleted}, nil
 }
@@ -353,12 +347,12 @@ func (s *Service) deleteItems(in DeleteItemsInput) (any, error) {
 func classifyDeleteTarget(it DeleteItemTarget) (bool, error) {
 	switch it.Kind {
 	case "", "note":
-		if it.ID == "" || it.Path == "" || it.BaseMTime <= 0 || it.Fingerprint != "" {
+		if it.Path == "" || it.BaseMTime <= 0 || it.Fingerprint != "" {
 			return false, errNoteNotFound
 		}
 		return false, nil
 	case "folder":
-		if it.Path == "" || it.Fingerprint == "" || it.ID != "" || it.BaseMTime != 0 {
+		if it.Path == "" || it.Fingerprint == "" || it.BaseMTime != 0 {
 			return false, errNoteNotFound
 		}
 		return true, nil

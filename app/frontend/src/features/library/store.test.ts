@@ -10,12 +10,9 @@ const NOW = new Date(2026, 11, 20, 12, 0, 0);
 
 function note(overrides: Partial<Note> & { path: string }): Note {
   return {
-    id: `id-${overrides.path}`,
     title: overrides.path.replace(/\.md$/, ""),
     tags: [],
     body: "",
-    created: new Date(2026, 11, 1, 9, 0, 0).toISOString(),
-    updated: new Date(2026, 11, 1, 9, 0, 0).toISOString(),
     mtime: 111,
     ...overrides,
   };
@@ -55,38 +52,35 @@ function rowAt(store: ReturnType<typeof createLibraryStore>, path: string) {
 function sampleNotes(): [Note, Note, Note] {
   return [
     note({
-      id: "a",
       path: "a.md",
       title: "A",
       tags: ["甲"],
       body: "# A 正文 Alpha",
-      updated: new Date(2026, 11, 10, 9, 0, 0).toISOString(),
+      mtime: new Date(2026, 11, 10, 9, 0, 0).getTime(),
     }),
     note({
-      id: "b",
       path: "b.md",
       title: "B",
       tags: ["乙"],
       body: "# B 正文 Beta",
-      updated: new Date(2026, 11, 9, 9, 0, 0).toISOString(),
+      mtime: new Date(2026, 11, 9, 9, 0, 0).getTime(),
     }),
     note({
-      id: "c",
       path: "c.md",
       title: "C",
       tags: ["丙"],
       body: "# C 正文 Gamma",
-      updated: new Date(2026, 11, 8, 9, 0, 0).toISOString(),
+      mtime: new Date(2026, 11, 8, 9, 0, 0).getTime(),
     }),
   ];
 }
 
-test("按更新时间倒序，坏时间排最后", () => {
+test("按文件修改时间倒序，坏时间排最后", () => {
   const rows = buildRows(
     [
-      note({ path: "旧.md", updated: new Date(2025, 0, 2, 9, 0, 0).toISOString() }),
-      note({ path: "坏.md", updated: "not a time" }),
-      note({ path: "新.md", updated: new Date(2026, 11, 11, 9, 0, 0).toISOString() }),
+      note({ path: "旧.md", mtime: new Date(2026, 0, 2, 9, 0, 0).getTime() }),
+      note({ path: "坏.md", mtime: Number.NaN }),
+      note({ path: "新.md", mtime: new Date(2026, 11, 11, 9, 0, 0).getTime() }),
     ],
     NOW,
   );
@@ -98,10 +92,10 @@ test("按更新时间倒序，坏时间排最后", () => {
 });
 
 test("今年的日期不带年份，往年带", () => {
-  assert.equal(formatDay(new Date(2026, 11, 12, 9, 0, 0).toISOString(), NOW), "12.12");
-  assert.equal(formatDay(new Date(2025, 2, 5, 9, 0, 0).toISOString(), NOW), "2025.03.05");
-  assert.equal(formatDay("0001-01-01T00:00:00Z", NOW), "");
-  assert.equal(formatDay("坏时间", NOW), "");
+  assert.equal(formatDay(new Date(2026, 11, 12, 9, 0, 0).getTime(), NOW), "12.12");
+  assert.equal(formatDay(new Date(2025, 2, 5, 9, 0, 0).getTime(), NOW), "2025.03.05");
+  assert.equal(formatDay(0, NOW), "");
+  assert.equal(formatDay(Number.NaN, NOW), "");
 });
 
 test("摘要压成一行，去掉 Markdown 记号，截到 80 字", () => {
@@ -184,21 +178,19 @@ function pathsOf(store: ReturnType<typeof createLibraryStore>): string[] {
 
 test("保存更新的时间变化不自动改目录顺序，refreshOrder 才按最近更新重排", async () => {
   const first = note({
-    id: "a",
     path: "a.md",
-    updated: new Date(2026, 11, 10, 9, 0, 0).toISOString(),
+    mtime: new Date(2026, 11, 10, 9, 0, 0).getTime(),
   });
   const second = note({
-    id: "b",
     path: "b.md",
-    updated: new Date(2026, 11, 9, 9, 0, 0).toISOString(),
+    mtime: new Date(2026, 11, 9, 9, 0, 0).getTime(),
   });
   const cache = cacheOf([first, second]);
   const store = createLibraryStore(cache, () => NOW);
   await store.load();
   assert.deepEqual(pathsOf(store), ["a.md", "b.md"]);
 
-  cache.replace({ ...second, body: "刚保存", updated: new Date(2026, 11, 12, 9, 0, 0).toISOString() });
+  cache.replace({ ...second, body: "刚保存", mtime: new Date(2026, 11, 12, 9, 0, 0).getTime() });
   assert.deepEqual(pathsOf(store), ["a.md", "b.md"]);
 
   store.refreshOrder();
@@ -207,14 +199,12 @@ test("保存更新的时间变化不自动改目录顺序，refreshOrder 才按�
 
 test("新建/复制的新行立即可见并放最前，删除只移除对应路径，显式改名保留原位置", async () => {
   const first = note({
-    id: "a",
     path: "a.md",
-    updated: new Date(2026, 11, 10, 9, 0, 0).toISOString(),
+    mtime: new Date(2026, 11, 10, 9, 0, 0).getTime(),
   });
   const second = note({
-    id: "b",
     path: "b.md",
-    updated: new Date(2026, 11, 9, 9, 0, 0).toISOString(),
+    mtime: new Date(2026, 11, 9, 9, 0, 0).getTime(),
   });
   const cache = cacheOf([first, second]);
   const store = createLibraryStore(cache, () => NOW);
@@ -222,24 +212,23 @@ test("新建/复制的新行立即可见并放最前，删除只移除对应路�
   assert.deepEqual(pathsOf(store), ["a.md", "b.md"]);
 
   const copied = note({
-    id: "c",
     path: "c.md",
-    updated: new Date(2026, 11, 8, 9, 0, 0).toISOString(),
+    mtime: new Date(2026, 11, 8, 9, 0, 0).getTime(),
   });
   cache.add(copied);
   assert.deepEqual(pathsOf(store), ["c.md", "a.md", "b.md"]);
 
-  cache.remove("b.md", "b");
+  cache.remove("b.md");
   assert.deepEqual(pathsOf(store), ["c.md", "a.md"]);
 
   cache.rename("a.md", { ...first, path: "a renamed.md", title: "a renamed" });
   assert.deepEqual(pathsOf(store), ["c.md", "a renamed.md"]);
 });
 
-test("同 id 多份文件都保留为独立行；删一份只移除那一行，改名不误配另一行", async () => {
-  const first = note({ id: "same", path: "a.md", title: "A" });
-  const second = note({ id: "same", path: "b.md", title: "B" });
-  const third = note({ id: "other", path: "c.md", title: "C" });
+test("多份文件都保留为独立行；删一份只移除那一行，改名不误配另一行", async () => {
+  const first = note({ path: "a.md", title: "A" });
+  const second = note({ path: "b.md", title: "B" });
+  const third = note({ path: "c.md", title: "C" });
   const cache = cacheOf([first, second, third]);
   const store = createLibraryStore(cache, () => NOW);
   await store.load();
@@ -247,7 +236,7 @@ test("同 id 多份文件都保留为独立行；删一份只移除那一行，�
   assert.equal(initial.length, 3);
   assert.deepEqual([...initial].sort(), ["a.md", "b.md", "c.md"]);
 
-  // 改名 b.md → renamed.md：只应保留 b.md 原来的位置，不能按 id 误配。
+  // 改名 b.md → renamed.md：只应保留 b.md 原来的位置。
   const bIndex = initial.indexOf("b.md");
   cache.rename("b.md", { ...second, path: "renamed.md", title: "B2" });
   const afterRename = pathsOf(store);
@@ -256,8 +245,8 @@ test("同 id 多份文件都保留为独立行；删一份只移除那一行，�
   assert.equal(afterRename.includes("a.md"), true);
   assert.equal(afterRename.length, 3);
 
-  // 删 a.md 只移除它，同 id 的 renamed.md 与其它行保留。
-  cache.remove("a.md", "same");
+  // 删 a.md 只移除它，renamed.md 与其它行保留。
+  cache.remove("a.md");
   assert.deepEqual(
     pathsOf(store).sort(),
     ["c.md", "renamed.md"],
@@ -269,14 +258,13 @@ test("同 id 多份文件都保留为独立行；删一份只移除那一行，�
   }
 });
 
-test("同 id 另一路径新建/复制时按路径插入，不吞掉现有行，旧标签不残留", async () => {
-  const first = note({ id: "same", path: "a.md", title: "A", tags: ["旧标签"] });
+test("另一路径新建/复制时按路径插入，不吞掉现有行，旧标签不残留", async () => {
+  const first = note({ path: "a.md", title: "A", tags: ["旧标签"] });
   const cache = cacheOf([first]);
   const store = createLibraryStore(cache, () => NOW);
   await store.load();
 
   const copy = note({
-    id: "same",
     path: "a (2).md",
     title: "A (2)",
     tags: ["新标签"],
@@ -296,7 +284,7 @@ test("同 id 另一路径新建/复制时按路径插入，不吞掉现有行，
   }
   assert.deepEqual(cache.tagCandidates().map((c) => c.tag).sort(), ["新标签", "旧标签"]);
 
-  cache.remove("a.md", "same");
+  cache.remove("a.md");
   const remaining = store.get();
   assert.equal(remaining.status, "ready");
   if (remaining.status === "ready") {
@@ -306,26 +294,25 @@ test("同 id 另一路径新建/复制时按路径插入，不吞掉现有行，
 });
 
 test("同名路径换身份时替换该行，不残留旧身份草稿配对到目录", async () => {
-  const oldNote = note({ id: "old", path: "a.md", title: "旧", tags: ["旧"] });
+  const oldNote = note({ path: "a.md", title: "旧", tags: ["旧"] });
   const cache = cacheOf([oldNote]);
   const store = createLibraryStore(cache, () => NOW);
   await store.load();
 
-  cache.add(note({ id: "new", path: "a.md", title: "新", tags: ["新"] }));
+  cache.add(note({ path: "a.md", title: "新", tags: ["新"] }));
   const view = store.get();
   assert.equal(view.status, "ready");
   if (view.status === "ready") {
     assert.equal(view.rows.length, 1);
-    assert.equal(view.rows[0]?.id, "new");
     assert.equal(view.rows[0]?.title, "新");
     assert.deepEqual(view.rows[0]?.tags, ["新"]);
   }
 });
 
 test("refreshOrder 时间相同时保留当前相对顺序", async () => {
-  const sameTime = new Date(2026, 11, 10, 9, 0, 0).toISOString();
-  const first = note({ id: "a", path: "a.md", updated: sameTime });
-  const second = note({ id: "b", path: "b.md", updated: sameTime });
+  const sameTime = new Date(2026, 11, 10, 9, 0, 0).getTime();
+  const first = note({ path: "a.md", mtime: sameTime });
+  const second = note({ path: "b.md", mtime: sameTime });
   const cache = cacheOf([first, second]);
   const store = createLibraryStore(cache, () => NOW);
   await store.load();
@@ -344,7 +331,7 @@ test("正文派生缓存：首次全算，只改 A 时 B/C 不重算；标题标
   await store.load();
   assert.deepEqual(take(), ["a.md", "b.md", "c.md"]);
 
-  const token = cache.setOptimistic("a.md", "a", "Draft A");
+  const token = cache.setOptimistic("a.md", "Draft A");
   assert.notEqual(token, null);
   assert.deepEqual(take(), ["a.md"]);
   assert.equal(rowAt(store, "a.md")?.searchBody, "draft a");
@@ -364,7 +351,7 @@ test("正文派生缓存：首次全算，只改 A 时 B/C 不重算；标题标
     title: "A 改名",
     tags: ["甲", "新"],
     body: "Draft A",
-    updated: new Date(2026, 11, 11, 9, 0, 0).toISOString(),
+    mtime: new Date(2026, 11, 11, 9, 0, 0).getTime(),
   });
   cache.clearOptimistic(token!);
   assert.deepEqual(take(), []);
@@ -380,7 +367,7 @@ test("保存失败回滚只重算 A，搜索字段恢复旧正文", async () => 
   await store.load();
   take();
 
-  const token = cache.setOptimistic("a.md", "a", "Draft B");
+  const token = cache.setOptimistic("a.md", "Draft B");
   assert.notEqual(token, null);
   assert.deepEqual(take(), ["a.md"]);
   assert.equal(rowAt(store, "a.md")?.searchBody, "draft b");
@@ -393,22 +380,20 @@ test("保存失败回滚只重算 A，搜索字段恢复旧正文", async () => 
   assert.equal(rowAt(store, "b.md")?.searchBody, "# b 正文 beta");
 });
 
-test("改名移除旧路径键并可迁移同正文结果；同 ID 不同路径正文缓存互不覆盖", async () => {
+test("改名移除旧路径键并可迁移同正文结果；不同路径正文缓存互不覆盖", async () => {
   const first = note({
-    id: "same",
     path: "a.md",
     title: "A",
     tags: ["甲"],
     body: "甲正文",
-    updated: new Date(2026, 11, 10, 9, 0, 0).toISOString(),
+    mtime: new Date(2026, 11, 10, 9, 0, 0).getTime(),
   });
   const second = note({
-    id: "same",
     path: "b.md",
     title: "B",
     tags: ["乙"],
     body: "乙正文",
-    updated: new Date(2026, 11, 9, 9, 0, 0).toISOString(),
+    mtime: new Date(2026, 11, 9, 9, 0, 0).getTime(),
   });
   const cache = cacheOf([first, second]);
   const { deriveBody, take } = countingDeriver();
@@ -416,8 +401,8 @@ test("改名移除旧路径键并可迁移同正文结果；同 ID 不同路径�
   await store.load();
   assert.deepEqual(take(), ["a.md", "b.md"]);
 
-  // 同 id 多路径各按自己的正文缓存。
-  cache.setOptimistic("a.md", "same", "甲改");
+  // 不同路径各按自己的正文缓存。
+  cache.setOptimistic("a.md", "甲改");
   assert.deepEqual(take(), ["a.md"]);
   assert.equal(rowAt(store, "a.md")?.excerpt, "甲改");
   assert.equal(rowAt(store, "b.md")?.excerpt, "乙正文");
@@ -431,12 +416,11 @@ test("改名移除旧路径键并可迁移同正文结果；同 ID 不同路径�
   // 旧路径重新出现不能复用改名前的缓存。
   cache.add(
     note({
-      id: "fresh-b",
       path: "b.md",
       title: "B新",
       body: "丙正文",
       tags: [],
-      updated: new Date(2026, 11, 8, 9, 0, 0).toISOString(),
+      mtime: new Date(2026, 11, 8, 9, 0, 0).getTime(),
     }),
   );
   assert.deepEqual(take(), ["b.md"]);
@@ -457,7 +441,7 @@ test("外部或本地删除清除该路径正文缓存，重新出现重新计�
   await store.load();
   take();
 
-  assert.equal(cache.remove("a.md", "a"), true);
+  assert.equal(cache.remove("a.md"), true);
   assert.deepEqual(take(), []);
   assert.equal(rowAt(store, "a.md"), undefined);
 
@@ -465,7 +449,7 @@ test("外部或本地删除清除该路径正文缓存，重新出现重新计�
   assert.deepEqual(take(), ["a.md"]);
   assert.equal(rowAt(store, "a.md")?.excerpt, "A 正文 Alpha");
 
-  assert.equal(cache.remove("a.md", "a"), true);
+  assert.equal(cache.remove("a.md"), true);
   take();
   cache.add({ ...a, body: "A 重生" });
   assert.deepEqual(take(), ["a.md"]);
@@ -508,12 +492,11 @@ test("整库 load 清空正文缓存；换库后只算新库笔记", async () =>
   assert.deepEqual(take(), ["a.md", "b.md", "c.md"]);
 
   const d = note({
-    id: "d",
     path: "d.md",
     title: "D",
     tags: ["丁"],
     body: "丁正文",
-    updated: new Date(2026, 11, 7, 9, 0, 0).toISOString(),
+    mtime: new Date(2026, 11, 7, 9, 0, 0).getTime(),
   });
   currentNotes = [d];
   await store.load();
@@ -538,10 +521,10 @@ test("多次目录变化后与新建 store 重新加载同一库的结果一致�
     body: "B 新正文",
     tags: ["新标签"],
     title: "B 改",
-    updated: new Date(2026, 11, 11, 9, 0, 0).toISOString(),
+    mtime: new Date(2026, 11, 11, 9, 0, 0).getTime(),
   });
   cache.rename("c.md", { ...c, path: "c-改名.md", title: "C2", tags: ["改名标签"], body: "C2 正文" });
-  cache.remove("a.md", "a");
+  cache.remove("a.md");
   store.refreshOrder();
 
   const finalNotes = cache.all();
@@ -556,19 +539,16 @@ test("多次目录变化后与新建 store 重新加载同一库的结果一致�
 
 test("新路径在所在目录置顶，同目录改名不挪位", async () => {
   const old = note({
-    id: "old",
     path: "工作/旧.md",
-    updated: new Date(2026, 11, 10, 9, 0, 0).toISOString(),
+    mtime: new Date(2026, 11, 10, 9, 0, 0).getTime(),
   });
   const tail = note({
-    id: "tail",
     path: "工作/后.md",
-    updated: new Date(2026, 11, 9, 9, 0, 0).toISOString(),
+    mtime: new Date(2026, 11, 9, 9, 0, 0).getTime(),
   });
   const root = note({
-    id: "root",
     path: "根.md",
-    updated: new Date(2026, 11, 11, 9, 0, 0).toISOString(),
+    mtime: new Date(2026, 11, 11, 9, 0, 0).getTime(),
   });
   const cache = cacheOf([old, tail, root]);
   const store = createLibraryStore(cache, () => NOW);
@@ -591,9 +571,8 @@ test("新路径在所在目录置顶，同目录改名不挪位", async () => {
   // 新笔记即使更新时间更早，也放在整库平铺顺序最前，即所在目录的笔记区最前。
   cache.add(
     note({
-      id: "fresh",
       path: "工作/新.md",
-      updated: new Date(2026, 11, 1, 9, 0, 0).toISOString(),
+      mtime: new Date(2026, 11, 1, 9, 0, 0).getTime(),
     }),
   );
   assert.equal(pathsOf(store)[0], "工作/新.md");
@@ -605,7 +584,7 @@ test("新路径在所在目录置顶，同目录改名不挪位", async () => {
     ...old,
     path: "工作/改名.md",
     title: "改名",
-    updated: new Date(2026, 11, 15, 9, 0, 0).toISOString(),
+    mtime: new Date(2026, 11, 15, 9, 0, 0).getTime(),
   });
   assert.deepEqual(notesInFolder("工作"), ["工作/新.md", "工作/改名.md", "工作/后.md"]);
   assert.equal(notesInFolder("工作").includes("工作/旧.md"), false);
@@ -615,14 +594,14 @@ test("新路径在所在目录置顶，同目录改名不挪位", async () => {
     ...old,
     path: "学习/改名.md",
     title: "改名",
-    updated: new Date(2026, 10, 1, 9, 0, 0).toISOString(),
+    mtime: new Date(2026, 10, 1, 9, 0, 0).getTime(),
   });
   assert.equal(notesInFolder("工作").includes("工作/改名.md"), false);
   assert.equal(notesInFolder("学习")[0], "学习/改名.md");
 });
 
 test("load 并入可信目录枚举：空文件夹进树、没有数量，全部折叠包含空文件夹", async () => {
-  const cache = cacheOf([note({ id: "a", path: "work/一.md" })]);
+  const cache = cacheOf([note({ path: "work/一.md" })]);
   const store = createLibraryStore(cache, () => NOW, undefined, async () => ({
     ok: true,
     data: { dirs: ["work", "work/empty", "archive"] },
@@ -654,7 +633,7 @@ test("refreshFolders 成功更新文件夹并通知；列表未变不通知；�
   let dirs = ["work"];
   let outcome: Outcome<ListFoldersData> = { ok: true, data: { dirs } };
   let calls = 0;
-  const cache = cacheOf([note({ id: "a", path: "work/一.md" })]);
+  const cache = cacheOf([note({ path: "work/一.md" })]);
   const store = createLibraryStore(cache, () => NOW, undefined, async () => {
     calls += 1;
     return outcome;
@@ -697,7 +676,7 @@ test("refreshFolders 成功更新文件夹并通知；列表未变不通知；�
 
 test("进库时文件夹枚举失败按目录加载失败展示，不伪造空树；重试成功后恢复", async () => {
   let fail = true;
-  const cache = cacheOf([note({ id: "a", path: "work/一.md" })]);
+  const cache = cacheOf([note({ path: "work/一.md" })]);
   const store = createLibraryStore(cache, () => NOW, undefined, async () =>
     fail
       ? { ok: false, code: 2003, message: "读不到笔记文件夹" }

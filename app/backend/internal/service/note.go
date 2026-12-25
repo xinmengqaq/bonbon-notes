@@ -18,7 +18,7 @@ import (
 )
 
 var (
-	errNoteNotFound      = errors.New("service: no note with this id")
+	errNoteNotFound      = errors.New("service: no note at this path")
 	errExternallyChanged = errors.New("service: the file changed since it was read")
 	errReadNote          = errors.New("service: cannot read the note file")
 	errStaleRoot         = errors.New("service: the request belongs to a library that is no longer active")
@@ -187,8 +187,8 @@ func checkLoaded(full string, loaded loadedNote) error {
 	return nil
 }
 
-// loadNote 读文件 → 解析 → 核对 id；不存在 1001、读不了 2003、身份/版本/内容或 id 不符 2004。
-func loadNote(root, rel, id string) (loadedNote, error) {
+// loadNote 读文件 → 解析；不存在 1001、读不了 2003、快照/版本/内容变化 2004。
+func loadNote(root, rel string) (loadedNote, error) {
 	full := filepath.Join(root, filepath.FromSlash(rel))
 	snap, err := snapshotFile(full)
 	if err != nil {
@@ -198,16 +198,11 @@ func loadNote(root, rel, id string) (loadedNote, error) {
 		return loadedNote{}, readError(err)
 	}
 	n := note.Parse(rel, snap.data, snap.info.ModTime())
-	if n.ID != id {
-		// 索引说这个路径是这篇，文件里已经是另一个 id：文件被换过，不碰它。
-		return loadedNote{}, errExternallyChanged
-	}
 	return loadedNote{note: n, data: snap.data, info: snap.info, sum: snap.sum}, nil
 }
 
 // SaveInput 是 SaveBody 的入参；Path/BaseMTime/Gen 是页面发起保存时手里那篇的目标证据。
 type SaveInput struct {
-	ID        string `json:"id"`
 	Path      string `json:"path"`
 	Body      string `json:"body"`
 	BaseMTime int64  `json:"baseMtime"`
@@ -231,11 +226,11 @@ func (s *Service) saveBody(in SaveInput) (any, error) {
 	if err := requireBaseMTime(in.BaseMTime); err != nil {
 		return nil, err
 	}
-	root, rel, err := s.resolveNoteTarget(tok, in.Gen, in.ID, in.Path)
+	root, rel, err := s.resolveNoteTarget(tok, in.Gen, in.Path)
 	if err != nil {
 		return nil, err
 	}
-	loaded, err := loadNote(root, rel, in.ID)
+	loaded, err := loadNote(root, rel)
 	if err != nil {
 		return nil, err
 	}
@@ -245,11 +240,7 @@ func (s *Service) saveBody(in SaveInput) (any, error) {
 
 	n := loaded.note
 	n.Body = in.Body
-	n.Updated = s.now()
-	out, err := note.Render(n)
-	if err != nil {
-		return nil, err
-	}
+	out := n.RenderBody()
 	full := filepath.Join(root, filepath.FromSlash(rel))
 	// 落位前核对同一身份、版本与内容摘要，把检查到写完之间落地的外部写入也拦住。
 	mtime, err := atomic.WriteIf(full, out, func() error {
@@ -260,7 +251,7 @@ func (s *Service) saveBody(in SaveInput) (any, error) {
 	}
 	n.MTime = mtime
 	s.rememberOwn(root, rel, n, len(out))
-	logx.For(logx.Store).Debug("Saved", zap.String("id", n.ID), zap.String("path", rel), zap.Int("size", len(out)))
+	logx.For(logx.Store).Debug("Saved", zap.String("path", rel), zap.Int("size", len(out)))
 	return n, nil
 }
 

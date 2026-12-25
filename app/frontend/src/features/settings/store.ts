@@ -24,6 +24,13 @@ export type UpdateDownloadState =
   | { status: "done"; path: string; fileName: string }
   | { status: "failed"; message: string };
 
+/** 启动检查发现的新版本；只存在当前运行期间，点“查看”时带入关于页。 */
+export interface UpdateNoticeData {
+  version: string;
+  url: string;
+  installer: InstallerDownload | null;
+}
+
 export interface SettingsState {
   open: boolean;
   tab: SettingsTab;
@@ -31,6 +38,7 @@ export interface SettingsState {
   platform: PlatformInfo | null;
   download: UpdateDownloadState;
   linkError: string | null;
+  notice: UpdateNoticeData | null;
   repoUrl: string;
 }
 
@@ -62,6 +70,11 @@ export interface SettingsStore {
   setTab(tab: SettingsTab): void;
   /** 手动检查更新；没有仓库地址、检查中或下载中时不重复发。 */
   checkUpdate(): Promise<void>;
+  /** 启动后静默检查一次；有更高版本才显示右上角提示，失败或已是最新不打扰。 */
+  checkStartupUpdate(): Promise<void>;
+  dismissUpdateNotice(): void;
+  /** 收起提示并打开关于页，直接带入启动检查结果，不重新检查。 */
+  openUpdateFromNotice(): void;
   /** 下载匹配当前系统的安装包；进度由后端事件驱动，关闭设置会中止并清理未完成文件。 */
   downloadUpdate(): Promise<void>;
   /** 打开最近一次下载成功的安装包；失败留在关于页内联提示。 */
@@ -79,6 +92,7 @@ function initialState(repoUrl: string): SettingsState {
     platform: null,
     download: { status: "idle" },
     linkError: null,
+    notice: null,
     repoUrl,
   };
 }
@@ -93,6 +107,7 @@ export function createSettingsStore(deps: SettingsDeps = {}): SettingsStore {
   let unsubscribeProgress: (() => void) | null = null;
   let openToken = 0;
   let openInFlight = false;
+  let startupStarted = false;
   let platformLoading: Promise<PlatformInfo | null> | null = null;
   const listeners = new Set<() => void>();
 
@@ -168,9 +183,15 @@ export function createSettingsStore(deps: SettingsDeps = {}): SettingsStore {
     ) {
       return;
     }
+    startupStarted = true;
     const token = ++updateToken;
     cancelDownload();
-    patch({ update: { status: "checking" }, download: { status: "idle" }, linkError: null });
+    patch({
+      update: { status: "checking" },
+      download: { status: "idle" },
+      linkError: null,
+      notice: null,
+    });
     let platform = state.platform;
     if (platform === null && deps.getPlatform !== undefined) {
       platform = await ensurePlatform();
@@ -205,6 +226,59 @@ export function createSettingsStore(deps: SettingsDeps = {}): SettingsStore {
     } else {
       patch({ update: { status: "failed", message: UPDATE_FAILED_MESSAGE } });
     }
+  }
+
+  async function checkStartup(): Promise<void> {
+    if (startupStarted || state.repoUrl === "") {
+      return;
+    }
+    startupStarted = true;
+    if (state.open) {
+      return;
+    }
+    let platform = state.platform;
+    if (platform === null && deps.getPlatform !== undefined) {
+      platform = await ensurePlatform();
+      if (state.open) {
+        return;
+      }
+    }
+    let result: UpdateCheckResult;
+    try {
+      const arch = platform?.arch ?? "";
+      result =
+        deps.checkUpdate === undefined
+          ? await checkForUpdate({ repoUrl: state.repoUrl, arch })
+          : await deps.checkUpdate(state.repoUrl, arch);
+    } catch {
+      return;
+    }
+    // 用户已打开设置（包括正在下载）时不把启动提示盖到弹窗上，也不改动弹窗状态。
+    if (result.status !== "available" || state.open) {
+      return;
+    }
+    patch({
+      notice: {
+        version: result.version,
+        url: result.url,
+        installer: result.installer ?? null,
+      },
+    });
+  }
+
+  function enter(tab: SettingsTab, update: UpdateState): void {
+    updateToken += 1;
+    cancelDownload();
+    set({
+      ...state,
+      open: true,
+      tab,
+      update,
+      download: { status: "idle" },
+      linkError: null,
+      notice: null,
+    });
+    void ensurePlatform();
   }
 
   async function startDownload(): Promise<void> {
@@ -347,17 +421,7 @@ export function createSettingsStore(deps: SettingsDeps = {}): SettingsStore {
       if (state.open) {
         return;
       }
-      updateToken += 1;
-      cancelDownload();
-      set({
-        ...state,
-        open: true,
-        tab: "appearance",
-        update: { status: "idle" },
-        download: { status: "idle" },
-        linkError: null,
-      });
-      void ensurePlatform();
+      enter("appearance", { status: "idle" });
     },
 
     close() {
@@ -371,6 +435,7 @@ export function createSettingsStore(deps: SettingsDeps = {}): SettingsStore {
         open: false,
         download: { status: "idle" },
         linkError: null,
+        notice: null,
       });
     },
 
@@ -382,6 +447,19 @@ export function createSettingsStore(deps: SettingsDeps = {}): SettingsStore {
     },
 
     checkUpdate: check,
+    checkStartupUpdate: checkStartup,
+    dismissUpdateNotice() {
+      if (state.notice !== null) {
+        patch({ notice: null });
+      }
+    },
+    openUpdateFromNotice() {
+      const notice = state.notice;
+      if (notice === null) {
+        return;
+      }
+      enter("about", { status: "available", ...notice });
+    },
     downloadUpdate: startDownload,
     openInstaller: openDownloadedInstaller,
 

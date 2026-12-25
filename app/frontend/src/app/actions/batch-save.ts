@@ -50,7 +50,7 @@ export async function flushTargetBeforeBatch(
   return { ok: true, key, resolved, target: flushed.target ?? resolved };
 }
 
-/** 批量操作共用：按 (id, path) 去重后逐篇等待保存，任一失败整体停下并带回出错的那一篇。 */
+/** 批量操作共用：按路径去重后逐篇等待保存，任一失败整体停下并带回出错的那一篇。 */
 export async function flushAffectedTargets(
   targets: readonly NoteTarget[],
   deps: FlushTargetDeps,
@@ -76,7 +76,7 @@ export function noteTitleOf(
   cache: Pick<NoteCache, "getTarget"> | undefined,
   target: NoteTarget,
 ): string {
-  const title = cache?.getTarget({ id: target.id, path: target.path })?.title.trim() ?? "";
+  const title = cache?.getTarget({ path: target.path })?.title.trim() ?? "";
   return title === "" ? "没有标题" : title;
 }
 

@@ -9,13 +9,13 @@ const row = {
   searchBody: "今天早上窗外的雪落得很慢",
 };
 
-function searchRow(overrides: Partial<SearchRow> & { id?: string }): SearchRow & { id: string } {
+function searchRow(overrides: Partial<SearchRow> & { path?: string }): SearchRow & { path: string } {
   return {
-    id: overrides.id ?? "row",
+    path: overrides.path ?? "row.md",
     searchTitle: "",
     searchTags: "",
     searchBody: "",
-    updated: "2026-12-01T09:00:00Z",
+    mtime: Date.parse("2026-12-01T09:00:00Z"),
     ...overrides,
   };
 }
@@ -57,65 +57,65 @@ test("store 只在值变化时通知订阅者", () => {
 
 test("无搜索词时保持传入顺序，不重排最近更新列表", () => {
   const rows = [
-    searchRow({ id: "older", updated: "2026-12-01T09:00:00Z" }),
-    searchRow({ id: "newer", updated: "2026-12-10T09:00:00Z" }),
+    searchRow({ path: "older", mtime: Date.parse("2026-12-01T09:00:00Z") }),
+    searchRow({ path: "newer", mtime: Date.parse("2026-12-10T09:00:00Z") }),
   ];
   assert.deepEqual(
-    orderRows(rows, "").map((item) => item.id),
+    orderRows(rows, "").map((item) => item.path),
     ["older", "newer"],
   );
   assert.deepEqual(
-    orderRows(rows, "   ").map((item) => item.id),
+    orderRows(rows, "   ").map((item) => item.path),
     ["older", "newer"],
   );
 });
 
 test("相关性：标题命中高于标签命中高于正文命中", () => {
   const rows = [
-    searchRow({ id: "body", searchBody: "鲸", updated: "2026-12-09T09:00:00Z" }),
-    searchRow({ id: "tag", searchTags: "鲸 日记", updated: "2026-12-08T09:00:00Z" }),
-    searchRow({ id: "title", searchTitle: "鲸落", updated: "2026-12-01T09:00:00Z" }),
+    searchRow({ path: "body", searchBody: "鲸", mtime: Date.parse("2026-12-09T09:00:00Z") }),
+    searchRow({ path: "tag", searchTags: "鲸 日记", mtime: Date.parse("2026-12-08T09:00:00Z") }),
+    searchRow({ path: "title", searchTitle: "鲸落", mtime: Date.parse("2026-12-01T09:00:00Z") }),
   ];
   assert.deepEqual(
-    orderRows(rows, "鲸").map((item) => item.id),
+    orderRows(rows, "鲸").map((item) => item.path),
     ["title", "tag", "body"],
   );
 });
 
 test("同字段内完全匹配优先于前缀匹配，再优先于普通包含", () => {
   const rows = [
-    searchRow({ id: "contains", searchTitle: "去看雪山" }),
-    searchRow({ id: "prefix", searchTitle: "雪山之巅" }),
-    searchRow({ id: "exact", searchTitle: "雪山" }),
+    searchRow({ path: "contains", searchTitle: "去看雪山" }),
+    searchRow({ path: "prefix", searchTitle: "雪山之巅" }),
+    searchRow({ path: "exact", searchTitle: "雪山" }),
   ];
   assert.deepEqual(
-    orderRows(rows, " 雪山 ").map((item) => item.id),
+    orderRows(rows, " 雪山 ").map((item) => item.path),
     ["exact", "prefix", "contains"],
   );
 });
 
 test("大小写不敏感，只对命中的行排序", () => {
   const rows = [
-    searchRow({ id: "miss", searchTitle: "云", searchBody: "无关" }),
-    searchRow({ id: "lower", searchTitle: "gradient", updated: "2026-12-02T09:00:00Z" }),
-    searchRow({ id: "other", searchTitle: "css gradient", updated: "2026-12-03T09:00:00Z" }),
+    searchRow({ path: "miss", searchTitle: "云", searchBody: "无关" }),
+    searchRow({ path: "lower", searchTitle: "gradient", mtime: Date.parse("2026-12-02T09:00:00Z") }),
+    searchRow({ path: "other", searchTitle: "css gradient", mtime: Date.parse("2026-12-03T09:00:00Z") }),
   ];
   assert.deepEqual(
-    orderRows(rows, "GRADIENT").map((item) => item.id),
+    orderRows(rows, "GRADIENT").map((item) => item.path),
     ["lower", "other"],
   );
 });
 
-test("同分时按更新时间倒序，再按传入顺序稳定兜底", () => {
-  const same = "2026-12-05T09:00:00Z";
+test("同分时按修改时间倒序，再按传入顺序稳定兜底", () => {
+  const same = Date.parse("2026-12-05T09:00:00Z");
   const rows = [
-    searchRow({ id: "a", searchBody: "星", updated: same }),
-    searchRow({ id: "b", searchBody: "星", updated: "2026-12-09T09:00:00Z" }),
-    searchRow({ id: "c", searchBody: "星", updated: same }),
-    searchRow({ id: "bad", searchBody: "星", updated: "not a time" }),
+    searchRow({ path: "a", searchBody: "星", mtime: same }),
+    searchRow({ path: "b", searchBody: "星", mtime: Date.parse("2026-12-09T09:00:00Z") }),
+    searchRow({ path: "c", searchBody: "星", mtime: same }),
+    searchRow({ path: "bad", searchBody: "星", mtime: Number.NaN }),
   ];
   assert.deepEqual(
-    orderRows(rows, "星").map((item) => item.id),
+    orderRows(rows, "星").map((item) => item.path),
     ["b", "a", "c", "bad"],
   );
 });

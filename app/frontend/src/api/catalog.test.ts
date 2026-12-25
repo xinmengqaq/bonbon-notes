@@ -5,7 +5,7 @@ import { orderRows } from "../features/search/store.ts";
 import type { Note } from "../shared/types.ts";
 import type { Outcome } from "../shared/call.ts";
 
-const row = {id:"id",path:"a.md",title:"a",tags:[],mtime:4,created:"",updated:"",preview:"preview"};
+const row = {path:"a.md",title:"a",tags:[],mtime:4,preview:"preview"};
 const list = async () => ({ok:true as const,data:{gen:1,notes:[row]}});
 
 test("catalog: no eager body, coalesced reads and stale result rejection", async () => {
@@ -42,6 +42,6 @@ test("catalog: retry, eviction and protected draft",async()=>{
 });
 
 test("catalog: remote matches preserve title, exact, prefix and substring order",()=>{
-  const rows=[0,1,2,3].map(i=>({i,searchTitle:i===3?"text":"",searchTags:"",searchBody:"",updated:""}));
+  const rows=[0,1,2,3].map(i=>({i,searchTitle:i===3?"text":"",searchTags:"",searchBody:"",mtime:0}));
   assert.deepEqual(orderRows(rows,"text",r=>r.i===3?undefined:r.i).map(r=>r.i),[3,2,1,0]);
 });

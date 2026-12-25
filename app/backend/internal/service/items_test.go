@@ -20,17 +20,17 @@ import (
 func deleteItemsOf(s *Service, notes ...note.Note) DeleteItemsInput {
 	in := DeleteItemsInput{Gen: genOf(s)}
 	for _, n := range notes {
-		in.Items = append(in.Items, DeleteItemTarget{ID: n.ID, Path: n.Path, BaseMTime: n.MTime})
+		in.Items = append(in.Items, DeleteItemTarget{Path: n.Path, BaseMTime: n.MTime})
 	}
 	return in
 }
 
 func TestDeleteItemsDeletesNotesWithAndWithoutCovers(t *testing.T) {
 	root := t.TempDir()
-	writeNote(t, root, "notes/三月.md", "---\nid: 7f3a2c\ncover: covers/7f3a2c.png\n---\n三月正文\n")
+	writeNote(t, root, "notes/三月.md", "---\nid: 7f3a2c\ncover: "+library.CoversDir+"/7f3a2c.png\n---\n三月正文\n")
 	writeNote(t, root, "notes/四月.md", "---\nid: 8a4b5c\n---\n四月正文\n")
 	writeNote(t, root, "notes/保留.md", "---\nid: 9b5c6d\n---\n保留正文\n")
-	coverPath := filepath.Join(root, "covers", "7f3a2c.png")
+	coverPath := filepath.Join(root, filepath.FromSlash(library.CoversDir), "7f3a2c.png")
 	coverData := coverPNG(t, 4, 4, true)
 	if err := writeBytes(coverPath, coverData, 0o666); err != nil {
 		t.Fatal(err)
@@ -51,7 +51,7 @@ func TestDeleteItemsDeletesNotesWithAndWithoutCovers(t *testing.T) {
 	if !isData || len(data.Deleted) != 2 {
 		t.Fatalf("data = %T %+v, want 2 deleted items", res.Data, res.Data)
 	}
-	wantDeleted := []DeletedItem{{ID: march.ID, Path: "notes/三月.md"}, {ID: april.ID, Path: "notes/四月.md"}}
+	wantDeleted := []DeletedItem{{Path: "notes/三月.md"}, {Path: "notes/四月.md"}}
 	if !slices.Equal(data.Deleted, wantDeleted) {
 		t.Errorf("deleted = %v, want %v", data.Deleted, wantDeleted)
 	}
@@ -59,7 +59,7 @@ func TestDeleteItemsDeletesNotesWithAndWithoutCovers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantWire := `{"ok":true,"data":{"deleted":[{"id":"` + march.ID + `","path":"notes/三月.md"},{"id":"` + april.ID + `","path":"notes/四月.md"}]}}`
+	wantWire := `{"ok":true,"data":{"deleted":[{"path":"notes/三月.md"},{"path":"notes/四月.md"}]}}`
 	if string(b) != wantWire {
 		t.Errorf("wire = %s, want %s", b, wantWire)
 	}
@@ -75,10 +75,11 @@ func TestDeleteItemsDeletesNotesWithAndWithoutCovers(t *testing.T) {
 	if got := readFile(t, filepath.Join(root, "notes", "保留.md")); !strings.Contains(got, "保留正文") {
 		t.Errorf("survivor changed: %q", got)
 	}
-	paths, seen := snapshotServiceIndex(s)
-	if !slices.Equal(paths[keep.ID], []string{"notes/保留.md"}) || len(paths) != 1 || len(seen) != 1 {
-		t.Errorf("index after delete: paths=%v seen=%v", paths, seen)
+	seen := snapshotServiceIndex(s)
+	if len(seen) != 1 || seen["notes/保留.md"].Path != "notes/保留.md" {
+		t.Errorf("index after delete: seen=%v", seen)
 	}
+	_ = keep
 	if got := listPaths(listed(t, s)); !slices.Equal(got, []string{"notes/保留.md"}) {
 		t.Errorf("List paths = %v, want only the survivor", got)
 	}
@@ -94,10 +95,10 @@ func TestDeleteItemsDeletesNotesWithAndWithoutCovers(t *testing.T) {
 
 func TestDeleteItemsRollsBackWhenTrashRejected(t *testing.T) {
 	root := t.TempDir()
-	writeNote(t, root, "notes/甲.md", "---\nid: a1\ncover: covers/a1.png\n---\n甲正文\n")
+	writeNote(t, root, "notes/甲.md", "---\nid: a1\ncover: "+library.CoversDir+"/a1.png\n---\n甲正文\n")
 	writeNote(t, root, "notes/乙.md", "---\nid: b2\n---\n乙正文\n")
 	writeNote(t, root, "notes/丙.md", "---\nid: c3\n---\n丙正文\n")
-	coverPath := filepath.Join(root, "covers", "a1.png")
+	coverPath := filepath.Join(root, filepath.FromSlash(library.CoversDir), "a1.png")
 	if err := writeBytes(coverPath, coverPNG(t, 4, 4, true), 0o666); err != nil {
 		t.Fatal(err)
 	}
@@ -107,7 +108,7 @@ func TestDeleteItemsRollsBackWhenTrashRejected(t *testing.T) {
 	b := findNote(t, list, "notes/乙.md")
 	c := findNote(t, list, "notes/丙.md")
 	events := captureWatch(s)
-	pathsBefore, seenBefore := snapshotServiceIndex(s)
+	seenBefore := snapshotServiceIndex(s)
 	files := []string{coverPath, filepath.Join(root, "notes", "甲.md"), filepath.Join(root, "notes", "乙.md"), filepath.Join(root, "notes", "丙.md")}
 	before := make(map[string][]byte, len(files))
 	for _, p := range files {
@@ -143,7 +144,7 @@ func TestDeleteItemsRollsBackWhenTrashRejected(t *testing.T) {
 			t.Errorf("%s = %q, %v; want the original bytes", p, got, err)
 		}
 	}
-	assertServiceIndexUnchanged(t, s, pathsBefore, seenBefore)
+	assertServiceIndexUnchanged(t, s, seenBefore)
 	s.pollWatch()
 	if len(*events) != 0 {
 		t.Errorf("rolled-back delete produced external events: %+v", *events)
@@ -171,9 +172,9 @@ func TestDeleteItemsRollsBackWhenTrashRejected(t *testing.T) {
 func TestDeleteItemsReportsRestoreConflictWithoutOverwritingExternalFile(t *testing.T) {
 	t.Run("note path occupied", func(t *testing.T) {
 		root := t.TempDir()
-		writeNote(t, root, "notes/甲.md", "---\nid: a1\ncover: covers/a1.png\n---\n甲正文\n")
+		writeNote(t, root, "notes/甲.md", "---\nid: a1\ncover: "+library.CoversDir+"/a1.png\n---\n甲正文\n")
 		writeNote(t, root, "notes/乙.md", "---\nid: b2\n---\n乙正文\n")
-		coverPath := filepath.Join(root, "covers", "a1.png")
+		coverPath := filepath.Join(root, filepath.FromSlash(library.CoversDir), "a1.png")
 		coverData := coverPNG(t, 4, 4, true)
 		if err := writeBytes(coverPath, coverData, 0o666); err != nil {
 			t.Fatal(err)
@@ -182,7 +183,7 @@ func TestDeleteItemsReportsRestoreConflictWithoutOverwritingExternalFile(t *test
 		list := listed(t, s)
 		a := findNote(t, list, "notes/甲.md")
 		b := findNote(t, list, "notes/乙.md")
-		pathsBefore, seenBefore := snapshotServiceIndex(s)
+		seenBefore := snapshotServiceIndex(s)
 		noteAPath := filepath.Join(root, "notes", "甲.md")
 		external := []byte("外部新建的同名正文")
 		trashDir := t.TempDir()
@@ -221,7 +222,7 @@ func TestDeleteItemsReportsRestoreConflictWithoutOverwritingExternalFile(t *test
 		if _, err := os.Stat(filepath.Join(root, "notes", "乙.md")); err != nil {
 			t.Errorf("untouched note is missing: %v", err)
 		}
-		assertServiceIndexUnchanged(t, s, pathsBefore, seenBefore)
+		assertServiceIndexUnchanged(t, s, seenBefore)
 		if len(*trashCalls) != 3 {
 			t.Errorf("trash received %v, want cover, note and the rejected note", *trashCalls)
 		}
@@ -229,15 +230,15 @@ func TestDeleteItemsReportsRestoreConflictWithoutOverwritingExternalFile(t *test
 
 	t.Run("cover path occupied", func(t *testing.T) {
 		root := t.TempDir()
-		writeNote(t, root, "notes/甲.md", "---\nid: a1\ncover: covers/a1.png\n---\n甲正文\n")
-		coverPath := filepath.Join(root, "covers", "a1.png")
+		writeNote(t, root, "notes/甲.md", "---\nid: a1\ncover: "+library.CoversDir+"/a1.png\n---\n甲正文\n")
+		coverPath := filepath.Join(root, filepath.FromSlash(library.CoversDir), "a1.png")
 		coverData := coverPNG(t, 4, 4, true)
 		if err := writeBytes(coverPath, coverData, 0o666); err != nil {
 			t.Fatal(err)
 		}
 		s := startWith(t, root)
 		n := findNote(t, listed(t, s), "notes/甲.md")
-		pathsBefore, seenBefore := snapshotServiceIndex(s)
+		seenBefore := snapshotServiceIndex(s)
 		external := []byte("外部新建的同名封面")
 		trashDir := t.TempDir()
 		stubTrash(t, func(p string) (string, error) {
@@ -260,7 +261,7 @@ func TestDeleteItemsReportsRestoreConflictWithoutOverwritingExternalFile(t *test
 		if res.OK || res.Code != 2008 || res.Op != "DeleteItems" || res.Data != nil {
 			t.Fatalf("DeleteItems() = %+v, want 2008", res)
 		}
-		if res.Detail != "covers/a1.png" {
+		if res.Detail != library.CoversDir+"/a1.png" {
 			t.Errorf("detail = %q, want the unrestored cover path", res.Detail)
 		}
 		if got, err := os.ReadFile(coverPath); err != nil || !bytes.Equal(got, external) {
@@ -272,14 +273,14 @@ func TestDeleteItemsReportsRestoreConflictWithoutOverwritingExternalFile(t *test
 		if got := readFile(t, filepath.Join(root, "notes", "甲.md")); !strings.Contains(got, "甲正文") {
 			t.Errorf("note changed after failed cover restore: %q", got)
 		}
-		assertServiceIndexUnchanged(t, s, pathsBefore, seenBefore)
+		assertServiceIndexUnchanged(t, s, seenBefore)
 	})
 
 	t.Run("note and cover both occupied", func(t *testing.T) {
 		root := t.TempDir()
-		writeNote(t, root, "notes/甲.md", "---\nid: a1\ncover: covers/a1.png\n---\n甲正文\n")
+		writeNote(t, root, "notes/甲.md", "---\nid: a1\ncover: "+library.CoversDir+"/a1.png\n---\n甲正文\n")
 		writeNote(t, root, "notes/乙.md", "---\nid: b2\n---\n乙正文\n")
-		coverPath := filepath.Join(root, "covers", "a1.png")
+		coverPath := filepath.Join(root, filepath.FromSlash(library.CoversDir), "a1.png")
 		coverData := coverPNG(t, 4, 4, true)
 		if err := writeBytes(coverPath, coverData, 0o666); err != nil {
 			t.Fatal(err)
@@ -293,7 +294,7 @@ func TestDeleteItemsReportsRestoreConflictWithoutOverwritingExternalFile(t *test
 		if err != nil {
 			t.Fatal(err)
 		}
-		pathsBefore, seenBefore := snapshotServiceIndex(s)
+		seenBefore := snapshotServiceIndex(s)
 		externalNote := []byte("外部新建的同名正文")
 		externalCover := []byte("外部新建的同名封面")
 		trashDir := t.TempDir()
@@ -322,7 +323,7 @@ func TestDeleteItemsReportsRestoreConflictWithoutOverwritingExternalFile(t *test
 		if res.OK || res.Code != 2008 || res.Op != "DeleteItems" || res.Data != nil {
 			t.Fatalf("DeleteItems() = %+v, want 2008", res)
 		}
-		wantDetail := "notes/甲.md\ncovers/a1.png"
+		wantDetail := "notes/甲.md\n" + library.CoversDir + "/a1.png"
 		if res.Detail != wantDetail {
 			t.Errorf("detail = %q, want %q (reverse rollback order, one path per line)", res.Detail, wantDetail)
 		}
@@ -341,20 +342,20 @@ func TestDeleteItemsReportsRestoreConflictWithoutOverwritingExternalFile(t *test
 		if got := readFile(t, filepath.Join(root, "notes", "乙.md")); !strings.Contains(got, "乙正文") {
 			t.Errorf("untouched note changed: %q", got)
 		}
-		assertServiceIndexUnchanged(t, s, pathsBefore, seenBefore)
+		assertServiceIndexUnchanged(t, s, seenBefore)
 	})
 
 	t.Run("trash path unverifiable and restore fails", func(t *testing.T) {
 		root := t.TempDir()
-		writeNote(t, root, "notes/甲.md", "---\nid: a1\ncover: covers/a1.png\n---\n甲正文\n")
-		coverPath := filepath.Join(root, "covers", "a1.png")
+		writeNote(t, root, "notes/甲.md", "---\nid: a1\ncover: "+library.CoversDir+"/a1.png\n---\n甲正文\n")
+		coverPath := filepath.Join(root, filepath.FromSlash(library.CoversDir), "a1.png")
 		coverData := coverPNG(t, 4, 4, true)
 		if err := writeBytes(coverPath, coverData, 0o666); err != nil {
 			t.Fatal(err)
 		}
 		s := startWith(t, root)
 		n := findNote(t, listed(t, s), "notes/甲.md")
-		pathsBefore, seenBefore := snapshotServiceIndex(s)
+		seenBefore := snapshotServiceIndex(s)
 		external := []byte("外部新建的同名封面")
 		trashDir := t.TempDir()
 		actualTrash := filepath.Join(trashDir, "a1.png")
@@ -374,7 +375,7 @@ func TestDeleteItemsReportsRestoreConflictWithoutOverwritingExternalFile(t *test
 		if res.OK || res.Code != 2008 || res.Op != "DeleteItems" || res.Data != nil {
 			t.Fatalf("DeleteItems() = %+v, want 2008", res)
 		}
-		if res.Detail != "covers/a1.png" {
+		if res.Detail != library.CoversDir+"/a1.png" {
 			t.Errorf("detail = %q, want the unverifiable cover path", res.Detail)
 		}
 		if len(*calls) != 1 {
@@ -389,17 +390,17 @@ func TestDeleteItemsReportsRestoreConflictWithoutOverwritingExternalFile(t *test
 		if got := readFile(t, filepath.Join(root, "notes", "甲.md")); !strings.Contains(got, "甲正文") {
 			t.Errorf("note changed after unverifiable trash: %q", got)
 		}
-		assertServiceIndexUnchanged(t, s, pathsBefore, seenBefore)
+		assertServiceIndexUnchanged(t, s, seenBefore)
 	})
 }
 
 func TestDeleteItemsRejectsChangedOrUnreadableNotesBeforeTouchingDisk(t *testing.T) {
 	t.Run("version mismatch", func(t *testing.T) {
 		root := t.TempDir()
-		writeNote(t, root, "notes/甲.md", "---\nid: a1\ncover: covers/a1.png\n---\n甲正文\n")
+		writeNote(t, root, "notes/甲.md", "---\nid: a1\ncover: "+library.CoversDir+"/a1.png\n---\n甲正文\n")
 		writeNote(t, root, "notes/乙.md", "---\nid: b2\n---\n乙正文\n")
 		writeNote(t, root, "notes/丙.md", "---\nid: c3\n---\n丙正文\n")
-		coverPath := filepath.Join(root, "covers", "a1.png")
+		coverPath := filepath.Join(root, filepath.FromSlash(library.CoversDir), "a1.png")
 		coverData := coverPNG(t, 4, 4, true)
 		if err := writeBytes(coverPath, coverData, 0o666); err != nil {
 			t.Fatal(err)
@@ -409,7 +410,7 @@ func TestDeleteItemsRejectsChangedOrUnreadableNotesBeforeTouchingDisk(t *testing
 		a := findNote(t, list, "notes/甲.md")
 		b := findNote(t, list, "notes/乙.md")
 		c := findNote(t, list, "notes/丙.md")
-		pathsBefore, seenBefore := snapshotServiceIndex(s)
+		seenBefore := snapshotServiceIndex(s)
 		writeNote(t, root, "notes/乙.md", "---\nid: b2\n---\n乙被外部改了\n")
 		calls := stubTrash(t, func(string) (string, error) {
 			return "", errors.New("unexpected trash call")
@@ -434,10 +435,10 @@ func TestDeleteItemsRejectsChangedOrUnreadableNotesBeforeTouchingDisk(t *testing
 		if got, err := os.ReadFile(coverPath); err != nil || !bytes.Equal(got, coverData) {
 			t.Errorf("cover changed: %q, %v", got, err)
 		}
-		assertServiceIndexUnchanged(t, s, pathsBefore, seenBefore)
+		assertServiceIndexUnchanged(t, s, seenBefore)
 	})
 
-	t.Run("identity mismatch", func(t *testing.T) {
+	t.Run("content replaced", func(t *testing.T) {
 		root := t.TempDir()
 		writeNote(t, root, "notes/甲.md", "---\nid: a1\n---\n甲正文\n")
 		writeNote(t, root, "notes/乙.md", "---\nid: b2\n---\n乙正文\n")
@@ -526,7 +527,7 @@ func TestDeleteItemsRejectsMissingRootAndStaleGeneration(t *testing.T) {
 		calls := stubTrash(t, func(string) (string, error) {
 			return "", errors.New("unexpected trash call")
 		})
-		res := s.DeleteItems(DeleteItemsInput{Gen: 1, Items: []DeleteItemTarget{{ID: "x", Path: "x.md", BaseMTime: 1}}})
+		res := s.DeleteItems(DeleteItemsInput{Gen: 1, Items: []DeleteItemTarget{{Path: "x.md", BaseMTime: 1}}})
 		if res.OK || res.Code != 1001 || res.Op != "DeleteItems" || len(*calls) != 0 {
 			t.Fatalf("DeleteItems() without root = %+v, trash %v; want 1001 and no call", res, *calls)
 		}
@@ -546,7 +547,7 @@ func TestDeleteItemsRejectsMissingRootAndStaleGeneration(t *testing.T) {
 		})
 		gen := genOf(s)
 		for _, stale := range []uint64{0, gen + 1} {
-			res := s.DeleteItems(DeleteItemsInput{Gen: stale, Items: []DeleteItemTarget{{ID: n.ID, Path: n.Path, BaseMTime: n.MTime}}})
+			res := s.DeleteItems(DeleteItemsInput{Gen: stale, Items: []DeleteItemTarget{{Path: n.Path, BaseMTime: n.MTime}}})
 			if res.OK || res.Code != 1001 || res.Op != "DeleteItems" {
 				t.Fatalf("DeleteItems(gen=%d) = %+v, want 1001", stale, res)
 			}
@@ -618,17 +619,15 @@ func TestDeleteItemsRejectsBadTargets(t *testing.T) {
 	s := startWith(t, root)
 	list := listed(t, s)
 	a := findNote(t, list, "a.md")
-	pathsBefore, seenBefore := snapshotServiceIndex(s)
+	seenBefore := snapshotServiceIndex(s)
 	calls := stubTrash(t, func(string) (string, error) {
 		return "", errors.New("unexpected trash call")
 	})
 	gen := genOf(s)
 
 	cases := map[string]DeleteItemsInput{
-		"unknown id":               {Gen: gen, Items: []DeleteItemTarget{{ID: "没有这篇", Path: "a.md", BaseMTime: a.MTime}}},
-		"path not indexed":         {Gen: gen, Items: []DeleteItemTarget{{ID: a.ID, Path: "missing.md", BaseMTime: a.MTime}}},
-		"path owned by another id": {Gen: gen, Items: []DeleteItemTarget{{ID: "other", Path: "a.md", BaseMTime: a.MTime}}},
-		"missing base mtime":       {Gen: gen, Items: []DeleteItemTarget{{ID: a.ID, Path: "a.md", BaseMTime: 0}}},
+		"path not indexed":   {Gen: gen, Items: []DeleteItemTarget{{Path: "missing.md", BaseMTime: a.MTime}}},
+		"missing base mtime": {Gen: gen, Items: []DeleteItemTarget{{Path: "a.md", BaseMTime: 0}}},
 	}
 	for name, in := range cases {
 		res := s.DeleteItems(in)
@@ -644,7 +643,7 @@ func TestDeleteItemsRejectsBadTargets(t *testing.T) {
 			t.Errorf("%s is gone: %v", rel, err)
 		}
 	}
-	assertServiceIndexUnchanged(t, s, pathsBefore, seenBefore)
+	assertServiceIndexUnchanged(t, s, seenBefore)
 }
 
 func TestDeleteItemsHandlesEmptyAndDuplicateTargets(t *testing.T) {
@@ -653,7 +652,7 @@ func TestDeleteItemsHandlesEmptyAndDuplicateTargets(t *testing.T) {
 		writeNote(t, root, "notes/甲.md", "---\nid: a1\n---\n甲正文\n")
 		s := startWith(t, root)
 		listed(t, s)
-		pathsBefore, seenBefore := snapshotServiceIndex(s)
+		seenBefore := snapshotServiceIndex(s)
 		calls := stubTrash(t, func(string) (string, error) {
 			return "", errors.New("unexpected trash call")
 		})
@@ -677,17 +676,17 @@ func TestDeleteItemsHandlesEmptyAndDuplicateTargets(t *testing.T) {
 		if len(*calls) != 0 {
 			t.Errorf("trash was called with %v", *calls)
 		}
-		assertServiceIndexUnchanged(t, s, pathsBefore, seenBefore)
+		assertServiceIndexUnchanged(t, s, seenBefore)
 		if _, err := os.Stat(filepath.Join(root, "notes", "甲.md")); err != nil {
 			t.Errorf("note is gone: %v", err)
 		}
 	})
 
-	t.Run("same id and path merged", func(t *testing.T) {
+	t.Run("same path merged", func(t *testing.T) {
 		root := t.TempDir()
-		writeNote(t, root, "notes/甲.md", "---\nid: a1\ncover: covers/a1.png\n---\n甲正文\n")
+		writeNote(t, root, "notes/甲.md", "---\nid: a1\ncover: "+library.CoversDir+"/a1.png\n---\n甲正文\n")
 		writeNote(t, root, "notes/乙.md", "---\nid: b2\n---\n乙正文\n")
-		coverPath := filepath.Join(root, "covers", "a1.png")
+		coverPath := filepath.Join(root, filepath.FromSlash(library.CoversDir), "a1.png")
 		if err := writeBytes(coverPath, coverPNG(t, 4, 4, true), 0o666); err != nil {
 			t.Fatal(err)
 		}
@@ -698,14 +697,14 @@ func TestDeleteItemsHandlesEmptyAndDuplicateTargets(t *testing.T) {
 		calls := stubTrash(t, moveTrash(t))
 
 		in := deleteItemsOf(s, a)
-		in.Items = append(in.Items, DeleteItemTarget{ID: a.ID, Path: a.Path, BaseMTime: a.MTime})
-		in.Items = append(in.Items, DeleteItemTarget{ID: b.ID, Path: b.Path, BaseMTime: b.MTime})
+		in.Items = append(in.Items, DeleteItemTarget{Path: a.Path, BaseMTime: a.MTime})
+		in.Items = append(in.Items, DeleteItemTarget{Path: b.Path, BaseMTime: b.MTime})
 		res := s.DeleteItems(in)
 		if !res.OK {
 			t.Fatalf("DeleteItems() = %+v, want ok", res)
 		}
 		data := res.Data.(DeleteItemsData)
-		want := []DeletedItem{{ID: a.ID, Path: "notes/甲.md"}, {ID: b.ID, Path: "notes/乙.md"}}
+		want := []DeletedItem{{Path: "notes/甲.md"}, {Path: "notes/乙.md"}}
 		if !slices.Equal(data.Deleted, want) {
 			t.Errorf("deleted = %v, want %v", data.Deleted, want)
 		}
@@ -713,23 +712,23 @@ func TestDeleteItemsHandlesEmptyAndDuplicateTargets(t *testing.T) {
 		if !slices.Equal(*calls, wantCalls) {
 			t.Errorf("trash received %v, want each target once: %v", *calls, wantCalls)
 		}
-		paths, seen := snapshotServiceIndex(s)
-		if len(paths) != 0 || len(seen) != 0 {
-			t.Errorf("index after delete: paths=%v seen=%v, want empty", paths, seen)
+		seen := snapshotServiceIndex(s)
+		if len(seen) != 0 {
+			t.Errorf("index after delete: seen=%v, want empty", seen)
 		}
 	})
 
-	t.Run("same id and path conflicting evidence", func(t *testing.T) {
+	t.Run("same path conflicting evidence", func(t *testing.T) {
 		root := t.TempDir()
 		writeNote(t, root, "notes/甲.md", "---\nid: a1\n---\n甲正文\n")
 		s := startWith(t, root)
 		n := findNote(t, listed(t, s), "notes/甲.md")
-		pathsBefore, seenBefore := snapshotServiceIndex(s)
+		seenBefore := snapshotServiceIndex(s)
 		calls := stubTrash(t, func(string) (string, error) {
 			return "", errors.New("unexpected trash call")
 		})
 		in := deleteItemsOf(s, n)
-		in.Items = append(in.Items, DeleteItemTarget{ID: n.ID, Path: n.Path, BaseMTime: n.MTime - 1})
+		in.Items = append(in.Items, DeleteItemTarget{Path: n.Path, BaseMTime: n.MTime - 1})
 		res := s.DeleteItems(in)
 		if res.OK || res.Code != 1001 || res.Op != "DeleteItems" {
 			t.Fatalf("DeleteItems() = %+v, want 1001 for conflicting duplicate evidence", res)
@@ -740,10 +739,10 @@ func TestDeleteItemsHandlesEmptyAndDuplicateTargets(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(root, "notes", "甲.md")); err != nil {
 			t.Errorf("note is gone: %v", err)
 		}
-		assertServiceIndexUnchanged(t, s, pathsBefore, seenBefore)
+		assertServiceIndexUnchanged(t, s, seenBefore)
 	})
 
-	t.Run("same id different paths stay distinct", func(t *testing.T) {
+	t.Run("different paths stay distinct", func(t *testing.T) {
 		root := t.TempDir()
 		writeNote(t, root, "notes/甲.md", "---\nid: dup\n---\n甲\n")
 		writeNote(t, root, "notes/乙.md", "---\nid: dup\n---\n乙\n")
@@ -758,7 +757,7 @@ func TestDeleteItemsHandlesEmptyAndDuplicateTargets(t *testing.T) {
 			t.Fatalf("DeleteItems() = %+v, want ok", res)
 		}
 		data := res.Data.(DeleteItemsData)
-		want := []DeletedItem{{ID: "dup", Path: "notes/甲.md"}, {ID: "dup", Path: "notes/乙.md"}}
+		want := []DeletedItem{{Path: "notes/甲.md"}, {Path: "notes/乙.md"}}
 		if !slices.Equal(data.Deleted, want) {
 			t.Errorf("deleted = %v, want %v", data.Deleted, want)
 		}
@@ -766,9 +765,9 @@ func TestDeleteItemsHandlesEmptyAndDuplicateTargets(t *testing.T) {
 		if !slices.Equal(*calls, wantCalls) {
 			t.Errorf("trash received %v, want both distinct paths %v", *calls, wantCalls)
 		}
-		paths, seen := snapshotServiceIndex(s)
-		if len(paths) != 0 || len(seen) != 0 {
-			t.Errorf("index after delete: paths=%v seen=%v, want empty", paths, seen)
+		seen := snapshotServiceIndex(s)
+		if len(seen) != 0 {
+			t.Errorf("index after delete: seen=%v, want empty", seen)
 		}
 	})
 }
@@ -793,9 +792,9 @@ func TestDeleteItemsSharedCoverProtection(t *testing.T) {
 		if got := readFile(t, bFull); !strings.Contains(got, "B 正文") {
 			t.Errorf("survivor content changed: %q", got)
 		}
-		paths, seen := snapshotServiceIndex(s)
-		if !slices.Equal(paths["shared"], []string{"notes/b.md"}) || len(seen) != 1 || seen["notes/b.md"].Cover == "" {
-			t.Errorf("index after DeleteItems(a): paths=%v seen=%v, want only b with shared cover", paths, seen)
+		seen := snapshotServiceIndex(s)
+		if len(seen) != 1 || seen["notes/b.md"].Cover == "" {
+			t.Errorf("index after DeleteItems(a): seen=%v, want only b with shared cover", seen)
 		}
 
 		*calls = nil
@@ -833,9 +832,9 @@ func TestDeleteItemsSharedCoverProtection(t *testing.T) {
 				t.Errorf("%s still exists after DeleteItems: %v", p, err)
 			}
 		}
-		paths, seen := snapshotServiceIndex(s)
-		if len(paths) != 0 || len(seen) != 0 {
-			t.Errorf("index after DeleteItems: paths=%v seen=%v, want empty", paths, seen)
+		seen := snapshotServiceIndex(s)
+		if len(seen) != 0 {
+			t.Errorf("index after DeleteItems: seen=%v, want empty", seen)
 		}
 		s.pollWatch()
 		if len(*events) != 0 {
@@ -849,7 +848,7 @@ func TestDeleteItemsSharedCoverProtection(t *testing.T) {
 		bFull := filepath.Join(root, "notes", "b.md")
 		aBefore := readFile(t, aFull)
 		bBefore := readFile(t, bFull)
-		pathsBefore, seenBefore := snapshotServiceIndex(s)
+		seenBefore := snapshotServiceIndex(s)
 		trashDir := t.TempDir()
 		calls := stubTrash(t, func(p string) (string, error) {
 			if filepath.Base(p) == "b.md" {
@@ -879,20 +878,20 @@ func TestDeleteItemsSharedCoverProtection(t *testing.T) {
 		if got := readFile(t, bFull); got != bBefore {
 			t.Errorf("b.md after rollback = %q, want original", got)
 		}
-		assertServiceIndexUnchanged(t, s, pathsBefore, seenBefore)
+		assertServiceIndexUnchanged(t, s, seenBefore)
 	})
 }
 
 func TestDeleteItemsLeavesExternalAndDirectoryCoversAlone(t *testing.T) {
 	root := t.TempDir()
 	writeNote(t, root, "notes/甲.md", "---\nid: a1\ncover: media/2026/pic.png\n---\n甲正文\n")
-	writeNote(t, root, "notes/乙.md", "---\nid: 7f3a2c\ncover: covers/7f3a2c.png\n---\n乙正文\n")
-	writeNote(t, root, "notes/丙.md", "---\nid: c3\ncover: covers/c3.png\n---\n丙正文\n")
+	writeNote(t, root, "notes/乙.md", "---\nid: 7f3a2c\ncover: "+library.CoversDir+"/7f3a2c.png\n---\n乙正文\n")
+	writeNote(t, root, "notes/丙.md", "---\nid: c3\ncover: "+library.CoversDir+"/c3.png\n---\n丙正文\n")
 	external := filepath.Join(root, "media", "2026", "pic.png")
 	if err := writeBytes(external, coverPNG(t, 4, 4, true), 0o666); err != nil {
 		t.Fatal(err)
 	}
-	dirCover := filepath.Join(root, "covers", "7f3a2c.png")
+	dirCover := filepath.Join(root, filepath.FromSlash(library.CoversDir), "7f3a2c.png")
 	if err := os.MkdirAll(dirCover, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -926,14 +925,14 @@ func TestDeleteItemsLeavesExternalAndDirectoryCoversAlone(t *testing.T) {
 func TestDeleteItemsRollsBackWhenTrashedObjectDoesNotMatch(t *testing.T) {
 	t.Run("cover replaced before trash", func(t *testing.T) {
 		root := t.TempDir()
-		writeNote(t, root, "notes/甲.md", "---\nid: a1\ncover: covers/a1.png\n---\n甲正文\n")
-		coverPath := filepath.Join(root, "covers", "a1.png")
+		writeNote(t, root, "notes/甲.md", "---\nid: a1\ncover: "+library.CoversDir+"/a1.png\n---\n甲正文\n")
+		coverPath := filepath.Join(root, filepath.FromSlash(library.CoversDir), "a1.png")
 		if err := writeBytes(coverPath, coverPNG(t, 4, 4, true), 0o666); err != nil {
 			t.Fatal(err)
 		}
 		s := startWith(t, root)
 		n := findNote(t, listed(t, s), "notes/甲.md")
-		pathsBefore, seenBefore := snapshotServiceIndex(s)
+		seenBefore := snapshotServiceIndex(s)
 		replacement := coverPNG(t, 6, 6, true)
 		info, err := os.Stat(coverPath)
 		if err != nil {
@@ -960,13 +959,13 @@ func TestDeleteItemsRollsBackWhenTrashedObjectDoesNotMatch(t *testing.T) {
 		if got := readFile(t, filepath.Join(root, "notes", "甲.md")); !strings.Contains(got, "甲正文") {
 			t.Errorf("note changed after rejected delete: %q", got)
 		}
-		assertServiceIndexUnchanged(t, s, pathsBefore, seenBefore)
+		assertServiceIndexUnchanged(t, s, seenBefore)
 	})
 
 	t.Run("note replaced before trash", func(t *testing.T) {
 		root := t.TempDir()
-		writeNote(t, root, "notes/甲.md", "---\nid: 7f3a2c\ncover: covers/7f3a2c.png\n---\n\n旧正文\n")
-		coverPath := filepath.Join(root, "covers", "7f3a2c.png")
+		writeNote(t, root, "notes/甲.md", "---\nid: 7f3a2c\ncover: "+library.CoversDir+"/7f3a2c.png\n---\n\n旧正文\n")
+		coverPath := filepath.Join(root, filepath.FromSlash(library.CoversDir), "7f3a2c.png")
 		coverData := coverPNG(t, 4, 4, true)
 		if err := writeBytes(coverPath, coverData, 0o666); err != nil {
 			t.Fatal(err)
@@ -976,7 +975,7 @@ func TestDeleteItemsRollsBackWhenTrashedObjectDoesNotMatch(t *testing.T) {
 		notePath := filepath.Join(root, "notes", "甲.md")
 		original := readFile(t, notePath)
 		replacement := replacementForMode(t, original, "same size and time")
-		pathsBefore, seenBefore := snapshotServiceIndex(s)
+		seenBefore := snapshotServiceIndex(s)
 		calls := stubTrash(t, moveTrash(t))
 		fired := installSync(t, "DeleteItems:before-trash-note", func() {
 			replaceFileAt(t, notePath, replacement, time.UnixMilli(n.MTime))
@@ -998,26 +997,26 @@ func TestDeleteItemsRollsBackWhenTrashedObjectDoesNotMatch(t *testing.T) {
 		if got, err := os.ReadFile(coverPath); err != nil || !bytes.Equal(got, coverData) {
 			t.Errorf("cover was not restored: %q, %v", got, err)
 		}
-		assertServiceIndexUnchanged(t, s, pathsBefore, seenBefore)
+		assertServiceIndexUnchanged(t, s, seenBefore)
 	})
 }
 
 func TestDeleteItemsWireShape(t *testing.T) {
-	in := DeleteItemsInput{Gen: 3, Items: []DeleteItemTarget{{ID: "i", Path: "p.md", BaseMTime: 7}}}
+	in := DeleteItemsInput{Gen: 3, Items: []DeleteItemTarget{{Path: "p.md", BaseMTime: 7}}}
 	b, err := json.Marshal(in, wire)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `{"gen":3,"items":[{"id":"i","path":"p.md","baseMtime":7}]}`
+	want := `{"gen":3,"items":[{"path":"p.md","baseMtime":7}]}`
 	if string(b) != want {
 		t.Errorf("input wire = %s, want %s", b, want)
 	}
-	res := ok(DeleteItemsData{Deleted: []DeletedItem{{ID: "i", Path: "p.md"}}})
+	res := ok(DeleteItemsData{Deleted: []DeletedItem{{Path: "p.md"}}})
 	b, err = json.Marshal(res, wire)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want = `{"ok":true,"data":{"deleted":[{"id":"i","path":"p.md"}]}}`
+	want = `{"ok":true,"data":{"deleted":[{"path":"p.md"}]}}`
 	if string(b) != want {
 		t.Errorf("result wire = %s, want %s", b, want)
 	}
@@ -1040,17 +1039,14 @@ func TestCreateInWritesNoteInTargetFolder(t *testing.T) {
 	if !isNote {
 		t.Fatalf("data = %T, want note.Note", res.Data)
 	}
-	if n.ID == "" || n.Title != title || n.Path != "工作/会议/周一例会.md" {
-		t.Errorf("note = %+v, want a fresh id in 工作/会议/周一例会.md", n)
+	if n.Title != title || n.Path != "工作/会议/周一例会.md" {
+		t.Errorf("note = %+v, want 工作/会议/周一例会.md", n)
 	}
 	if n.Body != body || n.Cover != "" {
 		t.Errorf("body/cover = %q/%q, want body and no cover", n.Body, n.Cover)
 	}
 	if !slices.Equal(n.Tags, []string{"工作", "会议"}) {
 		t.Errorf("tags = %v, want cleaned [工作 会议]", n.Tags)
-	}
-	if !n.Created.Equal(savedAt) || !n.Updated.Equal(savedAt) {
-		t.Errorf("created/updated = %v/%v, want %v", n.Created, n.Updated, savedAt)
 	}
 	full := filepath.Join(root, "工作", "会议", "周一例会.md")
 	info, err := os.Stat(full)
@@ -1060,8 +1056,12 @@ func TestCreateInWritesNoteInTargetFolder(t *testing.T) {
 	if n.MTime != info.ModTime().UnixMilli() {
 		t.Errorf("returned mtime = %d, on disk %d", n.MTime, info.ModTime().UnixMilli())
 	}
-	disk := note.Parse(n.Path, []byte(readFile(t, full)), info.ModTime())
-	if disk.ID != n.ID || disk.Body != body || !slices.Equal(disk.Tags, n.Tags) {
+	content := readFile(t, full)
+	if strings.Contains(content, "created:") || strings.Contains(content, "updated:") {
+		t.Errorf("new note wrote legacy time fields:\n%s", content)
+	}
+	disk := note.Parse(n.Path, []byte(content), info.ModTime())
+	if disk.Body != body || !slices.Equal(disk.Tags, n.Tags) {
 		t.Errorf("on disk = %+v", disk)
 	}
 	// 不先 List：返回的 mtime 就应能保存，索引已登记在新目录路径上。
@@ -1216,7 +1216,7 @@ func TestCreateInWithCoverCommitsTogether(t *testing.T) {
 		root := t.TempDir()
 		mkdirIn(t, root, "工作")
 		s := startWith(t, root)
-		pathsBefore, seenBefore := snapshotServiceIndex(s)
+		seenBefore := snapshotServiceIndex(s)
 		if err := os.WriteFile(filepath.Join(root, filepath.FromSlash(library.CoversDir)), []byte("占位"), 0o666); err != nil {
 			t.Fatal(err)
 		}
@@ -1237,7 +1237,7 @@ func TestCreateInWithCoverCommitsTogether(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(root, "工作", "写不进封面.md")); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("note was written despite cover failure: %v", err)
 		}
-		assertServiceIndexUnchanged(t, s, pathsBefore, seenBefore)
+		assertServiceIndexUnchanged(t, s, seenBefore)
 		assertDirsEmpty(t, root, library.StagedDir, library.JournalDir)
 	})
 }
@@ -1255,7 +1255,7 @@ func TestCreateInRejectsBadTargetDirWithoutWriting(t *testing.T) {
 		mkdirIn(t, base, "外部")
 		s := startWith(t, root)
 		beforeFiles := noteFiles(t, root)
-		pathsBefore, seenBefore := snapshotServiceIndex(s)
+		seenBefore := snapshotServiceIndex(s)
 		link := filepath.Join(root, "入口")
 		hasLink := exec.Command("cmd", "/c", "mklink", "/J", link, filepath.Join(root, library.AppDir)).Run() == nil
 		if hasLink {
@@ -1293,7 +1293,7 @@ func TestCreateInRejectsBadTargetDirWithoutWriting(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(outside, "新笔记.md")); !errors.Is(err, os.ErrNotExist) {
 			t.Errorf("CreateIn wrote outside the root: %v", err)
 		}
-		assertServiceIndexUnchanged(t, s, pathsBefore, seenBefore)
+		assertServiceIndexUnchanged(t, s, seenBefore)
 		assertDirsEmpty(t, root, library.StagedDir, library.JournalDir)
 	})
 
@@ -1302,7 +1302,7 @@ func TestCreateInRejectsBadTargetDirWithoutWriting(t *testing.T) {
 		mkdirIn(t, root, "工作")
 		s := startWith(t, root)
 		before := noteFiles(t, root)
-		pathsBefore, seenBefore := snapshotServiceIndex(s)
+		seenBefore := snapshotServiceIndex(s)
 		blanks := "   "
 		good := "有效标题"
 		long := strings.Repeat("字", note.MaxTitleLen+1)
@@ -1333,7 +1333,7 @@ func TestCreateInRejectsBadTargetDirWithoutWriting(t *testing.T) {
 		if after := noteFiles(t, root); !slices.Equal(before, after) {
 			t.Errorf("invalid creates wrote notes: %v", after)
 		}
-		assertServiceIndexUnchanged(t, s, pathsBefore, seenBefore)
+		assertServiceIndexUnchanged(t, s, seenBefore)
 	})
 
 	t.Run("no root, generations, waiting request and root replaced", func(t *testing.T) {

@@ -24,7 +24,6 @@ import (
 // Cover 传 {data:""} 表示去掉封面；Body 只在 Create 时用于一次写入正文。
 // UpdateMeta 要求 Path/BaseMTime/Gen 目标证据且拒绝 Body；Create 只要求 Gen。
 type MetaInput struct {
-	ID        string      `json:"id"`
 	Title     *string     `json:"title,omitempty"`
 	Tags      *[]string   `json:"tags,omitempty"`
 	Cover     *CoverInput `json:"cover,omitempty"`
@@ -34,9 +33,8 @@ type MetaInput struct {
 	Gen       uint64      `json:"gen"`
 }
 
-// NoteRefInput 是 Duplicate / Delete 的入参：同一 id 有多份时必须靠 Path 选中那一份。
+// NoteRefInput 是 Duplicate / Delete 的入参：用 Path 选中目标笔记。
 type NoteRefInput struct {
-	ID        string `json:"id"`
 	Path      string `json:"path"`
 	BaseMTime int64  `json:"baseMtime"`
 	Gen       uint64 `json:"gen"`
@@ -53,11 +51,11 @@ func (s *Service) updateMeta(in MetaInput) (any, error) {
 	if err := requireBaseMTime(in.BaseMTime); err != nil {
 		return nil, err
 	}
-	root, rel, err := s.resolveNoteTarget(tok, in.Gen, in.ID, in.Path)
+	root, rel, err := s.resolveNoteTarget(tok, in.Gen, in.Path)
 	if err != nil {
 		return nil, err
 	}
-	loaded, err := loadNote(root, rel, in.ID)
+	loaded, err := loadNote(root, rel)
 	if err != nil {
 		return nil, err
 	}
@@ -95,8 +93,8 @@ func (s *Service) updateMeta(in MetaInput) (any, error) {
 	if in.Cover != nil {
 		if in.Cover.Data == "" {
 			if loaded.note.Cover != "" {
-				// 同 id 的另一份文件仍引用这张封面时只清当前笔记的引用，最后一份引用消失才回收封面。
-				if media.OwnsCover(in.ID, loaded.note.Cover) && !s.coverReferencedElsewhere(root, rel, loaded.note.Cover) {
+				// 另一篇仍引用这张封面时只清当前笔记的引用，最后一份引用消失才回收封面。
+				if media.OwnsCover(loaded.note.Cover) && !s.coverReferencedElsewhere(root, rel, loaded.note.Cover) {
 					coverRemoveRel = loaded.note.Cover
 				}
 				coverChanged = true
@@ -106,13 +104,13 @@ func (s *Service) updateMeta(in MetaInput) (any, error) {
 			if err != nil {
 				return nil, err
 			}
-			f, err := media.Prepare(media.Cover, in.ID, data, s.now())
+			f, err := media.Prepare(media.Cover, data, s.now())
 			if err != nil {
 				return nil, err
 			}
 			coverPut = &f
 			// 同一个路径只 Put 覆盖；路径变了且旧封面没有其它引用才把旧图 Remove。
-			if media.OwnsCover(in.ID, loaded.note.Cover) && loaded.note.Cover != f.Rel &&
+			if media.OwnsCover(loaded.note.Cover) && loaded.note.Cover != f.Rel &&
 				!s.coverReferencedElsewhere(root, rel, loaded.note.Cover) {
 				coverRemoveRel = loaded.note.Cover
 			}
@@ -138,11 +136,11 @@ func (s *Service) updateMeta(in MetaInput) (any, error) {
 	}
 
 	if !titleChanged && !tagsChanged && !coverChanged {
-		return loaded.note, nil // 没有实际变化：不写盘，也不动 updated
+		return loaded.note, nil // 没有实际变化：不写盘
 	}
 
 	if !titleChanged && !coverChanged {
-		return s.saveTagsOnly(root, rel, in.ID, loaded, newTags)
+		return s.saveTagsOnly(root, rel, loaded, newTags)
 	}
 
 	// 改名与换封面进事务；撞上外部同名文件时按同一套规则重选名字再试。
@@ -150,7 +148,7 @@ func (s *Service) updateMeta(in MetaInput) (any, error) {
 	for attempt := 0; attempt < 5; attempt++ {
 		if attempt > 0 {
 			// 重试前重新核验源版本仍是读到的那份；不存在/读不了分别保留 1001/2003，只有版本或内容变了才算 2004。
-			cur, err := loadNote(root, rel, in.ID)
+			cur, err := loadNote(root, rel)
 			if err != nil {
 				return nil, err
 			}
@@ -158,7 +156,7 @@ func (s *Service) updateMeta(in MetaInput) (any, error) {
 				return nil, errExternallyChanged
 			}
 			if coverPut != nil {
-				fresh := media.Reroll(media.Cover, in.ID, *coverPut)
+				fresh := media.Reroll(media.Cover, *coverPut)
 				coverPut = &fresh
 			}
 		}
@@ -188,7 +186,6 @@ func (s *Service) updateMeta(in MetaInput) (any, error) {
 				n.Cover = coverPut.Rel
 			}
 		}
-		n.Updated = s.now()
 		out, err := note.Render(n)
 		if err != nil {
 			return nil, err
@@ -240,7 +237,6 @@ func (s *Service) updateMeta(in MetaInput) (any, error) {
 		}
 		dropSuperseded(superseded)
 		if renamed {
-			s.replacePath(root, in.ID, rel, newRel)
 			s.forgetOwn(root, rel)
 		}
 		n.Title, n.Path = note.Title(newRel), newRel
@@ -250,7 +246,7 @@ func (s *Service) updateMeta(in MetaInput) (any, error) {
 			n.MTime = mtimes[rel]
 		}
 		s.rememberOwn(root, newRel, n, len(out))
-		logx.For(logx.Store).Debug("UpdatedMeta", zap.String("id", n.ID), zap.String("path", newRel), zap.Int("size", len(out)))
+		logx.For(logx.Store).Debug("UpdatedMeta", zap.String("path", newRel), zap.Int("size", len(out)))
 		return n, nil
 	}
 	if lastErr != nil {
@@ -259,10 +255,9 @@ func (s *Service) updateMeta(in MetaInput) (any, error) {
 	return nil, errNameTaken
 }
 
-func (s *Service) saveTagsOnly(root, rel, id string, loaded loadedNote, newTags []string) (any, error) {
+func (s *Service) saveTagsOnly(root, rel string, loaded loadedNote, newTags []string) (any, error) {
 	n := loaded.note
 	n.Tags = newTags
-	n.Updated = s.now()
 	out, err := note.Render(n)
 	if err != nil {
 		return nil, err
@@ -276,34 +271,6 @@ func (s *Service) saveTagsOnly(root, rel, id string, loaded loadedNote, newTags 
 	}
 	n.MTime = mtime
 	s.rememberOwn(root, rel, n, len(out))
-	logx.For(logx.Store).Debug("UpdatedMeta", zap.String("id", id), zap.String("path", rel), zap.Int("size", len(out)))
+	logx.For(logx.Store).Debug("UpdatedMeta", zap.String("path", rel), zap.Int("size", len(out)))
 	return n, nil
-}
-
-// replacePath 把 id 的索引从 oldRel 换成 newRel；同一 id 的其他路径保留。
-// 整份 map 和新切片都重建，让并发读索引的请求看到的是完整的一份。根变了或索引已经被重扫过就不替换。
-func (s *Service) replacePath(root, id, oldRel, newRel string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.root == nil || *s.root != root {
-		return
-	}
-	current := s.paths[id]
-	if !slices.Contains(current, oldRel) {
-		return
-	}
-	next := make([]string, 0, len(current))
-	for _, p := range current {
-		if p == oldRel || p == newRel {
-			continue
-		}
-		next = append(next, p)
-	}
-	next = append(next, newRel)
-	paths := make(map[string][]string, len(s.paths))
-	for k, v := range s.paths {
-		paths[k] = v
-	}
-	paths[id] = next
-	s.paths = paths
 }

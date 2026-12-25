@@ -167,10 +167,7 @@ export function useTransferFlow(
             return;
           }
           if (outcome.kind === "flush-failed") {
-            const note = api.cache.getTarget({
-              id: outcome.resolved.id,
-              path: outcome.resolved.path,
-            });
+            const note = api.cache.getTarget({ path: outcome.resolved.path });
             const title =
               note === undefined || note.title.trim() === "" ? "没有标题" : note.title.trim();
             reportSessionFailure(`没能${op === "move" ? "移动" : "复制"}《${title}》`, {
@@ -366,10 +363,7 @@ export function useTransferFlow(
           return;
         }
         if (outcome.kind === "flush-failed") {
-          const note = api.cache.getTarget({
-            id: outcome.resolved.id,
-            path: outcome.resolved.path,
-          });
+          const note = api.cache.getTarget({ path: outcome.resolved.path });
           const title =
             note === undefined || note.title.trim() === "" ? "没有标题" : note.title.trim();
           reportSessionFailure(`没能${op === "move" ? "移动" : "复制"}《${title}》`, {

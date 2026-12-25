@@ -8,13 +8,10 @@ import type { CreateNote, SaveMeta } from "./store.ts";
 
 function note(overrides: Partial<Note> = {}): Note {
   return {
-    id: "n1",
     title: "四月",
     path: "四月.md",
     tags: ["日记", "家里"],
     body: "正文",
-    created: "2026-12-01T09:00:00Z",
-    updated: "2026-12-01T09:00:00Z",
     mtime: 111,
     ...overrides,
   };
@@ -60,12 +57,12 @@ test("打开时用当前副本预填标题、标签气泡、封面，并捕获�
   const store = createFormStore(unusedCreate, async () => ({ ok: true, data: note() }));
   const opened = note({ cover: "covers/n1-abc.png", mtime: 222 });
 
-  store.open(opened, { id: "n1", path: "四月.md", baseMtime: 111 });
+  store.open(opened, { path: "四月.md", baseMtime: 111 });
 
   assert.deepEqual(store.get(), {
     open: true,
     mode: "edit",
-    target: { id: "n1", path: "四月.md", baseMtime: 111 },
+    target: { path: "四月.md", baseMtime: 111 },
     dir: null,
     title: "四月",
     tags: ["日记", "家里"],
@@ -142,7 +139,7 @@ test("提交把捕获目标和气泡数组原样发出，成功后关闭并返�
     calls.push({ target: givenTarget, ...input });
     return { ok: true, data: note() };
   });
-  const openedTarget = { id: "n1", path: "四月.md", baseMtime: 999 };
+  const openedTarget = { path: "四月.md", baseMtime: 999 };
 
   store.open(note(), openedTarget);
   store.setTitle("四月手记");
@@ -168,9 +165,9 @@ test("旧表单提交仍用打开时捕获的旧路径和版本，不换成当�
     calls.push({ target: givenTarget, ...input });
     return { ok: false, code: 1001, message: "这篇笔记已经不在文件夹里了" };
   });
-  const oldTarget = { id: "same", path: "a.md", baseMtime: 111 };
+  const oldTarget = { path: "a.md", baseMtime: 111 };
 
-  store.open(note({ id: "same", path: "a.md" }), oldTarget);
+  store.open(note({ path: "a.md" }), oldTarget);
   const result = await store.submit();
 
   assert.equal(result, null);
@@ -182,8 +179,8 @@ test("旧表单提交仍用打开时捕获的旧路径和版本，不换成当�
 
 test("提交前通过目标解析器推进到最新本地版本，并回传解析后的 previousTarget", async () => {
   const calls: { target: NoteTarget; title: string; tags: string[] }[] = [];
-  const openedTarget = { id: "n1", path: "四月.md", baseMtime: 111 };
-  const advancedTarget = { id: "n1", path: "四月改名.md", baseMtime: 222 };
+  const openedTarget = { path: "四月.md", baseMtime: 111 };
+  const advancedTarget = { path: "四月改名.md", baseMtime: 222 };
   const store = createFormStore(
     unusedCreate,
     async (givenTarget, input) => {
@@ -195,7 +192,7 @@ test("提交前通过目标解析器推进到最新本地版本，并回传解�
     },
     undefined,
     (givenTarget) =>
-      givenTarget.id === "n1" && givenTarget.path === "四月.md"
+      givenTarget.path === "四月.md"
         ? { ...advancedTarget }
         : givenTarget,
   );
@@ -212,7 +209,7 @@ test("提交前通过目标解析器推进到最新本地版本，并回传解�
 });
 
 test("新建提交只发标题和标签，成功后返回 created: true 和 previousTarget: null", async () => {
-  const created = note({ id: "n2", title: "新的一页", path: "新的一页.md", body: "", tags: ["春"] });
+  const created = note({ title: "新的一页", path: "新的一页.md", body: "", tags: ["春"] });
   const calls: { title: string; tags: string[] }[] = [];
   const store = createFormStore(async (input) => {
     calls.push(input);
@@ -566,12 +563,12 @@ test("读图还没回来就换了另一篇：结果不落进新表单", async ()
 
   store.open(note(), target());
   const pending = store.setCover(new File(["image"], "a.png", { type: "image/png" }));
-  const next = note({ id: "n2", title: "初雪", path: "初雪.md" });
+  const next = note({ title: "初雪", path: "初雪.md" });
   store.open(next, target(next));
   gate.resolve("data:image/png;base64,QUJD");
   await pending;
 
-  assert.equal(store.get().target?.id, "n2");
+  assert.equal(store.get().target?.path, "初雪.md");
   assert.equal(store.get().coverData, null);
   assert.equal(store.get().coverPreview, null);
   assert.equal(store.get().error, null);
@@ -611,7 +608,7 @@ test("新建提交把目标目录作为第二参数发给 Create；根目录为 
   const calls: { input: { title: string; tags: string[] }; dir: string }[] = [];
   const store = createFormStore(async (input, dir) => {
     calls.push({ input, dir });
-    return { ok: true, data: note({ id: "n2", path: `${dir === "" ? "" : `${dir}/`}新.md` }) };
+    return { ok: true, data: note({ path: `${dir === "" ? "" : `${dir}/`}新.md` }) };
   }, unusedSaveMeta);
 
   store.openCreate("工作/会议记录");

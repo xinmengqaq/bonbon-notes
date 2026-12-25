@@ -67,7 +67,7 @@ export function createConflictActions(session: SaveSession): Pick<AutosaveStore,
         }
         const currentRecord = failures.get(activeKey);
         const created = outcome.ok ? noteOf(outcome.data) : null;
-        if (!outcome.ok || created === null || created.id === "" || created.path === "") {
+        if (!outcome.ok || created === null || created.path === "") {
           if (currentRecord !== undefined) {
             failures.set(activeKey, {
               ...currentRecord,
@@ -79,7 +79,6 @@ export function createConflictActions(session: SaveSession): Pick<AutosaveStore,
           return false;
         }
         const previousTarget = knownTarget(activeKey) ?? {
-          id: currentRecord?.id ?? record.id,
           path: currentRecord?.path ?? record.path,
           baseMtime: 0,
         };
@@ -163,8 +162,7 @@ export function createConflictActions(session: SaveSession): Pick<AutosaveStore,
           }
           return false;
         }
-        const identity = currentRecord?.id ?? record.id;
-        if (latestNote === null || latestNote.id !== identity || latestNote.path === "") {
+        if (latestNote === null || latestNote.path === "") {
           if (currentRecord !== undefined) {
             failures.set(activeKey, {
               ...currentRecord,
@@ -176,7 +174,6 @@ export function createConflictActions(session: SaveSession): Pick<AutosaveStore,
           return false;
         }
         const previousTarget = knownTarget(activeKey) ?? {
-          id: record.id,
           path: record.path,
           baseMtime: 0,
         };

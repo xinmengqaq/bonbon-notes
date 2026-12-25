@@ -29,7 +29,7 @@ export interface NoteRowProps {
 }
 
 function rowTarget(row: NoteRowData): NoteTarget {
-  return { id: row.id, path: row.path, baseMtime: row.mtime };
+  return { path: row.path, baseMtime: row.mtime };
 }
 
 /** 目录树里的紧凑笔记行：小封面、衬线标题与日期；标签和摘要由正文文档区展示，这里不显示。 */
@@ -119,7 +119,7 @@ export function NoteRow({
               </span>
             )}
             {row.day === "" ? null : (
-              <time className="note__day" dateTime={row.updated}>
+              <time className="note__day" dateTime={new Date(row.mtime).toISOString()}>
                 {row.day}
               </time>
             )}

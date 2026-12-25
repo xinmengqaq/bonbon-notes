@@ -37,32 +37,32 @@ func (s *Service) coverReferencedElsewhere(root, ownerPath, coverRel string) boo
 	return false
 }
 
-func restoreCoverAfterAbort(id, coverRel, coverTrashed, coverFull string, cause error, log *zap.Logger) error {
+func restoreCoverAfterAbort(coverRel, coverTrashed, coverFull string, cause error, log *zap.Logger) error {
 	if rerr := atomic.PlaceNew(coverTrashed, coverFull); rerr != nil {
-		log.Warn("DeletePartial", zap.String("id", id), zap.String("path", coverRel), logx.SysCode(rerr))
+		log.Warn("DeletePartial", zap.String("path", coverRel), logx.SysCode(rerr))
 		return errors.Join(cause, fmt.Errorf("%w: cover kept at recoverable location: %w", errRestoreFailed, rerr))
 	}
 	return cause
 }
 
-func abortCoverTrash(id, coverRel, coverTrashed, coverFull string, verr error, log *zap.Logger) error {
+func abortCoverTrash(coverRel, coverTrashed, coverFull string, verr error, log *zap.Logger) error {
 	cause := fmt.Errorf("%w: trashed cover does not match verified target: %w", errExternallyChanged, verr)
-	return restoreCoverAfterAbort(id, coverRel, coverTrashed, coverFull, cause, log)
+	return restoreCoverAfterAbort(coverRel, coverTrashed, coverFull, cause, log)
 }
 
-func abortNoteTrash(id, rel, full, noteTrashed string, verr error, coverMoved bool, coverRel, coverTrashed, coverFull string, log *zap.Logger) error {
+func abortNoteTrash(rel, full, noteTrashed string, verr error, coverMoved bool, coverRel, coverTrashed, coverFull string, log *zap.Logger) error {
 	base := fmt.Errorf("%w: trashed note does not match verified target: %w", errExternallyChanged, verr)
 	restored := true
 	errs := []error{base}
 	if rerr := atomic.PlaceNew(noteTrashed, full); rerr != nil {
 		restored = false
-		log.Warn("DeletePartial", zap.String("id", id), zap.String("path", rel), logx.SysCode(rerr))
+		log.Warn("DeletePartial", zap.String("path", rel), logx.SysCode(rerr))
 		errs = append(errs, fmt.Errorf("%w: note kept at recoverable location: %w", errRestoreFailed, rerr))
 	}
 	if coverMoved {
 		if rerr := atomic.PlaceNew(coverTrashed, coverFull); rerr != nil {
 			restored = false
-			log.Warn("DeletePartial", zap.String("id", id), zap.String("path", coverRel), logx.SysCode(rerr))
+			log.Warn("DeletePartial", zap.String("path", coverRel), logx.SysCode(rerr))
 			errs = append(errs, fmt.Errorf("%w: cover kept at recoverable location: %w", errRestoreFailed, rerr))
 		}
 	}
@@ -79,7 +79,7 @@ func (s *Service) del(in NoteRefInput) (any, error) {
 	syncPoint("Delete:captured")
 	s.saveMu.Lock()
 	defer s.saveMu.Unlock()
-	root, rel, err := s.resolveNoteTarget(tok, in.Gen, in.ID, in.Path)
+	root, rel, err := s.resolveNoteTarget(tok, in.Gen, in.Path)
 	if errors.Is(err, errNoRoot) {
 		return nil, library.ErrUnavailable
 	}
@@ -89,8 +89,7 @@ func (s *Service) del(in NoteRefInput) (any, error) {
 	if err := requireBaseMTime(in.BaseMTime); err != nil {
 		return nil, err
 	}
-	id := in.ID
-	loaded, err := loadNote(root, rel, id)
+	loaded, err := loadNote(root, rel)
 	if err != nil {
 		return nil, err
 	}
@@ -103,8 +102,8 @@ func (s *Service) del(in NoteRefInput) (any, error) {
 	var coverFull, coverRel, coverTrashed string
 	var coverSnap *fileSnapshot
 	coverMoved := false
-	// 同 id 的另一份文件仍引用这张封面时只删当前笔记，最后一份引用消失才回收封面。
-	if n.Cover != "" && media.OwnsCover(id, n.Cover) && !s.coverReferencedElsewhere(root, rel, n.Cover) {
+	// 另一篇仍引用这张封面时只删当前笔记，最后一份引用消失才回收封面。
+	if n.Cover != "" && media.OwnsCover(n.Cover) && !s.coverReferencedElsewhere(root, rel, n.Cover) {
 		coverRel = strings.ReplaceAll(n.Cover, `\`, "/")
 		if !filepath.IsLocal(filepath.FromSlash(coverRel)) {
 			return nil, fmt.Errorf("%w: cover path is not inside the root", errTrashFailed)
@@ -145,7 +144,7 @@ func (s *Service) del(in NoteRefInput) (any, error) {
 		info, lerr := os.Lstat(coverFull)
 		switch {
 		case errors.Is(lerr, fs.ErrNotExist):
-			log.Debug("CoverMissing", zap.String("id", id), zap.String("path", coverRel))
+			log.Debug("CoverMissing", zap.String("path", coverRel))
 			coverSnap = nil
 		case lerr != nil:
 			return nil, readError(lerr)
@@ -155,7 +154,7 @@ func (s *Service) del(in NoteRefInput) (any, error) {
 			to, err := trashItem(coverFull)
 			if err != nil {
 				if _, lerr := os.Lstat(coverFull); errors.Is(lerr, fs.ErrNotExist) {
-					log.Debug("CoverMissing", zap.String("id", id), zap.String("path", coverRel))
+					log.Debug("CoverMissing", zap.String("path", coverRel))
 					coverSnap = nil
 				} else {
 					return nil, fmt.Errorf("%w: %w", errTrashFailed, err)
@@ -163,16 +162,16 @@ func (s *Service) del(in NoteRefInput) (any, error) {
 				break
 			}
 			coverTrashed, coverMoved = to, true
-			log.Debug("TrashedCover", zap.String("id", id), zap.String("path", coverRel))
+			log.Debug("TrashedCover", zap.String("path", coverRel))
 			if verr := verifyPathContent(coverTrashed, coverSnap.info, coverSnap.sum); verr != nil {
-				return nil, abortCoverTrash(id, coverRel, coverTrashed, coverFull, verr, log)
+				return nil, abortCoverTrash(coverRel, coverTrashed, coverFull, verr, log)
 			}
 		}
 	}
 	// 回收替身只能收到已核验的目标；封面处理后正文若被外部换过，不送错文件。
 	if err := checkLoaded(full, loaded); err != nil {
 		if coverMoved {
-			return nil, restoreCoverAfterAbort(id, coverRel, coverTrashed, coverFull, err, log)
+			return nil, restoreCoverAfterAbort(coverRel, coverTrashed, coverFull, err, log)
 		}
 		return nil, err
 	}
@@ -181,15 +180,14 @@ func (s *Service) del(in NoteRefInput) (any, error) {
 	if err != nil {
 		cause := fmt.Errorf("%w: %w", errTrashFailed, err)
 		if coverMoved {
-			return nil, restoreCoverAfterAbort(id, coverRel, coverTrashed, coverFull, cause, log)
+			return nil, restoreCoverAfterAbort(coverRel, coverTrashed, coverFull, cause, log)
 		}
 		return nil, cause
 	}
 	if verr := verifyPathContent(noteTrashed, loaded.info, txn.Sum(loaded.data)); verr != nil {
-		return nil, abortNoteTrash(id, rel, full, noteTrashed, verr, coverMoved, coverRel, coverTrashed, coverFull, log)
+		return nil, abortNoteTrash(rel, full, noteTrashed, verr, coverMoved, coverRel, coverTrashed, coverFull, log)
 	}
-	s.dropPath(root, id, rel)
 	s.forgetOwn(root, rel)
-	log.Debug("Deleted", zap.String("id", id), zap.String("path", rel), zap.Int("size", len(loaded.data)))
+	log.Debug("Deleted", zap.String("path", rel), zap.Int("size", len(loaded.data)))
 	return nil, nil
 }

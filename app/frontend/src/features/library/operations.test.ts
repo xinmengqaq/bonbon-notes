@@ -9,9 +9,9 @@ import {
 } from "./operations.ts";
 import { folderSelectionItem, noteSelectionItem } from "./selection.ts";
 
-const noteA = noteSelectionItem({ id: "n1", path: "工作/周一会议.md" });
-const noteB = noteSelectionItem({ id: "n2", path: "学习/Go.md" });
-const noteC = noteSelectionItem({ id: "n3", path: "根.md" });
+const noteA = noteSelectionItem({ path: "工作/周一会议.md" });
+const noteB = noteSelectionItem({ path: "学习/Go.md" });
+const noteC = noteSelectionItem({ path: "根.md" });
 const folderA = folderSelectionItem("工作");
 const folderB = folderSelectionItem("学习");
 
@@ -59,15 +59,15 @@ test("含文件夹或混合选择不提供复制，但多选都提供删除，�
 test("父子选择归并为最上层文件夹：子文件夹与夹内笔记不重复，兄弟文件夹各自保留，目录段判断不按字符串前缀", () => {
   const parent = folderSelectionItem("工作");
   const child = folderSelectionItem("工作/会议记录");
-  const grandchildNote = noteSelectionItem({ id: "n1", path: "工作/会议记录/周一.md" });
+  const grandchildNote = noteSelectionItem({ path: "工作/会议记录/周一.md" });
   const sibling = folderSelectionItem("学习");
-  const backupNote = noteSelectionItem({ id: "n2", path: "工作备份/说明.md" });
-  const loose = noteSelectionItem({ id: "n3", path: "根.md" });
+  const backupNote = noteSelectionItem({ path: "工作备份/说明.md" });
+  const loose = noteSelectionItem({ path: "根.md" });
   const merged = mergeDeleteSelection([
     parent,
     child,
     grandchildNote,
-    noteSelectionItem({ id: "n1", path: "工作/会议记录/周一.md" }),
+    noteSelectionItem({ path: "工作/会议记录/周一.md" }),
     sibling,
     backupNote,
     loose,
@@ -261,8 +261,8 @@ test("删除确认文案：文件夹多选与混合选择只给聚合数量，�
 });
 
 test("同一 id 不同路径算两篇独立笔记", () => {
-  const copyA = noteSelectionItem({ id: "same", path: "a.md" });
-  const copyB = noteSelectionItem({ id: "same", path: "b.md" });
+  const copyA = noteSelectionItem({ path: "a.md" });
+  const copyB = noteSelectionItem({ path: "b.md" });
   const ops = libraryOperationsFor([copyA, copyB]);
   assert.equal(ops.notes, 2);
   assert.deepEqual(
@@ -281,27 +281,27 @@ test("创建位置：未选中 → 根目录；单个文件夹 → 其内部；�
     kind: "resolved",
     dir: "工作/会议记录",
   });
-  assert.deepEqual(createLocationFor([noteSelectionItem({ id: "n1", path: "根.md" })]), {
+  assert.deepEqual(createLocationFor([noteSelectionItem({ path: "根.md" })]), {
     kind: "resolved",
     dir: "",
   });
   assert.deepEqual(createLocationFor([noteA]), { kind: "resolved", dir: "工作" });
-  assert.deepEqual(createLocationFor([noteSelectionItem({ id: "n4", path: "工作/会议记录/周会.md" })]), {
+  assert.deepEqual(createLocationFor([noteSelectionItem({ path: "工作/会议记录/周会.md" })]), {
     kind: "resolved",
     dir: "工作/会议记录",
   });
 });
 
 test("创建位置：同目录多选笔记 → 共同目录；跨目录多选 → 必须明确选择", () => {
-  const sameDirA = noteSelectionItem({ id: "n1", path: "工作/会议/周一.md" });
-  const sameDirB = noteSelectionItem({ id: "n2", path: "工作/会议/周二.md" });
+  const sameDirA = noteSelectionItem({ path: "工作/会议/周一.md" });
+  const sameDirB = noteSelectionItem({ path: "工作/会议/周二.md" });
   assert.deepEqual(createLocationFor([sameDirA, sameDirB]), {
     kind: "resolved",
     dir: "工作/会议",
   });
 
-  const rootA = noteSelectionItem({ id: "n3", path: "一.md" });
-  const rootB = noteSelectionItem({ id: "n4", path: "二.md" });
+  const rootA = noteSelectionItem({ path: "一.md" });
+  const rootB = noteSelectionItem({ path: "二.md" });
   assert.deepEqual(createLocationFor([rootA, rootB]), { kind: "resolved", dir: "" });
 
   assert.deepEqual(createLocationFor([noteA, noteB]), { kind: "choose" });
@@ -314,7 +314,7 @@ test("创建位置：含文件夹的多选或混合选择不猜目录", () => {
     kind: "choose",
   });
   assert.deepEqual(createLocationFor([folderA, noteA]), { kind: "choose" });
-  assert.deepEqual(createLocationFor([folderA, noteSelectionItem({ id: "n1", path: "工作/周一.md" })]), {
+  assert.deepEqual(createLocationFor([folderA, noteSelectionItem({ path: "工作/周一.md" })]), {
     kind: "choose",
   });
 });
