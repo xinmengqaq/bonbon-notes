@@ -23,6 +23,9 @@ export function useLibraryLayout(props: LibraryProps, rows: LibraryRows, menuOpe
   const previousCollapsed = useRef(collapsed);
   const restoreFocusOnCollapse = useRef(false);
   const lastRevealSeq = useRef(0);
+  /** 上一次真正做过布局测量的行集合顺序与目录列表；内容变了但两者没变就不用量位置。 */
+  const lastLayoutKey = useRef<string | null>(null);
+  const lastFoldersKey = useRef<string | null>(null);
 
   useLayoutEffect(() => {
     if (!ready) {
@@ -33,10 +36,28 @@ export function useLibraryLayout(props: LibraryProps, rows: LibraryRows, menuOpe
       lastLayout.current = null;
       previousCollapsed.current = collapsed;
       lastRevealSeq.current = 0;
+      lastLayoutKey.current = null;
+      lastFoldersKey.current = null;
       return;
     }
     const wasReady = readyEntered.current;
     const collapsedChanged = wasReady && !samePathSet(previousCollapsed.current, collapsed);
+    const currentPaths = allRows.map((row) => row.path);
+    const layoutKey = currentPaths.join("\n");
+    const foldersKey = folders.join("\n");
+    if (
+      wasReady &&
+      layoutKey === lastLayoutKey.current &&
+      foldersKey === lastFoldersKey.current &&
+      !collapsedChanged &&
+      pendingLayout.current === null
+    ) {
+      // 行的集合、顺序、目录与折叠状态都没变（例如只更新了正文摘要或标题）：行位置不变，跳过全量测位与入场 diff。
+      previousCollapsed.current = collapsed;
+      return;
+    }
+    lastLayoutKey.current = layoutKey;
+    lastFoldersKey.current = foldersKey;
     const before = pendingLayout.current;
     pendingLayout.current = null;
     if (body.current !== null) {
@@ -50,7 +71,6 @@ export function useLibraryLayout(props: LibraryProps, rows: LibraryRows, menuOpe
         animateRowsToPositions(body.current, settled);
       }
     }
-    const currentPaths = allRows.map((row) => row.path);
     const currentNotes = new Set(currentPaths);
     const currentFolders = new Set(collectFolderPaths(currentPaths, folders));
     if (!readyEntered.current) {

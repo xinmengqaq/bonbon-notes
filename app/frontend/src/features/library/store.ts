@@ -187,11 +187,20 @@ export function createLibraryStore(
     bodyCache.set(note.path, { body: note.body, ...fields });
     return fields;
   }
+  /** 上一轮生成的行对象：字段完全相同的行重建时复用旧对象，未改动的行引用保持不变。 */
+  let rowsByPath = new Map<string, NoteRow>();
   function rowsOf(byPath: Map<string, CachedNote>): NoteRow[] {
-    return order.map((path) => {
+    const next = new Map<string, NoteRow>();
+    const rows = order.map((path) => {
       const note = byPath.get(path)!;
-      return rowOfWithBody(note, now(), bodyOf(note));
+      const built = rowOfWithBody(note, now(), bodyOf(note));
+      const previous = rowsByPath.get(path);
+      const row = previous !== undefined && sameRow(previous, built) ? previous : built;
+      next.set(path, row);
+      return row;
     });
+    rowsByPath = next;
+    return rows;
   }
   function applyCacheChange(change?: CacheChange): void {
     if (change === undefined) {
@@ -285,7 +294,12 @@ export function createLibraryStore(
         .map((note) => note.path);
       order = [...fresh, ...kept];
     }
-    set({ status: "ready", rows: rowsOf(byPath) });
+    const rows = rowsOf(byPath);
+    if (view.status === "ready" && sameRowList(view.rows, rows)) {
+      // 每一行的显示内容都与上一版相同（例如保存成功后撤掉与确认副本一致的乐观正文）：不发通知。
+      return;
+    }
+    set({ status: "ready", rows });
   }
 
   cache.subscribe((change) => syncFromCache(change));
@@ -448,6 +462,30 @@ function rowOfWithBody(note: CachedNote, now: Date, body: BodyFields): NoteRow {
     searchTags: note.tags.join(" ").toLowerCase(),
     searchBody: body.searchBody,
   };
+}
+
+function sameTags(a: readonly string[], b: readonly string[]): boolean {
+  return a === b || (a.length === b.length && a.every((tag, index) => tag === b[index]));
+}
+
+/** 行的全部展示与搜索字段是否都与旧行一致；path 相同前提下任一字段变了都要换新行。 */
+function sameRow(a: NoteRow, b: NoteRow): boolean {
+  return (
+    a.path === b.path &&
+    a.title === b.title &&
+    a.day === b.day &&
+    a.excerpt === b.excerpt &&
+    a.mtime === b.mtime &&
+    a.cover === b.cover &&
+    a.searchTitle === b.searchTitle &&
+    a.searchTags === b.searchTags &&
+    a.searchBody === b.searchBody &&
+    sameTags(a.tags, b.tags)
+  );
+}
+
+function sameRowList(a: readonly NoteRow[], b: readonly NoteRow[]): boolean {
+  return a.length === b.length && a.every((row, index) => row === b[index]);
 }
 
 function timeOf(mtime: number): number {
